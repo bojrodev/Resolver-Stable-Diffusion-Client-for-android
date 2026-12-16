@@ -41,7 +41,7 @@
 <h2 id="controls">The controls it builds</h2>
 <div class="split flip">
     <div>
-        <p>Resolver reads the workflow’s nodes and gives the common ones proper controls. Each box folds, and remembers whether it’s open.</p>
+        <p>Resolver reads the workflow’s nodes and gives the common ones proper controls. Each box folds and remembers whether it’s open. Changes keep the workflow’s original node IDs, including IDs such as <code>4:9</code> from subgraphs.</p>
         <div class="opts">
             <dl class="opt"><dt>Resources</dt><dd>Checkpoint, LoRA (with model and CLIP strength), VAE, CLIP / text encoder and UNET loaders, as lists filled from your ComfyUI.</dd></dl>
             <dl class="opt"><dt>Text</dt><dd>Each <code>CLIPTextEncode</code> node’s prompt, under its title (Positive, Negative…).</dd></dl>
@@ -59,6 +59,7 @@
 <ul>
     <li><span class="ui">GENERATE</span> sends the workflow with your values; <i data-lucide="square" style="width:16px;height:16px;vertical-align:-3px"></i> stops it.</li>
     <li><b>LIVE MONITOR</b>: the progress bar and a live preview as ComfyUI works.</li>
+    <li>If a run fails or is interrupted, Resolver resets <b>GENERATE</b> and clears the progress notification for that job.</li>
     <li><b>FINISHED OUTPUTS</b>: every image the workflow makes, in order. Tap one to view or download it. <span class="ui">SELECT</span> then <span class="ui">SAVE (n)</span> saves the ones you pick to History; <span class="ui">CLEAR</span> empties the strip.</li>
     <li>The final image is saved to History by itself, and you get a “ComfyUI Generation Complete” notification if the app is in the background.</li>
 </ul>

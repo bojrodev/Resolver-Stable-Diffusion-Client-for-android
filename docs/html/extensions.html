@@ -20,15 +20,20 @@
 <div class="tbl-wrap"><table class="tbl">
     <thead><tr><th>Extension</th><th>What it’s for</th><th>Needs in Forge</th><th>Switch on in Config → Extensions <span class="adv-tag"><i data-lucide="cpu"></i>Advanced Control</span></th></tr></thead>
     <tbody>
-        <tr><td><a href="#adetailer"><b>ADetailer</b></a></td><td>Finds faces, hands or people and redraws them in detail</td><td>ADetailer</td><td>Show ADetailer [SDXL/Anima] · [other]</td></tr>
-        <tr><td><a href="#controlnet"><b>ControlNet</b></a></td><td>Follows a pose, outline or depth from a reference image</td><td>ControlNet (built into Forge)</td><td>Show ControlNet [SDXL/Anima] · [other] is in Experimental</td></tr>
-        <tr><td><a href="#forge-couple"><b>Forge Couple</b></a></td><td>Different prompts for different parts of the picture</td><td><a href="https://github.com/Haoming02/sd-forge-couple" target="_blank" rel="noopener">sd-forge-couple</a></td><td>Show Forge Couple</td></tr>
+        <tr><td><a href="#adetailer"><b>ADetailer</b></a></td><td>Finds faces, hands or people and redraws them in detail</td><td>ADetailer</td><td>Show ADetailer → Manage</td></tr>
+        <tr><td><a href="#controlnet"><b>ControlNet</b></a></td><td>Follows a pose, outline or depth from a reference image</td><td>ControlNet (built into Forge)</td><td>Show ControlNet → Manage</td></tr>
+        <tr><td><a href="#forge-couple"><b>Forge Couple</b></a></td><td>Different prompts for different parts of the picture</td><td><a href="https://github.com/Haoming02/sd-forge-couple" target="_blank" rel="noopener">sd-forge-couple</a></td><td>Show Forge Couple → Manage</td></tr>
         <tr><td><a href="#tagcomplete"><b>Tag autocomplete</b></a></td><td>Suggests tags as you type</td><td><a href="https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo" target="_blank" rel="noopener">TagComplete Neo</a></td><td>Tag autocomplete</td></tr>
         <tr><td><a href="#progress-bridge"><b>Progress Bridge</b></a></td><td>Real progress for ADetailer and upscaling</td><td><a href="https://github.com/Bungles/forge-neo-progress-bridge" target="_blank" rel="noopener">forge-neo-progress-bridge</a></td><td>Progress Bridge</td></tr>
     </tbody>
 </table></div>
-<div class="callout note"><i data-lucide="info"></i><div><b>“[SDXL/Anima]” and “[other]”</b><p>The switches come in pairs: one for the SDXL and Anima tabs, and one for Qwen, Flux and Krea. Turn on only what your models support. Some switches ask first, reminding you the extension must be installed on your Forge.</p></div></div>
-<figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/fc-confirm.webp" alt="Turning Forge Couple on asks first" loading="lazy" width="412" height="892"></div></div><figcaption>Turning a feature on can ask first.</figcaption></figure>
+<div class="split">
+    <div>
+        <p>In <span class="ui plain">Config → Extensions</span>, tap <b>Manage</b> beside a feature and turn on the model families where you want its controls. ADetailer and ControlNet list all five families. Forge Couple lists SDXL and Anima. Enable a feature only for setups that support it in Forge.</p>
+        <p>On a fresh install these controls are hidden. Existing choices carry forward. Inpaint and img2img use the family of their selected checkpoint for ADetailer and ControlNet.</p>
+    </div>
+    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/show-for-adetailer.webp" alt="Show ADetailer dialog with switches for SDXL, Anima, Qwen, Flux and Krea" loading="lazy" width="412" height="892"></div></div><figcaption>Choose which model families show ADetailer.</figcaption></figure>
+</div>
 
 <h2 id="adetailer">ADetailer</h2>
 <p>Small faces and hands often come out blurry or wrong. ADetailer looks for them after the picture is made and redraws just those areas at a higher detail, like an automatic touch-up. It runs as part of the same job.</p>

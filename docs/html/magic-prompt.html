@@ -37,8 +37,12 @@
             <dl class="opt"><dt><i data-lucide="settings" style="width:16px;height:16px;vertical-align:-3px"></i> Settings</dt><dd><b>LLM CONNECTION</b> with <span class="ui">LINK</span> and the model, and the <b>system prompt</b>: the instructions given to the model, one for each model tab, so SDXL gets tags and Flux gets sentences. Edit it to change the style.</dd></dl>
         </div>
     </div>
-    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/mp-prompt.webp" alt="Magic Prompt, PROMPT tab" loading="lazy" width="412" height="892"></div></div><figcaption>An idea, and the prompt the model wrote.</figcaption></figure>
+    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/mp-prompt.webp" alt="Magic Prompt, PROMPT tab" loading="lazy" width="412" height="892"></div></div><figcaption>The PROMPT tab with an example idea and expanded prompt.</figcaption></figure>
 </div>
+
+<h3 id="promptmaster">Bojro PromptMaster v3</h3>
+<p>PromptMaster v3 is an optional 8B text model based on Dolphin 3.0 Llama 3.1. It expands short ideas into positive image prompts for SDXL/Pony, Flux.1 and Z-Image Turbo. The recommended <code>Q4_K_M</code> GGUF is about 4.9 GB. <a href="https://huggingface.co/bojrodev/BojroPromptMaster_uncensored_v3-8B">Model card and download on Hugging Face</a>.</p>
+<p>Load the GGUF in LM Studio and <a href="#setup">connect Resolver to the local model server</a>. In <b>Magic Prompt</b> settings tap <b>LINK</b> and select the model for <b>PROMPT</b>. Use a separate vision model for <a href="#describe">DESCRIBE</a>.</p>
 
 <h2 id="describe">DESCRIBE: from a picture to a prompt</h2>
 <div class="split flip">
@@ -64,7 +68,8 @@
     <div>
         <p>Random picks don’t always go together: a beach with snow boots, a library at a party. With a prompt that has wildcards, a <i data-lucide="wand-sparkles" style="width:16px;height:16px;vertical-align:-3px"></i> wand appears beside <span class="ui">PROMPT</span> on <b>SDXL</b> and <b>Anima</b>. With it on, before each job the model chooses among the options the wildcard engine offers, so the outfit, place, pose and lighting of each image suit each other and your prompt.</p>
         <ul>
-            <li>Conditions and rules still hold: the model only chooses from options that are allowed.</li>
+            <li>Wildcard conditions, rules and exclusions still apply. Recoloring and other Scene edits also respect tags blocked by the negative prompt.</li>
+            <li><a href="wildcards.html#locks">Locked wildcard picks</a> take precedence when the prompt matches, so Scene skips that batch.</li>
             <li>If anything fails (no server, a slow answer), the usual random picks are used. Nothing is lost.</li>
             <li>When the prompt doesn’t say how many people, it can also add one (“1girl, solo”…).</li>
         </ul>

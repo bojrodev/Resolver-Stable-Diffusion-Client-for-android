@@ -17,6 +17,7 @@ export const CHECKPOINTS = [
     ckpt('z_image_turbo_bf16.safetensors', '5a3b2c1d0e'),
     ckpt('flux1-dev-Q8_0.gguf', '0f9a8b7c6d'),
     ckpt('flux1-krea-dev-Q8_0.gguf', '7e6d5c4b3a'),
+    ckpt('krea2-turbo.safetensors', '6e5d4c3b2a'),
 ];
 
 const lora = (name, folder = '') => ({ name, alias: name, path: `C:\\forge\\models\\Lora\\${folder ? folder + '\\' : ''}${name}.safetensors`, metadata: {} });
@@ -126,7 +127,7 @@ const ROUTES = {
     '/sdapi/v1/samplers': () => ['Euler a', 'Euler', 'DPM++ 2M', 'DPM++ 2M SDE', 'DPM++ SDE', 'DPM++ 3M SDE', 'UniPC', 'LCM', 'DDIM', 'Heun', 'Restart'].map(name => ({ name, aliases: [], options: {} })),
     '/sdapi/v1/schedulers': () => ['Automatic', 'Uniform', 'Karras', 'Exponential', 'Polyexponential', 'SGM Uniform', 'KL Optimal', 'Align Your Steps', 'Simple', 'Normal', 'DDIM', 'Beta'].map(label => ({ name: label.toLowerCase().replace(/ /g, '_'), label })),
     '/sdapi/v1/upscalers': () => ['None', 'Latent', 'Latent (nearest-exact)', 'R-ESRGAN 4x+', 'R-ESRGAN 4x+ Anime6B', '4x-UltraSharp', '4x_NMKD-Siax_200k', 'SwinIR_4x'].map(name => ({ name })),
-    '/sdapi/v1/sd-modules': () => ['sdxl_vae.safetensors', 'ae.safetensors', 'clip_l.safetensors', 't5xxl_fp8_e4m3fn.safetensors', 'qwen_3_4b.safetensors', 'qwen_image_vae.safetensors'].map(f => ({ model_name: f, filename: `C:\\forge\\models\\VAE\\${f}` })),
+    '/sdapi/v1/sd-modules': () => ['sdxl_vae.safetensors', 'ae.safetensors', 'clip_l.safetensors', 't5xxl_fp8_e4m3fn.safetensors', 'qwen_3_4b.safetensors', 'qwen_image_vae.safetensors', 'qwen3vl_4b_fp8_scaled.safetensors'].map(f => ({ model_name: f, filename: `C:\\forge\\models\\VAE\\${f}` })),
     '/sdapi/v1/options': () => OPTIONS,
     '/sdapi/v1/memory': () => ({ cuda: { system: { free: 9.1e9, used: 14.9e9, total: 24e9 } }, ram: { free: 2.1e10, used: 1.1e10, total: 3.2e10 } }),
     '/sdapi/v1/embeddings': () => ({ loaded: { 'easynegative': {}, 'badhandv4': {} }, skipped: {} }),

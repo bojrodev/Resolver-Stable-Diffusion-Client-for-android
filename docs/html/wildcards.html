@@ -115,7 +115,16 @@
 </div>
 
 <h2 id="reroll">Rerolling an image’s picks</h2>
-<p>Liked an image but want another outfit? Open it in the viewer, tap <span class="ui plain">Send → Wildcards</span>: <b>Wildcard picks</b> lists each pick. Tap the ones to <b>redraw</b>; the rest are <b>kept</b>. <span class="ui">REROLL</span> puts its prompt in Generate with a strip under it: that tab’s next images keep the kept picks until you tap the strip’s ×.</p>
+<p>Liked an image but want another outfit? Open it in the viewer and tap <span class="ui plain">Send → Wildcards</span>. In <b>Wildcard Picks</b>, tap the options to redraw, then send the prompt back to Generate. The remaining options stay fixed while the reroll strip is active. Tap × to dismiss it.</p>
+
+<h3 id="locks">Locking picks for a prompt</h3>
+<div class="split">
+    <div>
+        <p>Tap the pin beside a top-level wildcard in <b>Wildcard Picks</b> to lock its value. Choose <span class="ui">USE LOCKED PICKS IN GENERATE</span> to send the prompt back. Locks are saved for that prompt and model tab. Unpin a pick in the list, or tap × on the lock strip to clear the saved locks.</p>
+        <p>When the prompt matches, Generate uses the locks and skips <a href="magic-prompt.html#scene">Scene optimization</a> for that batch. <a href="queue.html#combinations">All Combinations</a> runs without the locks.</p>
+    </div>
+    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/wc-locks.webp" alt="Wildcard Picks with silver hair pinned and Use Locked Picks in Generate available" loading="lazy" width="412" height="892"></div></div><figcaption>Pin a pick to keep it for this prompt.</figcaption></figure>
+</div>
 
 <h2 id="import">Import and export</h2>
 <div class="split flip">

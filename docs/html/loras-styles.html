@@ -69,7 +69,7 @@
             <dl class="opt"><dt>Type</dt><dd>Artstyle, Background, Character, Character pack, Clothing, Concept or Other. Used by the type filter and by <code>random::</code>. <a href="#types">More</a>.</dd></dl>
             <dl class="opt"><dt>Slider</dt><dd>Shows a weight slider under the prompt while this LoRA is in it. <a href="#sliders">More</a>.</dd></dl>
             <dl class="opt"><dt>Variants</dt><dd>Turns on alternative versions of this LoRA. <a href="#variants">More</a>.</dd></dl>
-            <dl class="opt"><dt>Overrides<small>Sampler · Schedule · Steps · CFG · Negative</small></dt><dd>Settings this LoRA needs, put in when you add it: e.g. a Lightning LoRA’s 6 steps and CFG 1.5. They win over the checkpoint’s defaults; with several LoRAs, the last one added wins. <b>Negative</b>: tags added to the Negative box with it.</dd></dl>
+            <dl class="opt"><dt>Overrides<small>Checkpoint · Sampler · Schedule · Steps · CFG · Negative</small></dt><dd>Settings applied when you add the LoRA. For example, a Lightning LoRA might set 6 steps and CFG 1.5. These settings take precedence over checkpoint defaults. <b>Negative</b> adds tags to the Negative box.</dd></dl>
         </div>
     </div>
     <div class="col" style="display:flex;flex-direction:column;gap:18px">
@@ -78,6 +78,9 @@
     </div>
 </div>
 
+<h3 id="checkpoint-override">Switching checkpoints with a LoRA</h3>
+<p>In the LoRA’s <b>Overrides</b>, choose a <b>Checkpoint</b> to select it whenever you add that LoRA. If several LoRAs switch checkpoints, the last switch takes effect. Removing that LoRA can restore the prior checkpoint if it’s still available. Choosing a different checkpoint yourself takes precedence over automatic restoration.</p>
+
 <h2 id="types">Types and random picks</h2>
 <p>Giving LoRAs a <b>Type</b> lets the app choose among them for you. In a prompt:</p>
 <div class="opts">
@@ -85,10 +88,11 @@
     <dl class="opt"><dt><code>order::character</code></dt><dd>Goes through your Character LoRAs one after another, image by image.</dd></dl>
 </div>
 <p>The same works for every Type (<code>background</code>, <code>clothing</code>, <code>concept</code>…). A <b>Character pack</b> (one LoRA holding many characters as variants) counts as characters, each variant its own.</p>
+<p>In Advanced Control, turn on <span class="ui plain">Config → Generation → Only one Artstyle LoRA</span> to replace the current Artstyle LoRA when you add another. This defaults off.</p>
 
 <h3 id="sliders">Weight sliders</h3>
 <p>For a LoRA with <b>Slider</b> on, a slider appears under the prompt box while its tag is there. Drag it and the number in the tag follows; edit the tag and the slider follows.</p>
-<p>With Forge Couple, <span class="ui plain">Config → Extensions → Show Forge Couple → Sliders for all LoRAs</span> gives <b>every</b> LoRA in the prompt a slider while Forge Couple is on for that tab, handy for balancing LoRAs between regions.</p>
+<p>With Forge Couple, <span class="ui plain">Config → Extensions → Sliders for all LoRAs</span> gives <b>every</b> LoRA in the prompt a slider while Forge Couple is on for that tab. Changing a LoRA variant or group from one region preserves the LoRA content in other regions.</p>
 
 <h3 id="variants">Variants</h3>
 <p>Alternative versions of one LoRA: an outfit, a hairstyle, a pose. Each variant has its own <b>name</b>, <b>weight</b>, <b>prompt</b> (trigger words), <b>additional negative prompts</b> and <b>thumbnail</b> (choose a file or use the last image). They appear under the LoRA’s row; tap one to use that version.</p>

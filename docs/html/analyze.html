@@ -28,7 +28,7 @@
     <div>
         <div class="opts">
             <dl class="opt"><dt>Resolution · Ratio · Type · Size</dt><dd>The picture’s size in pixels, its shape (e.g. 3:4), file type and file size.</dd></dl>
-            <dl class="opt"><dt>Use In</dt><dd>Copies the prompt and negative <b>and</b> its settings (steps, CFG, sampler, schedule, width, height, seed) into a model tab, and opens it. Only your <a href="config.html#cfg-interface">visible tabs</a> are offered. A sampler or schedule your Forge doesn’t have is left out, and the message says so.</dd></dl>
+            <dl class="opt"><dt>Use In</dt><dd>Opens one of your <a href="config.html#cfg-interface">visible model tabs</a>, selects the image’s checkpoint if there’s a clear match, then applies the prompt, negative and generation settings. Resolver keeps the current checkpoint and tells you if the match is missing or ambiguous. It also reports any unavailable sampler or schedule it skips.</dd></dl>
             <dl class="opt"><dt>Send image to</dt><dd>The picture itself to <b>INPAINT</b>, <b>IMG2IMG</b>, <b>UPSCALE</b>, or <b>CONTROLNET</b> (when ControlNet is on).</dd></dl>
             <dl class="opt"><dt>Prompt · Negative</dt><dd>In colors, as the prompt boxes show them; long ones fold (<b>Show more</b>). <i data-lucide="copy" style="width:16px;height:16px;vertical-align:-3px"></i> copies.</dd></dl>
             <dl class="opt"><dt>LoRAs</dt><dd>Each LoRA in the prompt as a chip, marked <b>not installed</b> if your Forge doesn’t have it.</dd></dl>

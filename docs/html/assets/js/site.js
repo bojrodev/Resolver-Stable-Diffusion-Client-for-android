@@ -1,7 +1,7 @@
 // Resolver docs: the site map. Every page (in reading order), the sidebar's groups, and the search index.
 // A page with ready: false is listed in the sidebar as coming soon and left out of search and prev / next.
 window.SITE = {
-    version: '3.1',
+    version: '3.2',
     groups: [
         { name: 'Start', pages: ['index', 'getting-started'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
@@ -34,6 +34,7 @@ window.SITE = {
     // Search: one entry per section. t: title, p: page, h: heading id, k: words people might search for.
     index: [
         { t: 'Welcome to Resolver', p: 'index', h: '', k: 'home overview what is resolver android client forge comfyui stable diffusion' },
+        { t: 'What’s new in 3.2', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },
@@ -68,6 +69,7 @@ window.SITE = {
         { t: 'Adding and removing LoRAs', p: 'loras-styles', h: 'add', k: 'add lora remove lora trigger words tag' },
         { t: 'LoRA tag and weight', p: 'loras-styles', h: 'tag', k: 'lora tag weight strength syntax' },
         { t: 'A LoRA’s settings', p: 'loras-styles', h: 'settings', k: 'lora settings preferred weight prompt trigger words thumbnail link to adetailer type slider variants overrides negative' },
+        { t: 'Switching checkpoints with a LoRA', p: 'loras-styles', h: 'checkpoint-override', k: 'lora overrides checkpoint model switch restore select' },
         { t: 'LoRA types and random::', p: 'loras-styles', h: 'types', k: 'type artstyle background character clothing concept random:: order:: character pack' },
         { t: 'LoRA weight sliders', p: 'loras-styles', h: 'sliders', k: 'slider weight slider sliders for all loras' },
         { t: 'LoRA variants', p: 'loras-styles', h: 'variants', k: 'variants outfit version' },
@@ -76,7 +78,7 @@ window.SITE = {
         { t: 'Styles', p: 'loras-styles', h: 'styles', k: 'styles preset apply random::style order::style style:: fetch from server' },
         { t: 'Making and editing a style', p: 'loras-styles', h: 'style-editor', k: 'new style edit style thumbnail use last image include in random copy from current tab delete' },
         // Extensions
-        { t: 'Extensions overview', p: 'extensions', h: 'overview', k: 'extensions install switch on config' },
+        { t: 'Extensions by model family', p: 'extensions', h: 'overview', k: 'extensions install switch on config manage show adetailer controlnet forge couple per model sdxl anima qwen flux krea' },
         { t: 'ADetailer', p: 'extensions', h: 'adetailer', k: 'adetailer face fix hands detection model confidence denoise max masks mask blur padding passes yolov8 mediapipe' },
         { t: 'ADetailer pass More Settings', p: 'extensions', h: 'adetailer-more', k: 'mask filter area confidence mask merge invert inpaint only masked lora link adetailer prompt negative controlnet' },
         { t: 'ADetailer Model Settings', p: 'extensions', h: 'adetailer-models', k: 'chip names toast text add model' },
@@ -103,11 +105,13 @@ window.SITE = {
         { t: 'Editing a wildcard', p: 'wildcards', h: 'editor', k: 'wildcard editor list text options label rule example used by magic prompt in order random versions' },
         { t: 'TRY and CHECK', p: 'wildcards', h: 'try-check', k: 'try check problems missing loop rules' },
         { t: 'Rerolling wildcard picks', p: 'wildcards', h: 'reroll', k: 'reroll picks keep redraw viewer send wildcards' },
+        { t: 'Locking wildcard picks', p: 'wildcards', h: 'locks', k: 'lock pin wildcard picks reuse same prompt clear saved reroll' },
         { t: 'Import and export wildcards', p: 'wildcards', h: 'import', k: 'import export civitai url file yaml txt dynamic prompts zip library bungles replace merge keep uninstall' },
         { t: 'Wildcard settings', p: 'wildcards', h: 'settings', k: 'same seed same picks no repeats combinations per run' },
         // Magic Prompt
         { t: 'Setting up Magic Prompt', p: 'magic-prompt', h: 'setup', k: 'llm lm studio ollama model server port 1234 11434 link local ai' },
         { t: 'Magic Prompt: PROMPT', p: 'magic-prompt', h: 'prompt', k: 'idea generate prompt use as prompt persistent chat iterate system prompt' },
+        { t: 'Bojro PromptMaster v3', p: 'magic-prompt', h: 'promptmaster', k: 'magic prompt model hugging face dolphin llama gguf lm studio download' },
         { t: 'Magic Prompt: DESCRIBE', p: 'magic-prompt', h: 'describe', k: 'describe image vision tags sentences use last image caption' },
         { t: 'Generating wildcard options', p: 'magic-prompt', h: 'wildcards', k: 'wildcard generate tags scenes hint' },
         { t: 'Scene optimization', p: 'magic-prompt', h: 'scene', k: 'scene optimization wand recolor drop negatives unload' },

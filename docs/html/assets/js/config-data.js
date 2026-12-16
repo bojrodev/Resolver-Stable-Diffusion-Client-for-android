@@ -1,4 +1,4 @@
-// Every option in the app's Config tab (www/index.html #view-cfg, Resolver v3.1.1), in the app's order, for the Config
+// Every option in the app's Config tab (www/index.html #view-cfg, Resolver v3.2), in the app's order, for the Config
 // page's explorer. n: the name as the app shows it, v: its default, d: what it does (HTML), k: more search words,
 // sub: shown under the option above it (only while that one is on).
 window.CFG_DATA = [
@@ -23,6 +23,7 @@ window.CFG_DATA = [
         { n: 'Show Dev Power', v: 'On', d: 'The <b>Use Bojro Dev Power</b> row at the top of Generate. <a href="dev-power.html">Dev Power</a>.', k: 'dev power row hide' },
         { n: 'Show loading circle', v: 'On', d: 'The spinner above the results while a job runs (Generate and Inpaint tabs).', k: 'spinner loading circle' },
         { n: 'Show model button names', v: 'On', d: 'Special GENERATE button names: <b>QUANTUM GENERATE</b> on Flux and <b>TURBO GENERATE</b> on Qwen (Z-Image), with their hints. Off: plain GENERATE.', k: 'quantum turbo generate label model hints' },
+        { n: 'Show Modules Override', v: 'On', d: 'Shows the Modules Override panels on Anima, Qwen, Flux and Krea. Hiding them keeps your VAE and text encoder selections. <a href="generate.html#memory">Modules Override</a>.', k: 'modules vae text encoder clip t5 hide panel' },
         { n: 'Show UI hints', v: 'On', d: 'The grey how-to text across the app. Off once you know your way around.', k: 'hints help text grey' },
         { n: 'Visible tabs', v: '5 model tabs on, COMFY off', d: 'Which model tabs (SDXL, ANIMA, QWEN, FLUX, KREA) are shown on Generate, and <b>COMFY</b>, the <a href="comfyui.html">ComfyUI tab</a> in the dock. Analyze’s <b>Use In</b> buttons follow this.', k: 'visible tabs hide model comfy' },
     ] },
@@ -57,6 +58,7 @@ window.CFG_DATA = [
     ] },
     { id: 'generation', name: 'Generation', icon: 'sliders-horizontal', shot: 'cfg-generation', items: [
         { n: 'Abort on close or disconnect', v: 'Off', d: 'Stops Forge’s job when you swipe the app away, on the next launch after the app closed or crashed mid-job, and when the connection comes back after it was lost mid-job.', k: 'abort close swipe crash disconnect' },
+        { n: 'Only one Artstyle LoRA', v: 'Off', d: 'Adding an Artstyle LoRA replaces the active Artstyle LoRA. <a href="loras-styles.html#types">LoRA types</a>.', k: 'lora artstyle single replace' },
         { n: 'Background polling rate', v: '4000 ms', d: 'How often the app asks Forge for progress while it’s in the background (500 ms at least: Android slows timers anyway). <a href="background.html">Background</a>.', k: 'polling background progress' },
         { n: 'Confirm clear VRAM', v: 'On', d: 'Asks before the bin beside GENERATE unloads the models. “Don’t ask again” in that dialog turns this off.', k: 'clear vram unload confirm' },
         { n: 'JPEG / WEBP quality', v: 'Forge’s', d: 'Forge’s own image quality setting (1–100) for JPEG and WEBP results, read from and saved to Forge. Empty until connected.', k: 'jpeg webp quality format' },
@@ -95,13 +97,12 @@ window.CFG_DATA = [
     ] },
     { id: 'extensions', name: 'Extensions', icon: 'puzzle', shot: 'cfg-extensions', items: [
         { n: 'Progress Bridge', v: 'Off', d: 'Real progress for ADetailer and Upscale, and which ADetailer models found something. Needs the forge-neo-progress-bridge extension. <a href="extensions.html#progress-bridge">More</a>.', k: 'progress bridge' },
-        { n: 'Show ADetailer [SDXL/Anima]', v: 'Off', d: 'The ADetailer section on SDXL and Anima. <a href="extensions.html#adetailer">ADetailer</a>.', k: 'adetailer face hands' },
-        { n: 'Show ADetailer [other]', v: 'Off', d: 'ADetailer on Qwen, Flux, Krea, Inpaint and img2img.', k: 'adetailer other' },
+        { n: 'Show ADetailer', v: 'Off', d: 'Tap <b>Manage</b> to show ADetailer for individual model families. Inpaint and img2img follow the selected checkpoint’s family. <a href="extensions.html#adetailer">ADetailer</a>.', k: 'adetailer face hands per model sdxl anima qwen flux krea' },
         { n: 'ADetailer model settings', v: '', d: '<span class="ui">MANAGE</span>: chip names and the toast text for each detection model. Shown with ADetailer on.', k: 'adetailer model chips toast' },
         { n: 'ControlNet [ADetailer]', v: 'Off', d: 'A ControlNet model for each ADetailer pass. Off resets them to None.', k: 'adetailer controlnet' },
         { n: 'Show extra ADetailer passes', v: 'Off', d: 'Up to 8 passes instead of 4. Forge runs 5 unless you raise Settings › ADetailer › Max Tabs there.', k: 'adetailer passes max tabs' },
-        { n: 'Show ControlNet [SDXL/Anima]', v: 'Off', d: 'The ControlNet section on SDXL and Anima. <a href="extensions.html#controlnet">ControlNet</a>.', k: 'controlnet pose canny depth' },
-        { n: 'Show Forge Couple', v: 'Off', d: 'Forge Couple regions on SDXL and Anima. Needs the Forge Couple extension. <a href="extensions.html#forge-couple">Forge Couple</a>.', k: 'forge couple regions' },
+        { n: 'Show ControlNet', v: 'Off', d: 'Tap <b>Manage</b> to show ControlNet for individual model families. Inpaint and img2img follow the selected checkpoint’s family. <a href="extensions.html#controlnet">ControlNet</a>.', k: 'controlnet pose canny depth per model sdxl anima qwen flux krea' },
+        { n: 'Show Forge Couple', v: 'Off', d: 'Tap <b>Manage</b> to show Forge Couple regions on SDXL, Anima or both. Requires the extension in Forge. <a href="extensions.html#forge-couple">Forge Couple</a>.', k: 'forge couple regions per model sdxl anima' },
         { n: 'Sliders for all LoRAs', v: 'Off', d: 'While Forge Couple is on for a tab, every LoRA in the prompt gets a weight slider.', k: 'sliders loras', sub: true },
         { n: 'Tag autocomplete', v: 'Off', d: 'Suggests tags as you type, from the tag files of Forge’s tag autocomplete extension. <a href="extensions.html#tagcomplete">More</a>.', k: 'tag autocomplete suggestions danbooru' },
         { n: 'Tag file', v: 'Same as server', d: 'Which tag list the suggestions come from.', k: 'tag file', sub: true },
@@ -116,7 +117,6 @@ window.CFG_DATA = [
         { n: 'Additional upscale features', v: 'Off', d: 'Face restore on Upscale: GFPGAN Visibility, CodeFormer Visibility and Weight. Off sets them back to 0.', k: 'gfpgan codeformer face restore upscale' },
         { n: 'Hide from accessibility services', v: 'Off', d: 'Hides the app’s screen from accessibility services (screen readers and apps that read the screen).', k: 'accessibility privacy' },
         { n: 'Live update notification', v: 'Off', d: 'Progress as an Android 16 Live Update (a chip in the status bar). Shown on Android 16 and up. <a href="background.html#notifications">More</a>.', k: 'live update android 16 notification' },
-        { n: 'Show ControlNet [other]', v: 'Off', d: 'ControlNet on Qwen, Flux, Krea, Inpaint and img2img.', k: 'controlnet other' },
     ] },
     { id: 'sys', name: 'System Settings', icon: 'smartphone', shot: 'cfg-sys', items: [
         { n: 'IGNORE BATTERY OPTIMIZATIONS', v: 'Button', d: 'Asks Android to let Resolver run with the screen off, so a generation isn’t stopped. <a href="background.html#battery">Background mode</a>.', k: 'battery optimization background doze' },

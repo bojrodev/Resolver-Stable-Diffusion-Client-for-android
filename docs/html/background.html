@@ -18,6 +18,7 @@
 
 <h2 id="how">How it keeps going</h2>
 <p>While a job runs, Resolver starts an Android <b>foreground service</b>: the progress notification you see. It keeps the phone’s processor and Wi-Fi awake, so Android doesn’t pause the app, and the app keeps asking Forge how far it is. Your PC does the work either way; the phone only needs to stay connected to collect the result.</p>
+<p>After ten minutes without a progress update, Android clears the stale progress notification and releases the service’s wake locks. Forge or ComfyUI can continue running the job on the PC.</p>
 
 <h2 id="battery">Background mode (battery optimization)</h2>
 <div class="split">

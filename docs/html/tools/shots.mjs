@@ -19,8 +19,8 @@ const tab = v => `if (typeof switchTab === 'function') switchTab('${v}'); window
 const mode = m => `${tab('gen')} if (typeof setMode === 'function') setMode('${m}'); ${fill(m)} window.scrollTo(0, 0);`;
 // Turns a Config switch on (as tapping it would).
 const on = id => `{ const s = document.getElementById('${id}'); if (s && !s.checked) { s.checked = true; s.dispatchEvent(new Event('change', { bubbles: true })); } } ${wait(150)} { const m = document.getElementById('appConfirmModal'); if (m && !m.classList.contains('hidden')) document.getElementById('appConfirmOkBtn').click(); } ${wait(150)}`;
-// The confirmation itself, left open (to show what turning a feature on asks).
-const onAsk = id => `{ const s = document.getElementById('${id}'); if (s && s.checked) { s.checked = false; s.dispatchEvent(new Event('change', { bubbles: true })); } } ${wait(150)} { const s = document.getElementById('${id}'); s.checked = true; s.dispatchEvent(new Event('change', { bubbles: true })); } ${wait(250)}`;
+// Show an extension in the SDXL screenshots without leaving its Manage dialog open.
+const showExtension = feature => `localStorage.setItem('bojroShow_${feature}_xl', 'true'); ShowFor.paintAll(); ${wait(200)}`;
 const check = id => on(id);
 // Opens a collapsible section by its content id (sections remember open / closed).
 const open = id => `{ const c = document.getElementById('${id}'); if (c && (c.classList.contains('hidden') || getComputedStyle(c).display === 'none')) { const h = c.previousElementSibling && c.previousElementSibling.matches('[onclick*="toggleGeneric"]') ? c.previousElementSibling : document.querySelector('[onclick*="toggleGeneric(\\'${id}\\'"]'); if (h) h.dispatchEvent(new MouseEvent('click', { bubbles: true })); } } ${wait(200)}`;
@@ -54,6 +54,22 @@ const plain = m => ['_cn_master', '_adetailer_master', '_fc_enable', '_hr_enable
 const clickN = (sel, ns) => `{ const els = [...document.querySelectorAll(${JSON.stringify(sel)})]; for (const n of ${JSON.stringify(ns)}) if (els[n]) els[n].dispatchEvent(new MouseEvent('click', { bubbles: true })); } ${wait(400)}`;
 // Sets a prompt box (as typing would).
 const setPrompt = (id, v) => `{ const p = document.getElementById('${id}'); p.value = ${JSON.stringify(v)}; p.dispatchEvent(new Event('input', { bubbles: true })); }`;
+// A sample image's wildcard metadata in the capture profile, opened through the app's own picks viewer.
+const wildcardPicks = `
+  const picks = [['hair color', 'silver hair'], ['casual outfits', 'denim jacket'], ['weather', 'light rain']].map(([name, pick]) =>
+    ({ k: WcEngine.nameKey(name), name, pick, choice: pick, tags: [], multi: true }));
+  const prompt = '1girl, __hair color__, __casual outfits__, __weather__';
+  const imageId = await new Promise((resolve, reject) => {
+    const request = db.transaction('images', 'readwrite').objectStore('images').add({ wc: { prompt, mode: 'xl', picks } });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  currentGalleryImages = [{ id: imageId }];
+  currentGalleryIndex = 0;
+  await WcReroll.open();
+  document.querySelector('.wc-pick-pin').click();
+  if (document.getElementById('wcRerollGo').textContent !== 'USE LOCKED PICKS IN GENERATE') throw new Error('Wildcard pin did not take effect');
+  localStorage.removeItem('bojroWcLocks');`;
 // An example ComfyUI workflow (API format), for the ComfyUI tab.
 const COMFY = {
     '3': { class_type: 'KSampler', _meta: { title: 'KSampler' }, inputs: { seed: 156680208700286, steps: 25, cfg: 6.5, sampler_name: 'dpmpp_2m', scheduler: 'karras', denoise: 1, model: ['10', 0], positive: ['6', 0], negative: ['7', 0], latent_image: ['5', 0] } },
@@ -87,17 +103,31 @@ export const SHOTS = [
     { name: 'gen-anima', online: true, setup: mode('anima') },
     { name: 'gen-qwen', online: true, setup: mode('qwen') },
     { name: 'gen-flux', online: true, setup: mode('flux') },
-    { name: 'gen-krea', online: true, setup: mode('krea') },
+    { name: 'gen-krea', online: true, setup: mode('krea') + pickCkpt('krea', 'krea2-turbo') +
+        setPrompt('krea_prompt', 'A red bicycle leans against a stone wall on a narrow Lisbon street after rain. Warm window light reflects in the wet cobblestones.') +
+        setPrompt('krea_neg', '') + `
+        for (const [id, value] of [['krea_steps', '8'], ['krea_cfg', '1'], ['krea_scheduler', 'Simple']]) {
+            const field = document.getElementById(id);
+            field.value = value;
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        for (const [id, name] of [['krea_vae', 'qwen_image_vae'], ['krea_te', 'qwen3vl_4b_fp8_scaled']]) {
+            const field = document.getElementById(id);
+            const option = [...field.options].find(o => o.value.includes(name));
+            if (!option) throw new Error('Missing Krea module fixture: ' + name);
+            field.value = option.value;
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+        }` },
     { name: 'dock', online: true, setup: mode('xl'), clip: '.glass-dock', pad: 14 },
         { name: 'gen-prompt', online: true, setup: mode('xl') + top('#xl_prompt') + `window.scrollBy(0, -70);` },
     { name: 'gen-params', online: true, setup: mode('xl') + open('grp-xl') + `{ const h = [...document.querySelectorAll('#mode-xl-container label')].find(l => /MORE SETTINGS/.test(l.textContent) && l.closest('#grp-xl')); if (h) h.dispatchEvent(new MouseEvent('click', { bubbles: true })); } ${wait(200)}` + top('#grp-xl') + `window.scrollBy(0, -60);` },
     { name: 'gen-hires', online: true, setup: mode('xl') + check('xl_hr_enable') + open('grp-xl-hr') + `{ const h = [...document.querySelectorAll('#grp-xl-hr label')].find(l => /MORE SETTINGS/.test(l.textContent)); if (h) h.dispatchEvent(new MouseEvent('click', { bubbles: true })); } ${wait(200)}` + top('#grp-xl-hr') + `window.scrollBy(0, -60);` },
-    { name: 'gen-adetailer', online: true, setup: mode('xl') + on('cfgShowAdetailerSdxlAnimaSwitch') + check('xl_adetailer_master') + open('grp-xl-adetailer') + top('#xl_adetailer_master') + `window.scrollBy(0, -40);` },
-    { name: 'gen-controlnet', online: true, setup: mode('xl') + on('cfgShowControlnetSdxlAnimaSwitch') + check('xl_cn_master') + open('grp-xl-cn') + top('#xl_cn_master') + `window.scrollBy(0, -40);` },
-    { name: 'gen-forgecouple', online: true, setup: mode('xl') + on('cfgForgeCoupleSwitch') + check('xl_fc_enable') + `if (window.ForgeCouple) ForgeCouple.setMode('xl', 'basic'); ${wait(300)}` + top('#xl_prompt') + `window.scrollBy(0, -60);` },
-        { name: 'gen-forgecouple-adv', online: true, setup: mode('xl') + on('cfgForgeCoupleSwitch') + check('xl_fc_enable') + `if (window.ForgeCouple) ForgeCouple.setMode('xl', 'advanced'); ${wait(300)}` + open('grp-xl-fc') + top('#grp-xl-fc') + `window.scrollBy(0, -70);` },
-    { name: 'gen-forgecouple-basic', online: true, setup: mode('xl') + on('cfgForgeCoupleSwitch') + check('xl_fc_enable') + `if (window.ForgeCouple) ForgeCouple.setMode('xl', 'basic'); ${wait(300)}` + open('grp-xl-fc') + top('#grp-xl-fc') + `window.scrollBy(0, -70);` },
-    { name: 'gen-adetailer-more', online: true, setup: mode('xl') + on('cfgShowAdetailerSdxlAnimaSwitch') + on('cfgAdetailerControlNetSwitch') + check('xl_adetailer_master') + open('grp-xl-adetailer') + open('grp-xl-adetailer-1-more') + open('grp-xl-adetailer-1-cn') + top('#grp-xl-adetailer-1-more') + `window.scrollBy(0, -60);` },
+    { name: 'gen-adetailer', online: true, setup: mode('xl') + showExtension('adetailer') + check('xl_adetailer_master') + open('grp-xl-adetailer') + top('#xl_adetailer_master') + `window.scrollBy(0, -40);` },
+    { name: 'gen-controlnet', online: true, setup: mode('xl') + showExtension('controlnet') + check('xl_cn_master') + open('grp-xl-cn') + top('#xl_cn_master') + `window.scrollBy(0, -40);` },
+    { name: 'gen-forgecouple', online: true, setup: mode('xl') + showExtension('forgecouple') + check('xl_fc_enable') + `if (window.ForgeCouple) ForgeCouple.setMode('xl', 'basic'); ${wait(300)}` + top('#xl_prompt') + `window.scrollBy(0, -60);` },
+    { name: 'gen-forgecouple-adv', online: true, setup: mode('xl') + showExtension('forgecouple') + check('xl_fc_enable') + `if (window.ForgeCouple) ForgeCouple.setMode('xl', 'advanced'); ${wait(300)}` + open('grp-xl-fc') + top('#grp-xl-fc') + `window.scrollBy(0, -70);` },
+    { name: 'gen-forgecouple-basic', online: true, setup: mode('xl') + showExtension('forgecouple') + check('xl_fc_enable') + `if (window.ForgeCouple) ForgeCouple.setMode('xl', 'basic'); ${wait(300)}` + open('grp-xl-fc') + top('#grp-xl-fc') + `window.scrollBy(0, -70);` },
+    { name: 'gen-adetailer-more', online: true, setup: mode('xl') + showExtension('adetailer') + on('cfgAdetailerControlNetSwitch') + check('xl_adetailer_master') + open('grp-xl-adetailer') + open('grp-xl-adetailer-1-more') + open('grp-xl-adetailer-1-cn') + top('#grp-xl-adetailer-1-more') + `window.scrollBy(0, -60);` },
     { name: 'gen-flux-extras', online: true, setup: mode('flux') + on('cfgShowLowBitsSwitch') + on('cfgFluxCacheSwitch') + on('cfgNeverOomSwitch') + `${wait(300)}` },
             { name: 'gen-bottom', online: true, setup: mode('xl') + `${wait(450)} window.scrollTo(0, document.documentElement.scrollHeight); ${wait(350)}` },
 
@@ -109,7 +139,8 @@ export const SHOTS = [
     { name: 'style-editor', online: true, wait: 800, setup: mode('xl') + `window.StyleManager.open('xl'); ${wait(700)} { const st = (window.StyleManager.styles || []).find(x => /cinematic/i.test(x.name)) || window.StyleManager.styles[0]; if (st) window.StyleManager.openEditor(st.name); } ${wait(500)}` },
     { name: 'checkpoint-manager', online: true, wait: 1000, setup: `${tab('cfg')} openCheckpointManager(); ${wait(800)}` },
         { name: 'checkpoint-config', online: true, wait: 900, setup: `${tab('cfg')} openCheckpointManager(); ${wait(600)} window.openCheckpointConfig('dreamshaperXL_lightning.safetensors [4496b36d48]'); ${wait(600)}` },
-    { name: 'fc-confirm', online: true, wait: 500, setup: mode('xl') + onAsk('cfgForgeCoupleSwitch') },
+    { name: 'show-for-adetailer', online: true, setup: tab('cfg') + adv + cfgOpen('cfg-extensions') + "ShowFor.open('adetailer');" },
+    { name: 'fc-confirm', online: true, wait: 500, setup: mode('xl') + "localStorage.removeItem('bojroShow_forgecouple_xl'); ShowFor.open('forgecouple'); document.getElementById('showFor_xl').click();" },
     { name: 'adetailer-labels', online: true, wait: 700, setup: `${tab('cfg')} openAdetailerLabelsModal(); ${wait(500)}` },
 
     // ---- with images: the pretend Forge "generates" (prep steps make them first) ----
@@ -138,6 +169,7 @@ export const SHOTS = [
     { name: 'prompt-colors', online: true, wait: 600, setup: mode('xl') + 'openPromptColorsHelp();' + wait(300) },
     { name: 'prompt-guide', online: true, wait: 700, setup: mode('xl') + 'openPromptGuide();' + wait(400) },
     { name: 'gen-wildcards', online: true, wait: 900, setup: mode('xl') + setPrompt('xl_prompt', 'masterpiece, best quality, 1girl, __hair color__, __casual outfits__, __weather__, <lora:detailTweaker_xl:0.8>') + wait(500) + top('#xl_prompt') + 'window.scrollBy(0, -70);' },
+    { name: 'wc-locks', online: true, setup: mode('xl') + wildcardPicks },
     { name: 'wc-basic', online: true, wait: 900, setup: mode('xl') + "Wildcards.open(); WcAdvanced.setMode('basic');" + wait(600) },
     { name: 'wc-advanced', online: true, wait: 900, setup: mode('xl') + "Wildcards.open(); WcAdvanced.setMode('advanced');" + wait(600) },
     { name: 'wc-editor', online: true, keep: true, wait: 900, setup: "Wildcards.edit('hair color');" + wait(700) },
