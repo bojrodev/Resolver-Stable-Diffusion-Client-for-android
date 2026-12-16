@@ -1,7 +1,6 @@
 {
-  "version": "3.1.1",
-  "isNativeRequired": false,
-  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.1",
-  "url": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/download/v3.1.1/ota3.1.1.zip",
-  "note": "Resolver v3.1.1: Advanced Control\n\n• Config opens in a clean Simple mode with just the essentials\n• Hold the CPU in the new Mode selector to unlock Advanced Control and every option\n• Search is now an icon beside the Mode selector\n• Notice links open in a browser tab\n• Readable toasts in light mode\n\nInstalls in the app, no new APK needed. On a version older than 3.1, install the v3.1 APK first. Your images and settings stay."
+  "version": "3.2",
+  "isNativeRequired": true,
+  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.2",
+  "note": "Resolver 3.2 adds wildcard locks, better search and prompt wrapping, and per-model extension controls. It also improves ComfyUI error recovery, image loading, and Android background notifications.\n\nTap Install Update to open the release page. Download Resolver-v3.2.apk and install it over your current Resolver app to keep your images and settings."
 }
