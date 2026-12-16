@@ -46,12 +46,18 @@
     // Takes the group's other LoRAs out of the prompt before one of its LoRAs goes in (LoraManager.toggle(), LoraVariants.apply()).
     // LoRAs with Slider on are left out of this both ways, so a group's sliders can all be in together.
     const isSlider = n => !!(window.LoraSliders && window.LoraSliders.hasSlider(n));
-    async function clearOthers(name) {
+    async function clearOthers(name, promptEl = document.getElementById(LM().resolvePromptId()), targetBox = null) {
         const g = groupOf(name);
-        if (!g || isSlider(name)) return;
-        for (const m of g.members) {
-            const l = m !== name && !isSlider(m) && loraByName(m);
-            if (l && inPrompt(l)) await LM().toggle(tagOf(l), m);
+        if (!g || !promptEl || isSlider(name)) return;
+        const manager = LM();
+        const mode = promptEl.id.replace(/_prompt$/, '');
+        const local = window.ForgeCouple?.isOn(mode) && manager.regionGroupTypes.includes(loraConfigs[name]?.type);
+        const box = local ? targetBox || manager.triggerBox(promptEl, loraConfigs[name]).id : null;
+        for (const member of g.members) {
+            const lora = member !== name && !isSlider(member) && loraByName(member);
+            if (!lora) continue;
+            const alias = tagOf(lora);
+            if (manager.hasLora(promptEl.value, alias)) await manager.toggle(alias, member, promptEl.id, box);
         }
     }
 
@@ -73,8 +79,8 @@
             if (g.hideParents && lv && lv.enabledFor(l.name)) {
                 let vs = lv.list(l.name);
                 if (query && !titleHit && !matches(nameOf(l), query)) vs = vs.filter(v => matches(v.name, query));
-                const active = activeVariantOf(l);
-                vs.forEach(v => items.push(Object.assign({}, l, { _variant: v, _inGroup: g.id, _flat: true, _rank: v.id === active ? 0 : v.pinned ? 1 : 2, _label: v.name })));
+                const active = lv.activeVariants(lv.currentMode(), tagOf(l), l.name);
+                vs.forEach(v => items.push(Object.assign({}, l, { _variant: v, _inGroup: g.id, _flat: true, _rank: active.includes(v.id) ? 0 : v.pinned ? 1 : 2, _label: v.name })));
             } else {
                 items.push(Object.assign({}, l, { _inGroup: g.id, _rank: inPrompt(l) ? 0 : g.pinned.includes(l.name) ? 1 : 2, _label: nameOf(l) }));
             }
@@ -105,21 +111,26 @@
         const rest = sorted.filter(l => !grouped.has(l.name));
         const inBase = new Set(base.map(l => l.name));
         const heads = [];
+        const content = LM().contentHits;
+        const searchRank = name => content?.get(name) ?? -1;
         groups.forEach(g => {
             if (view === 'starred' && !g.fav) return;
             const titleHit = !!query && matches(g.title, query);
             const lv = LV();
             let ls = g.members.map(loraByName).filter(l => l && (view === 'starred' || (inBase.has(l.name) && inView(l))));
-            const content = window.LoraManager && window.LoraManager.contentHits;
             if (query && !titleHit) ls = ls.filter(l => matches(nameOf(l), query) || (lv && lv.variantMatches(l, query)) || (content && content.has(l.name)));
             if (!ls.length) return;
             const bySearch = !!query && !titleHit;
             shown[g.id] = { members: ls, titleHit, bySearch };
-            heads.push({ name: HEAD + g.id, _groupHead: g.id, _title: g.title, _active: ls.some(inPrompt) });
+            heads.push({
+                name: HEAD + g.id, _groupHead: g.id, _title: g.title, _active: ls.some(inPrompt),
+                _searchRank: titleHit ? -1 : Math.min(...ls.map(l => searchRank(l.name)))
+            });
         });
         const activeOf = x => (x._groupHead ? x._active : inPrompt(x));
         const order = loraOrder();
-        const all = rest.concat(heads).sort((a, b) => (activeOf(b) - activeOf(a)) || order(a, b));
+        const rankOf = x => x._groupHead ? x._searchRank : searchRank(x.name);
+        const all = rest.concat(heads).sort((a, b) => (activeOf(b) - activeOf(a)) || (rankOf(a) - rankOf(b)) || order(a, b));
         const out = [];
         all.forEach(x => {
             out.push(x);

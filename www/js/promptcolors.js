@@ -15,6 +15,22 @@
 
     // The classes of each character, then runs of the same classes as spans.
     function paint(t, perLine) {
+        const { cls, warnAt } = classes(t, perLine), n = t.length;
+        let h = '', cur = '', buf = '';
+        const flush = () => { if (buf) h += cur ? `<span class="${cur}">${buf}</span>` : buf; buf = ''; };
+        for (let i = 0; i <= n; i++) {
+            if (warnAt[i] & 2) { flush(); h += '</span>'; }
+            if (warnAt[i] & 1) { flush(); h += '<span class="pc-warn">'; }
+            if (i === n) break;
+            if (cls[i] !== cur) { flush(); cur = cls[i]; }
+            buf += esc(t[i]);
+        }
+        flush();
+        return h + '\n';
+    }
+    // Each character's classes (cls[i], space-separated) and where [tag:0.5]'s wavy line starts (warnAt[i] & 1) and
+    // ends (& 2).
+    function classes(t, perLine) {
         const n = t.length, cls = new Array(n).fill(''), taken = new Uint8Array(n);
         const mark = (a, b, c) => { for (let i = a; i < b; i++) { cls[i] = c; taken[i] = 1; } };
         const add = (a, b, c) => { for (let i = a; i < b; i++) cls[i] = cls[i] ? cls[i] + ' ' + c : c; };
@@ -79,6 +95,20 @@
         // A weight: :1.2 just before a closing bracket.
         re = /:\s*-?\d*\.?\d+(?=\s*[)\]])/g;
         while ((m = re.exec(t))) if (!taken[m.index]) mark(m.index, m.index + m[0].length, 'pc-wt');
+        // [A:B:0.5] and [A::0.5] (prompt editing): the colon between A and B in the same color, at the brackets' own
+        // level (not one inside a nested group).
+        pairs.forEach(([a, b]) => {
+            if (t[a] !== '[' || !/\bpc-wt\b/.test(cls[b - 1] || '')) return;
+            let d = 0, last = -1;
+            for (let i = a + 1; i < b; i++) {
+                const c = t[i];
+                if (t[i - 1] === '\\') continue;
+                if (c === '(' || c === '[' || c === '{') d++;
+                else if (c === ')' || c === ']' || c === '}') d--;
+                else if (c === ':' && d === 0 && !taken[i]) last = i;
+            }
+            if (last > a) mark(last, last + 1, 'pc-wt');
+        });
         re = /\|/g;
         // A pipe inside a choice takes the choice's color (pc-wcin, set above).
         while ((m = re.exec(t))) if (!taken[m.index]) mark(m.index, m.index + 1, /\bpc-wcin\b/.test(cls[m.index]) ? 'pc-pipe pc-wcin' : 'pc-pipe');
@@ -89,17 +119,110 @@
         re = /\[[^\[\]:|\n]+:\s*\d*\.?\d+\s*\]/g;
         const warnAt = new Uint8Array(n + 1);
         while ((m = re.exec(t))) { warnAt[m.index] = 1; warnAt[m.index + m[0].length] |= 2; }
-        let h = '', cur = '', buf = '';
-        const flush = () => { if (buf) h += cur ? `<span class="${cur}">${buf}</span>` : buf; buf = ''; };
+        return { cls, warnAt };
+    }
+
+    // The prompt boxes' layer as one run of text colored by ::highlight() (Chrome 105+): a run of spans can wrap a
+    // fraction of a pixel differently from the box's own text, putting what's shown a line away from the caret. The
+    // colors are style.css's .pc-* rules (kept in step by hand): a class's color and background, the last matching rule
+    // winning as there, .pc-wc.pc-wcin over both.
+    const HL = !!(window.CSS && CSS.highlights && typeof window.Highlight === 'function');
+    const HL_RULES = [
+        ['pc-d0', 'var(--pc-d0)'], ['pc-d1', 'var(--pc-d1)'], ['pc-d2', 'var(--pc-d2)'], ['pc-bad', 'var(--pc-badfg)', 'var(--pc-bad)'],
+        ['pc-wt', 'var(--pc-wt)'], ['pc-lo', 'var(--pc-lo)'], ['pc-wc', 'var(--pc-wc)'], ['pc-pipe', 'var(--pc-wc)'],
+        ['pc-wcb', 'var(--pc-ch)'], ['pc-wcin', 'var(--pc-ch)'], ['pc-kw', 'var(--pc-kw)'], ['pc-cm', 'var(--text-muted)'],
+        ['pc-lab', 'var(--pc-lab)'], ['pc-cond', 'var(--text-main)'], ['pc-rule', 'var(--text-main)'], ['pc-brk', 'var(--text-main)', 'var(--pc-brk)']];
+    const hlStyle = new Map(), hlByKey = new Map();
+    let hlSheet = null;
+    function hlStyleOf(c) {
+        if (hlStyle.has(c)) return hlStyle.get(c);
+        const has = new Set(c.split(' ').filter(Boolean));
+        let color = '', bg = '';
+        HL_RULES.forEach(([k, fg, b]) => { if (has.has(k)) { color = fg; if (b) bg = b; } });
+        if (has.has('pc-wc') && has.has('pc-wcin')) color = 'var(--pc-wc)';
+        const st = { color, bg };
+        hlStyle.set(c, st);
+        return st;
+    }
+    // The Highlight for one look (color, background, wave), made and given its ::highlight() rule the first time.
+    function hlFor(color, bg) {
+        const key = color + '|' + bg;
+        let h = hlByKey.get(key);
+        if (h) return h;
+        h = new Highlight();
+        const name = 'pc-hl' + hlByKey.size;
+        hlByKey.set(key, h);
+        CSS.highlights.set(name, h);
+        if (!hlSheet) { hlSheet = document.createElement('style'); hlSheet.id = 'pcHighlightStyles'; document.head.appendChild(hlSheet); }
+        hlSheet.textContent += `::highlight(${name}) { ${color ? `color: ${color}; ` : ''}${bg ? `background-color: ${bg}; ` : ''}}\n`;
+        return h;
+    }
+    function hlClear(ta) {
+        (ta._pcRanges || []).forEach(([h, r]) => h.delete(r));
+        ta._pcRanges = [];
+    }
+    // The layer's text, and its colors as ranges of it (none while it's faded).
+    // The [tag:0.5] waves as stretches of the text (drawn by hlWaves() once the layer is placed).
+    function hlLay(ta, v, t, muted) {
+        hlClear(ta);
+        v.textContent = t + '\n';
+        ta._pcWaves = [];
+        ta._pcWaveKey = null;
+        if (muted || !t) return;
+        const { cls, warnAt } = classes(t, WC_TEXT.has(ta.id)), node = v.firstChild, n = t.length;
+        let start = 0, cur = null, waveAt = -1;
+        const close = i => {
+            if (cur && i > start && (cur.color || cur.bg)) {
+                const r = new Range();
+                r.setStart(node, start);
+                r.setEnd(node, i);
+                const h = hlFor(cur.color, cur.bg);
+                h.add(r);
+                ta._pcRanges.push([h, r]);
+            }
+        };
         for (let i = 0; i <= n; i++) {
-            if (warnAt[i] & 2) { flush(); h += '</span>'; }
-            if (warnAt[i] & 1) { flush(); h += '<span class="pc-warn">'; }
-            if (i === n) break;
-            if (cls[i] !== cur) { flush(); cur = cls[i]; }
-            buf += esc(t[i]);
+            if ((warnAt[i] & 2) && waveAt >= 0) { ta._pcWaves.push([waveAt, i]); waveAt = -1; }
+            if ((warnAt[i] & 1) && i < n) waveAt = i;
+            const st = i < n ? hlStyleOf(cls[i]) : null;
+            const look = st && { color: st.color, bg: st.bg };
+            if (!cur || !look || look.color !== cur.color || look.bg !== cur.bg) { close(i); start = i; cur = look; }
         }
-        flush();
-        return h + '\n';
+    }
+    // A wavy underline under each [tag:0.5], one piece per line it runs over. (A ::highlight() wavy underline is
+    // restarted by Chrome on every piece of text it paints, so a long tag's wave came out broken.) Drawn again when the
+    // text, the layer's width or its font size changes.
+    function hlWaves(ta, v) {
+        const waves = ta._pcWaves || [];
+        const key = v.style.width + '|' + v.style.fontSize + '|' + waves.length;
+        if (ta._pcWaveKey === key) return;
+        v.querySelectorAll('.pc-wv').forEach(d => d.remove());
+        ta._pcWaveKey = key;
+        const node = v.firstChild;
+        if (!waves.length || !node || node.nodeType !== 3) return;
+        const box = v.getBoundingClientRect();
+        if (!box.width) { ta._pcWaveKey = null; return; }
+        const x0 = box.left + v.clientLeft - v.scrollLeft, y0 = box.top + v.clientTop - v.scrollTop;
+        waves.forEach(([a, b]) => {
+            const r = new Range();
+            r.setStart(node, a);
+            r.setEnd(node, Math.min(b, node.length));
+            // One per line: rects on the same line joined.
+            const lines = [];
+            Array.from(r.getClientRects()).forEach(c => {
+                if (!c.width) return;
+                const l = lines.find(x => Math.abs(x.bottom - c.bottom) < 2);
+                if (l) { l.left = Math.min(l.left, c.left); l.right = Math.max(l.right, c.right); } else lines.push({ left: c.left, right: c.right, bottom: c.bottom });
+            });
+            lines.forEach(l => {
+                const d = document.createElement('div');
+                d.className = 'pc-wv';
+                d.style.left = (l.left - x0) + 'px';
+                d.style.top = (l.bottom - y0 - 3) + 'px';
+                d.style.width = (l.right - l.left) + 'px';
+                v.appendChild(d);
+            });
+        });
     }
 
     // paint() as HTML for one line or text shown elsewhere (the LIST view, Analyze, the Prompt Guide), without the layer's last newline.
@@ -167,7 +290,9 @@
     function place(ta) {
         const v = ta._pcView;
         if (!v) return;
-        if (!ta.offsetParent) { v.style.display = 'none'; return; }
+        // Hidden with its parent (a tab or window not shown), the layer is hidden too and kept as it is, ready when the
+        // parent is shown again (hiding it would leave the box empty until the next frames redraw it).
+        if (!ta.offsetParent) { if (ta.parentElement && ta.parentElement.getClientRects().length) v.style.display = 'none'; return; }
         // The box moved into another parent (a SHOW ALL wrap, cfg.js capPill()): the layer goes with it.
         const parent = ta.parentElement;
         if (parent && v.parentElement !== parent) {
@@ -181,8 +306,14 @@
         v.style.fontSize = fittedSize(ta, v, cs);
         v.style.left = ta.offsetLeft + 'px';
         v.style.top = ta.offsetTop + 'px';
-        v.style.width = ta.offsetWidth + 'px';
-        v.style.height = ta.offsetHeight + 'px';
+        // The box's exact size (offsetWidth rounds it, and a fifth of a pixel less room wraps a line sooner than the box
+        // does); from its layout, not its rect, so a window's opening scale doesn't come into it. The style gives three
+        // decimals and layout rounds down to 1/64px, so 0.005px more lands on the box's own size.
+        const edges = k => parseFloat(cs[k + 'Left'] || 0) + parseFloat(cs[k + 'Right'] || 0);
+        const edgesV = k => parseFloat(cs[k + 'Top'] || 0) + parseFloat(cs[k + 'Bottom'] || 0);
+        const border = cs.boxSizing === 'border-box';
+        v.style.width = ((border ? parseFloat(cs.width) : parseFloat(cs.width) + edges('padding') + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth)) + 0.005) + 'px';
+        v.style.height = ((border ? parseFloat(cs.height) : parseFloat(cs.height) + edgesV('padding') + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)) + 0.005) + 'px';
         // A scroll bar takes room from the box's text; the layer gives up the same.
         const bar = ta.offsetWidth - ta.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
         if (bar > 0) v.style.paddingRight = (parseFloat(cs.paddingRight) + bar) + 'px';
@@ -190,13 +321,20 @@
         v.style.opacity = cs.opacity;
         v.classList.toggle('pc-muted', ta.classList.contains('neg-prompt-inert') || ta.disabled);
         v.scrollTop = ta.scrollTop;
+        if (HL) hlWaves(ta, v);
     }
     function draw(ta) {
         const v = ta._pcView;
         if (!v) return;
-        if (!ta.isConnected) { boxes.delete(ta); return; }
+        if (!ta.isConnected) { if (HL) hlClear(ta); boxes.delete(ta); return; }
         const t = valueDesc.get.call(ta);
-        if (t !== ta._pcLast) { ta._pcLast = t; v.innerHTML = paint(t, WC_TEXT.has(ta.id)); }
+        const muted = ta.classList.contains('neg-prompt-inert') || ta.disabled;
+        if (t !== ta._pcLast || (HL && muted !== ta._pcMuted)) {
+            ta._pcLast = t;
+            ta._pcMuted = muted;
+            if (HL) hlLay(ta, v, t, muted);
+            else v.innerHTML = paint(t, WC_TEXT.has(ta.id));
+        }
         place(ta);
     }
     const queue = new Set();
@@ -243,7 +381,9 @@
         ta.removeEventListener('scroll', ta._pcScroll);
         ta.removeEventListener('focus', ta._pcFocus);
         if (ta._pcParentPos) { ta.parentElement.style.position = ''; delete ta._pcParentPos; }
+        if (HL) hlClear(ta);
         delete ta._pcLast;
+        delete ta._pcMuted;
         boxes.delete(ta);
     }
     function scan(root) {

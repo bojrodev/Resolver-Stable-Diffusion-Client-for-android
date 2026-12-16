@@ -40,15 +40,16 @@ async function performNativeRequest(url, options = {}) {
 
     const t0 = Date.now();
     try {
-        const request = window.Capacitor.Plugins.CapacitorHttp.request({
-            method: method,
-            url: url,
-            headers: headers,
-            data: data
-        });
         // The native request can't be cancelled; an aborted signal just stops waiting for it.
         const signal = options.signal;
-        if (signal && signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const request = window.Capacitor.Plugins.CapacitorHttp.request({
+            method,
+            url,
+            headers,
+            data,
+            ...(options.responseType === 'blob' ? { responseType: 'blob' } : {})
+        });
         const response = !signal ? await request : await new Promise((resolve, reject) => {
             const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
             signal.addEventListener('abort', onAbort, { once: true });
@@ -59,16 +60,37 @@ async function performNativeRequest(url, options = {}) {
         if (window.dbg && Date.now() - t0 > 15000) window.dbg(`native ${method} ${String(url).replace(/^https?:\/\/[^/]+/, '')} took ${Math.round((Date.now() - t0) / 1000)}s`);
         // Return a Fetch-Compatible Response Object
         const raw = response.data;
+        const responseHeaders = new Headers(response.headers);
+        const contentType = responseHeaders.get('content-type') || '';
+        const ok = response.status >= 200 && response.status < 300;
+        // Android still returns parsed JSON and text error bodies in blob mode.
+        const isBase64 = options.responseType === 'blob' && ok && !contentType.includes('application/json');
+        const responseText = () => typeof raw === 'string' ? raw : JSON.stringify(raw);
+        let bodyBlob;
+        const blob = async () => {
+            if (bodyBlob) return bodyBlob;
+            if (isBase64) {
+                const binary = atob(raw ?? '');
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+                bodyBlob = new Blob([bytes], { type: contentType });
+            } else {
+                bodyBlob = new Blob([responseText() ?? ''], { type: contentType });
+            }
+            return bodyBlob;
+        };
+
         return {
             // Reply size for the Data Usage Tracker; only worked out when read.
-            get nativeBytes() { return raw == null ? 0 : (typeof raw === 'string' ? raw.length : JSON.stringify(raw).length); },
-            ok: response.status >= 200 && response.status < 300,
+            get nativeBytes() { return raw == null ? 0 : responseText().length; },
+            ok,
             status: response.status,
-            statusText: response.status >= 200 && response.status < 300 ? "OK" : "Error",
-            headers: new Headers(response.headers),
-            json: async () => response.data,
-            text: async () => typeof response.data === 'string' ? response.data : JSON.stringify(response.data),
-            blob: async () => new Blob([JSON.stringify(response.data)])
+            statusText: ok ? "OK" : "Error",
+            headers: responseHeaders,
+            json: async () => isBase64 ? JSON.parse(await (await blob()).text()) : raw,
+            text: async () => isBase64 ? (await blob()).text() : responseText(),
+            blob,
+            arrayBuffer: async () => (await blob()).arrayBuffer()
         };
 
     } catch (error) {
@@ -76,6 +98,12 @@ async function performNativeRequest(url, options = {}) {
         if (error?.name !== 'AbortError') console.error("[NativeProxy] Request Failed:", error);
         throw error;
     }
+}
+
+async function fetchImageBlob(url, options) {
+    const response = await fetch(url, { ...options, responseType: 'blob' });
+    if (!response.ok) throw new Error(`Image request failed (HTTP ${response.status})`);
+    return response.blob();
 }
 
 // 3. Global Override Logic
@@ -750,7 +778,7 @@ async function loadSidecarConfig(loraName, loraPath) {
     };
     try {
         const basePath = loraPath.substring(0, loraPath.lastIndexOf('.'));
-        const jsonUrl = `${HOST}/file=${basePath}.json`;
+        const jsonUrl = `${HOST}/file=${forgeFilePath(basePath)}.json`;
         const res = await fetch(jsonUrl);
         if (res.ok) {
             const data = await res.json();

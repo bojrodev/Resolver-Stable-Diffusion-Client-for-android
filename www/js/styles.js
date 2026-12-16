@@ -225,7 +225,7 @@ window.StyleManager = {
             return;
         }
         try {
-            await this.setPendingThumb(await (await fetch(url)).blob());
+            await this.setPendingThumb(await fetchImageBlob(url));
         } catch (e) {
             if (typeof Toast !== 'undefined') Toast.show({ text: 'That image could not be read.', duration: 'short' });
         }
@@ -463,8 +463,14 @@ window.StyleManager = {
         const madeAt = new Map(this.styles.map((st, i) => [st, i]));
         const order = ListSort.compare('style', { name: st => st.name, key: st => st.name.toLowerCase(), added: st => madeAt.get(st) || 0 });
         ListSort.paint(document.getElementById('styleSortBtn'), 'style');
-        // A copy is sorted: with no search this was the saved list itself, so the order they were made in was lost.
-        searchFilter(pool, s => (this.searchPrompts ? [s.name, s.prompt || ''].concat(s.fc ? s.fc.regions.map(r => r.t || '') : []) : [s.name]), query).slice()
+        const named = new Set(searchFilter(pool, style => [style.name], query));
+        const contentMatches = style => {
+            if (!this.searchPrompts) return false;
+            const prompts = [style.prompt || '', ...(style.fc?.regions || []).map(region => region.t || '')];
+            return contentRank(contentIndex([prompts.join('\n').split(/[,\n]/)]), query, true) >= 0;
+        };
+        const matches = query ? pool.filter(style => named.has(style) || contentMatches(style)) : pool.slice();
+        matches
             // Active styles first, as in the LoRA list.
             .sort((a, b) => (selectedForMode.has(b.name) - selectedForMode.has(a.name)) || (favFirst ? favs.has(b.name) - favs.has(a.name) : 0) || order(a, b))
             .forEach(style => {

@@ -15,6 +15,7 @@ import android.os.PowerManager;
 import android.widget.RemoteViews;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.work.WorkManager;
 
 public class ResolverForegroundService extends Service {
     
@@ -62,7 +63,11 @@ public class ResolverForegroundService extends Service {
     public static void stopService(Context context) {
         Intent intent = new Intent(context, ResolverForegroundService.class);
         intent.setAction(ACTION_STOP_FOREGROUND_SERVICE);
-        context.startService(intent);
+        try {
+            context.startService(intent);
+        } catch (IllegalStateException e) {
+            context.stopService(new Intent(context, ResolverForegroundService.class));
+        }
     }
 
     // --- Service Lifecycle & Lock Management ---
@@ -85,8 +90,20 @@ public class ResolverForegroundService extends Service {
         }
     }
 
+    // No update for this long: the page that drove the job is gone (it updates at least every few seconds).
+    private static final long STALE_MS = 10 * 60 * 1000L;
+    private final android.os.Handler staleHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable stale = () -> {
+        getSharedPreferences("ResolverPrefs", Context.MODE_PRIVATE).edit().putBoolean("should_be_generating", false).apply();
+        WorkManager.getInstance(this).cancelUniqueWork("GenerationWatchdog");
+        releaseLocks();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true);
+        stopSelf();
+    };
+
     private void acquireLocks() {
-        if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire();
+        // With a time limit (renewed by each update), so a lost stop can't hold them for good.
+        if (wakeLock != null) wakeLock.acquire(STALE_MS + 60 * 1000L);
         if (wifiLock != null && !wifiLock.isHeld()) wifiLock.acquire();
     }
 
@@ -97,9 +114,6 @@ public class ResolverForegroundService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // CRITICAL: Acquire locks immediately when the service runs
-        acquireLocks();
-
         if (intent != null) {
             String action = intent.getAction();
             
@@ -108,6 +122,12 @@ public class ResolverForegroundService extends Service {
                 String body = intent.getStringExtra(EXTRA_BODY);
                 if (title == null) title = "Processing";
                 if (body == null) body = "Initializing...";
+
+                if (ACTION_START_FOREGROUND_SERVICE.equals(action) || ACTION_UPDATE_PROGRESS.equals(action)) {
+                    acquireLocks();
+                    staleHandler.removeCallbacks(stale);
+                    staleHandler.postDelayed(stale, STALE_MS);
+                }
 
                 switch (action) {
                     case ACTION_START_FOREGROUND_SERVICE:
@@ -188,6 +208,7 @@ public class ResolverForegroundService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        staleHandler.removeCallbacks(stale);
         releaseLocks(); 
     }
 

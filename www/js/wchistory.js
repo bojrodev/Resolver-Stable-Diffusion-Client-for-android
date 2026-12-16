@@ -153,7 +153,7 @@
             taken.add(keyOf(w.name));
             list.push(w);
         });
-        Wildcards._lib.write(list);
+        if (!Wildcards._lib.write(list)) return;
         await change(s => s.delete(id));
         Wildcards.render();
     }

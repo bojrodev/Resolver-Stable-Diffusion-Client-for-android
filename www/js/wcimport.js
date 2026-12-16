@@ -966,7 +966,7 @@
         const k = toWrite().length, empty = toWrite().filter(w => !w.lines.length).length;
         const mixed = pending.items.filter(i => would(i) && !i.off && i.status === 'replaces' && how(i) === 'merge').length;
         if (!k) return;
-        Wildcards._lib.write(result());
+        if (!Wildcards._lib.write(result())) return;
         // What was loaded from where, for CHECK.
         remember(pending.src);
         pending = null;
@@ -1137,7 +1137,7 @@
         if (!going.size && !u.l) return;
         if (going.size) {
             const list = Wildcards._lib.read(), gone = list.filter(w => going.has(E().nameKey(w.name)));
-            Wildcards._lib.write(list.filter(w => !going.has(E().nameKey(w.name))));
+            if (!Wildcards._lib.write(list.filter(w => !going.has(E().nameKey(w.name))))) return;
             if (window.WcHistory) WcHistory.deletedMany(gone);
         }
         const all = seen();

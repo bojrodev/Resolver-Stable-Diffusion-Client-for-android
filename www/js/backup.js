@@ -392,7 +392,7 @@
                 if (p.styleExtras && Object.keys(p.styleExtras).length) { STYLE_EXTRA.forEach(k => localStorage.removeItem(k)); Object.entries(p.styleExtras).forEach(([k, v]) => localStorage.setItem(k, v)); }
             });
             await part('wildcards', () => {
-                if (window.Wildcards) Wildcards.restoreList(p.wildcards);
+                if (window.Wildcards && !Wildcards.restoreList(p.wildcards)) throw new Error('Wildcard library save failed');
                 if (p.wildcardExtras && Object.keys(p.wildcardExtras).length) { WC_EXTRA.forEach(k => localStorage.removeItem(k)); Object.entries(p.wildcardExtras).forEach(([k, v]) => localStorage.setItem(k, v)); }
             });
             await part('comfy', async () => {

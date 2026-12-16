@@ -69,6 +69,11 @@ function loadConnectionConfig() {
 
     // Show model hints (on by default; stored as the hidden state).
     const hideModelHints = localStorage.getItem('bojroHideModelHints') === 'true';
+    const hideModules = localStorage.getItem('bojroHideModules') === 'true';
+    const showModulesSwitch = document.getElementById('cfgShowModulesSwitch');
+    if (showModulesSwitch) showModulesSwitch.checked = !hideModules;
+    document.body.classList.toggle('no-modules', hideModules);
+
     const showModelHintsSwitch = document.getElementById('cfgShowModelHintsSwitch');
     if (showModelHintsSwitch) showModelHintsSwitch.checked = !hideModelHints;
     // Show UI hints (the model lines among them); the old Show model hints setting now names the GENERATE buttons only.
@@ -91,6 +96,9 @@ function loadConnectionConfig() {
     // Abort Job If App Closes or Disconnects (off by default, jobabort.js).
     const abortOnCloseSwitch = document.getElementById('cfgAbortJobOnCloseSwitch');
     if (abortOnCloseSwitch) abortOnCloseSwitch.checked = localStorage.getItem('bojroAbortJobOnClose') === 'true';
+
+    const oneArtstyleSwitch = document.getElementById('cfgOneArtstyleSwitch');
+    if (oneArtstyleSwitch) oneArtstyleSwitch.checked = localStorage.getItem('bojroOneArtstyle') === 'true';
 
     const promptHistorySwitch = document.getElementById('cfgPromptHistorySwitch');
     if (promptHistorySwitch) promptHistorySwitch.checked = localStorage.getItem('bojroPromptHistory') !== 'false';
@@ -141,51 +149,19 @@ function loadConnectionConfig() {
     const progressBridgeSwitch = document.getElementById('cfgProgressBridgeSwitch');
     if (progressBridgeSwitch) progressBridgeSwitch.checked = localStorage.getItem('bojroProgressBridgeEnabled') === 'true';
 
-    // Show ADetailer/ControlNet default to OFF, split into SDXL/Anima and Other toggles. A one-time migration carries an old single "on" toggle into both, while neither has been touched.
-    try {
-        if (localStorage.getItem('bojroShowAdetailer') === 'true' &&
-            localStorage.getItem('bojroShowAdetailerSdxlAnima') === null &&
-            localStorage.getItem('bojroShowAdetailerOther') === null) {
-            localStorage.setItem('bojroShowAdetailerSdxlAnima', 'true');
-            localStorage.setItem('bojroShowAdetailerOther', 'true');
-        }
-        if (localStorage.getItem('bojroShowControlnet') === 'true' &&
-            localStorage.getItem('bojroShowControlnetSdxlAnima') === null &&
-            localStorage.getItem('bojroShowControlnetOther') === null) {
-            localStorage.setItem('bojroShowControlnetSdxlAnima', 'true');
-            localStorage.setItem('bojroShowControlnetOther', 'true');
-        }
-    } catch (e) {
-        console.error("Show ADetailer/ControlNet split migration failed:", e);
-    }
-    const showAdetailerSdxlAnima = localStorage.getItem('bojroShowAdetailerSdxlAnima') === 'true';
-    const showAdetailerSdxlAnimaSwitch = document.getElementById('cfgShowAdetailerSdxlAnimaSwitch');
-    if (showAdetailerSdxlAnimaSwitch) showAdetailerSdxlAnimaSwitch.checked = showAdetailerSdxlAnima;
-    document.querySelectorAll('.adetailer-section-sdxl-anima').forEach(el => el.classList.toggle('feature-hidden', !showAdetailerSdxlAnima));
-
-    const showAdetailerOther = localStorage.getItem('bojroShowAdetailerOther') === 'true';
-    const showAdetailerOtherSwitch = document.getElementById('cfgShowAdetailerOtherSwitch');
-    if (showAdetailerOtherSwitch) showAdetailerOtherSwitch.checked = showAdetailerOther;
-    document.querySelectorAll('.adetailer-section-other').forEach(el => el.classList.toggle('feature-hidden', !showAdetailerOther));
-
-    // Restored after both switches above, because updateExtraAdetailerPassesToggleState() reads their .checked state.
+    // Restore ADetailer options before painting extension availability.
     const showExtraAdetailerPasses = localStorage.getItem('bojroShowExtraAdetailerPasses') === 'true';
     const showExtraAdetailerPassesSwitch = document.getElementById('cfgShowExtraAdetailerPassesSwitch');
     if (showExtraAdetailerPassesSwitch) showExtraAdetailerPassesSwitch.checked = showExtraAdetailerPasses;
     document.querySelectorAll('.ad-pass-row-extra').forEach(el => el.classList.toggle('hidden', !showExtraAdetailerPasses));
 
-    // Restored here too: its row visibility depends on the same two switches, and it runs before updateExtraAdetailerPassesToggleState().
+    // This extension setting is independent of ordinary ControlNet availability.
     const adetailerControlNetEnabled = localStorage.getItem('bojroAdetailerControlNet') === 'true';
     const adetailerControlNetSwitch = document.getElementById('cfgAdetailerControlNetSwitch');
     if (adetailerControlNetSwitch) adetailerControlNetSwitch.checked = adetailerControlNetEnabled;
     document.querySelectorAll('.adetailer-cn-section').forEach(el => el.classList.toggle('feature-hidden', !adetailerControlNetEnabled));
 
-    if (typeof updateExtraAdetailerPassesToggleState === 'function') updateExtraAdetailerPassesToggleState();
-
-    const showControlnetSdxlAnima = localStorage.getItem('bojroShowControlnetSdxlAnima') === 'true';
-    const showControlnetSdxlAnimaSwitch = document.getElementById('cfgShowControlnetSdxlAnimaSwitch');
-    if (showControlnetSdxlAnimaSwitch) showControlnetSdxlAnimaSwitch.checked = showControlnetSdxlAnima;
-    document.querySelectorAll('.controlnet-section-sdxl-anima').forEach(el => el.classList.toggle('feature-hidden', !showControlnetSdxlAnima));
+    ShowFor.paintAll();
 
     // Recent Uploads: one switch for both RECENT histories (analyzerhistory.js); on if either key is.
     const uploadsOn = localStorage.getItem('bojroAnalyzerHistory') !== 'false' || localStorage.getItem('bojroEditHistory') !== 'false';
@@ -198,12 +174,6 @@ function loadConnectionConfig() {
     // Analyzer Sticky Bar: on unless switched off (analyzer.js).
     const analyzerStickyBarSwitch = document.getElementById('cfgAnalyzerStickyBarSwitch');
     if (analyzerStickyBarSwitch) analyzerStickyBarSwitch.checked = localStorage.getItem('bojroAnalyzerStickyBar') !== 'false';
-
-    const showControlnetOther = localStorage.getItem('bojroShowControlnetOther') === 'true';
-    const showControlnetOtherSwitch = document.getElementById('cfgShowControlnetOtherSwitch');
-    if (showControlnetOtherSwitch) showControlnetOtherSwitch.checked = showControlnetOther;
-    document.querySelectorAll('.controlnet-section-other').forEach(el => el.classList.toggle('feature-hidden', !showControlnetOther));
-    if (typeof updateFsControlNetButtons === 'function') updateFsControlNetButtons();
 
     // Checkpoint Manager count beside MANAGE.
     if (typeof updateCheckpointManagerCount === 'function') updateCheckpointManagerCount();
@@ -422,14 +392,14 @@ window.saveConfiguration = function(showToast = false) {
 const RESET_KEYS = [
     // Interface
     'bojroTheme', 'bojroResultStripLimit', 'bojroAnalyzerHistory', 'bojroEditHistory',
-    'bojroFloatingBrushSize', 'bojroHideModelHints', 'bojroHideUiHints', 'bojroHideMagicPrompt', 'bojroHideGenSpinner', 'bojroGalleryBadgesOff', 'bojroGalleryBadgeOff', 'bojroHideDevPower',
+    'bojroFloatingBrushSize', 'bojroHideModules', 'bojroHideModelHints', 'bojroHideUiHints', 'bojroHideMagicPrompt', 'bojroHideGenSpinner', 'bojroGalleryBadgesOff', 'bojroGalleryBadgeOff', 'bojroHideDevPower',
     'bojro_model_visibility', 'bojroTallPrompt', 'bojroTallNeg', 'bojroAutoGrowPrompt', 'bojroGalleryPerPage', 'bojroGalDates', 'bojroGalDatesBy', 'bojroWildcardsOn',
     'bojroPromptColors', 'bojroGalleryCols', 'bojroGalleryWide', 'bojroAdChipNames',
     // Generation
     'bojroAutoDeleteWarning', 'bojroAutoSave', 'bojroGenerationPollingRate', 'bojroBackgroundPollingRate',
     'bojroKeepSourceSeed', 'bojroProgressBridgeEnabled', 'bojroShowBatchGrids', 'bojroLimitBatchGrid',
     'bojroLivePreviewMobileDataAllowed', 'bojroLpMethod', 'bojroLpMethodMobile', 'bojroLpEveryN', 'bojroLpBorder',
-    'bojroVramProfile', 'bojroConfirmClearVram', 'bojroDockStyle',
+    'bojroVramProfile', 'bojroConfirmClearVram', 'bojroDockStyle', 'bojroOneArtstyle',
     // Models
     'bojroShowAdetailer', 'bojroShowAdetailerOther', 'bojroShowAdetailerSdxlAnima', 'bojroAdetailerControlNet',
     'bojroShowControlnet', 'bojroShowControlnetOther', 'bojroShowControlnetSdxlAnima', 'bojroShowExtraAdetailerPasses',
@@ -444,7 +414,7 @@ const RESET_KEYS = [
     'bojroSceneRecolor', 'bojroSceneRecolorBg', 'bojroSceneDrop', 'bojroSceneNeg',
 ];
 // Which Config and tab sections are open.
-const RESET_PREFIXES = ['bojro_vis_', 'bojro_collapse_'];
+const RESET_PREFIXES = ['bojro_vis_', 'bojro_collapse_', 'bojroShow_'];
 
 function isResetKey(key) {
     return RESET_KEYS.includes(key) || RESET_PREFIXES.some(p => key.startsWith(p));
@@ -459,7 +429,9 @@ window.resetAppConfig = async function() {
         if (isResetKey(key)) keys.push(key);
     }
     keys.forEach(key => localStorage.removeItem(key));
-    if (window.Wildcards) Wildcards.restoreDefaults();
+    if (window.Wildcards && !Wildcards.restoreDefaults()) {
+        await window.appAlert("Settings were reset. Couldn't restore the example wildcards.", { title: 'Wildcard Save Failed', danger: true });
+    }
     // The page reads everything afresh; settings Android keeps its own copy of are sent again at launch.
     try { sessionStorage.setItem('bojroReturnTo', 'button[onclick="resetAppConfig()"]'); } catch (e) {}
     if (typeof paintNativeBg === 'function') paintNativeBg();
@@ -1067,6 +1039,12 @@ window.toggleUiHints = function() {
     localStorage.setItem('bojroHideUiHints', hide ? 'true' : 'false');
     document.body.classList.toggle('no-ui-hints', hide);
 }
+window.toggleModulesShown = function() {
+    const hide = !document.getElementById('cfgShowModulesSwitch').checked;
+    localStorage.setItem('bojroHideModules', String(hide));
+    document.body.classList.toggle('no-modules', hide);
+};
+
 // Show model button names: QUANTUM / TURBO GENERATE on Flux / Z-Image (the setting was "Show model hints").
 window.toggleModelHintsVisibility = function() {
     const hide = !document.getElementById('cfgShowModelHintsSwitch').checked;
@@ -1118,45 +1096,10 @@ window.toggleGenSpinnerVisibility = function() {
     applyGenSpinnerHidden(hide);
 }
 
-// Show ADetailer/ControlNet, split into SDXL/Anima and Other. Hiding a group also turns the feature off for its modes (.feature-hidden, see style.css); each toggle's auto-disable loop covers only its own modes.
-window.toggleAdetailerSectionVisibilitySdxlAnima = function() {
-    const isChecked = document.getElementById('cfgShowAdetailerSdxlAnimaSwitch').checked;
-    localStorage.setItem('bojroShowAdetailerSdxlAnima', isChecked ? 'true' : 'false');
-    document.querySelectorAll('.adetailer-section-sdxl-anima').forEach(el => el.classList.toggle('feature-hidden', !isChecked));
-    if (!isChecked) {
-        ['xl', 'anima'].forEach(mode => {
-            const masterEl = document.getElementById(`${mode}_adetailer_master`);
-            if (masterEl && masterEl.checked && typeof toggleAdetailerMaster === 'function') {
-                toggleAdetailerMaster(mode, false);
-                masterEl.checked = false;
-            }
-        });
-    }
-    if (typeof updateExtraAdetailerPassesToggleState === 'function') updateExtraAdetailerPassesToggleState();
-}
-
-window.toggleAdetailerSectionVisibilityOther = function() {
-    const isChecked = document.getElementById('cfgShowAdetailerOtherSwitch').checked;
-    localStorage.setItem('bojroShowAdetailerOther', isChecked ? 'true' : 'false');
-    document.querySelectorAll('.adetailer-section-other').forEach(el => el.classList.toggle('feature-hidden', !isChecked));
-    if (!isChecked) {
-        ['flux', 'qwen', 'krea', 'inp', 'img2img'].forEach(mode => {
-            const masterEl = document.getElementById(`${mode}_adetailer_master`);
-            if (masterEl && masterEl.checked && typeof toggleAdetailerMaster === 'function') {
-                toggleAdetailerMaster(mode, false);
-                masterEl.checked = false;
-            }
-        });
-    }
-    if (typeof updateExtraAdetailerPassesToggleState === 'function') updateExtraAdetailerPassesToggleState();
-}
-
-// Disabled unless at least one of the two switches above is on; force-unchecked (extra passes hidden) when both turn off. Also shows or hides the ADetailer Model Toast Text row, which has the same dependency.
+// Enable these Config rows when ADetailer is available for at least one model family.
 window.updateExtraAdetailerPassesToggleState = function() {
     const sw = document.getElementById('cfgShowExtraAdetailerPassesSwitch');
-    const sdxlAnimaOn = document.getElementById('cfgShowAdetailerSdxlAnimaSwitch')?.checked;
-    const otherOn = document.getElementById('cfgShowAdetailerOtherSwitch')?.checked;
-    const anyAdetailerVisible = sdxlAnimaOn || otherOn;
+    const anyAdetailerVisible = ShowFor.any('adetailer');
     if (sw) {
         sw.disabled = !anyAdetailerVisible;
         if (!anyAdetailerVisible && sw.checked) {
@@ -1418,38 +1361,6 @@ window.toggleAnalyzerStickyBar = function() {
     const isChecked = document.getElementById('cfgAnalyzerStickyBarSwitch').checked;
     localStorage.setItem('bojroAnalyzerStickyBar', isChecked ? 'true' : 'false');
     if (typeof updateAnalyzerStickyBar === 'function') updateAnalyzerStickyBar();
-}
-
-window.toggleControlnetSectionVisibilitySdxlAnima = function() {
-    const isChecked = document.getElementById('cfgShowControlnetSdxlAnimaSwitch').checked;
-    localStorage.setItem('bojroShowControlnetSdxlAnima', isChecked ? 'true' : 'false');
-    document.querySelectorAll('.controlnet-section-sdxl-anima').forEach(el => el.classList.toggle('feature-hidden', !isChecked));
-    if (typeof updateFsControlNetButtons === 'function') updateFsControlNetButtons();
-    if (!isChecked) {
-        ['xl', 'anima'].forEach(mode => {
-            const masterEl = document.getElementById(`${mode}_cn_master`);
-            if (masterEl && masterEl.checked && typeof toggleControlNetMaster === 'function') {
-                toggleControlNetMaster(mode, false);
-                masterEl.checked = false;
-            }
-        });
-    }
-}
-
-window.toggleControlnetSectionVisibilityOther = function() {
-    const isChecked = document.getElementById('cfgShowControlnetOtherSwitch').checked;
-    localStorage.setItem('bojroShowControlnetOther', isChecked ? 'true' : 'false');
-    document.querySelectorAll('.controlnet-section-other').forEach(el => el.classList.toggle('feature-hidden', !isChecked));
-    if (typeof updateFsControlNetButtons === 'function') updateFsControlNetButtons();
-    if (!isChecked) {
-        ['flux', 'qwen', 'krea', 'inp', 'img2img'].forEach(mode => {
-            const masterEl = document.getElementById(`${mode}_cn_master`);
-            if (masterEl && masterEl.checked && typeof toggleControlNetMaster === 'function') {
-                toggleControlNetMaster(mode, false);
-                masterEl.checked = false;
-            }
-        });
-    }
 }
 
 // Standard "Show X" pattern: off by default.

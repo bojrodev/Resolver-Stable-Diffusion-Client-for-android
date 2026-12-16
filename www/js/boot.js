@@ -378,7 +378,9 @@ window.onload = function() {
         
         // variant (LoRA variants, loravariants.js): { id, weight, trigger, negative } used instead of the LoRA's own; its
         // negative is added after the LoRA's.
-        window.Neo.appInjectConfig = async function(alias, name, textArea, variant = null) {
+        const injectLoraConfig = async function(alias, name, textArea, variant, oneArtstyle, targetBoxId) {
+            const mode = textArea.id.replace(/_prompt$/, '');
+            const checkpointMode = mode === 'inp' && window.LoraManager?.targetMode === 'img2img' ? 'img2img' : mode;
             const loraEntry = window.LoraManager && window.LoraManager.allLoras 
                 ? window.LoraManager.allLoras.find(l => l.name === name) 
                 : null;
@@ -388,6 +390,17 @@ window.onload = function() {
             if (!config && loraEntry && loraEntry.path) {
                 if (typeof Toast !== 'undefined') Toast.show({ text: 'Fetching config...', duration: 'short' });
                 config = await loadSidecarConfig(name, loraEntry.path);
+            }
+
+            if (window.LoraManager?.hasLora(textArea.value, alias)) return;
+            if (oneArtstyle && config?.type === 'artstyle' && window.LoraManager) {
+                const manager = window.LoraManager;
+                await manager.loadPromptLoraConfigs(mode, textArea.value);
+                for (const other of manager.lorasInPrompt(mode, textArea.value, alias)) {
+                    if (other.name && other.name !== name && loraConfigs[other.name]?.type === 'artstyle') {
+                        await manager.toggle(other.alias, other.name, textArea.id);
+                    }
+                }
             }
 
             const hasVariantWeight = variant && variant.id && variant.weight !== undefined && variant.weight !== null && variant.weight !== '';
@@ -401,14 +414,15 @@ window.onload = function() {
             // Removed segment by segment, so the trigger's own line breaks stay.
             // With Forge Couple on, they go to the region box last tapped instead (forgecouple.js).
             // Tool, Artstyle, Background and Slider LoRAs are for the whole image: always the background (prompt box).
-            const wholeImage = !!(config && ['tool', 'artstyle', 'background', 'slider'].includes(config.type));
-            const triggerBox = (!wholeImage && window.ForgeCouple && window.ForgeCouple.triggerBox(textArea.id.replace(/_prompt$/, ''))) || textArea;
+            const triggerBox = document.getElementById(targetBoxId) || window.LoraManager?.triggerBox(textArea, config) || textArea;
+            if (window.LoraGroups) await window.LoraGroups.clearOthers(name, textArea, triggerBox.id);
             const presentTags = boxTagSet(triggerBox);
             const formattedTrigger = window.formatInsertedTags ? window.formatInsertedTags(rawTrigger, textArea.id.replace(/_prompt$/, '')) : rawTrigger;
             const triggerText = removeTagsFromText(formattedTrigger, new Set(parseTagList(formattedTrigger).map(normaliseTag).filter(n => presentTags.has(n))));
             const addedTriggers = parseTagList(triggerText);
+            const alreadyPresent = window.LoraManager?.hasLora(textArea.value, alias) ?? textArea.value.includes(`<lora:${alias}:`);
             // Its trigger words missing from every box: other LoRAs listing them lost them (they were deleted).
-            if (window.LoraManager && !textArea.value.includes(`<lora:${alias}:`)) {
+            if (window.LoraManager && !alreadyPresent) {
                 const everywhere = new Set([...presentTags, ...boxTagSet(textArea), ...(window.ForgeCouple ? window.ForgeCouple.regionTags(textArea.id.replace(/_prompt$/, '')) : [])]);
                 const missing = [...new Set(withFormattedPieces(parseTagList(formattedTrigger)).map(normaliseTag))].filter(n => !everywhere.has(n));
                 window.LoraManager.releaseMissing(textArea.id.replace(/_prompt$/, ''), alias, missing, textArea.value);
@@ -416,7 +430,7 @@ window.onload = function() {
             const trigger = triggerText && triggerBox === textArea ? ` ${triggerText}` : "";
             const loraTag = `<lora:${alias}:${weight}>${trigger}`;
 
-            if (!textArea.value.includes(`<lora:${alias}:`)) {
+            if (!alreadyPresent) {
                 // Add a leading separator only when there is content to separate from (as appendTagsToBox(), utils.js).
                 const trimmed = textArea.value.replace(/\s+$/, "");
                 let sep;
@@ -430,11 +444,13 @@ window.onload = function() {
                 if (triggerText && triggerBox !== textArea) window.ForgeCouple.addTo(triggerBox, triggerText);
 
                 // Remember exactly what was inserted (persisted) so toggle() can remove precisely that; trigger is kept for word-by-word fallback.
-                const mode = textArea.id.replace(/_prompt$/, '');
                 if (window.LoraManager) {
                     if (!window.LoraManager.appliedInsertions[mode]) window.LoraManager.appliedInsertions[mode] = {};
                     // inserted: the trigger words it added, which are the ones removed with it (toggle()). variant: which one (null: the default).
-                    window.LoraManager.appliedInsertions[mode][alias] = { insertion, trigger: rawTrigger, inserted: addedTriggers, variant: variant && variant.id ? variant.id : null };
+                    window.LoraManager.appliedInsertions[mode][alias] = {
+                        insertion, trigger: rawTrigger, inserted: addedTriggers, box: triggerBox.id,
+                        variant: variant?.id || null, negative: variant?.negative || ''
+                    };
                     window.LoraManager.saveInsertions(mode);
                 }
 
@@ -446,6 +462,9 @@ window.onload = function() {
                 if (window.LoraManager && additionalNegative) {
                     window.LoraManager.applyAdditionalNegative(mode, alias, additionalNegative);
                 }
+
+                const checkpointSwitched = window.LoraManager?.applyCheckpointOverride(mode, alias, config, checkpointMode);
+                if (checkpointSwitched && typeof Toast !== 'undefined') Toast.show({ text: 'LoRA checkpoint applied', duration: 'short' });
 
                 // Apply this LoRA's Sampler/Schedule/Steps/CFG overrides to the current tab when it is added. Each is applied only if the LoRA set a non-empty value.
                 if (config) {
@@ -480,10 +499,23 @@ window.onload = function() {
                         } else if (typeof saveLiveGenParams === 'function') {
                             saveLiveGenParams(mode);
                         }
-                        if (typeof Toast !== 'undefined') Toast.show({ text: 'LoRA overrides applied', duration: 'short' });
+                        if (!checkpointSwitched && typeof Toast !== 'undefined') Toast.show({ text: 'LoRA overrides applied', duration: 'short' });
                     }
                 }
             }
+        };
+
+        // A second insertion must see the first one's group replacements in this prompt.
+        const pendingLoraInserts = new WeakMap();
+        window.Neo.appInjectConfig = function(alias, name, textArea, variant = null, targetBoxId = null) {
+            const oneArtstyle = localStorage.getItem('bojroOneArtstyle') === 'true';
+            const insert = () => injectLoraConfig(alias, name, textArea, variant, oneArtstyle, targetBoxId);
+            const previous = pendingLoraInserts.get(textArea) || Promise.resolve();
+            const pending = previous.then(insert, insert);
+            pendingLoraInserts.set(textArea, pending);
+            return pending.finally(() => {
+                if (pendingLoraInserts.get(textArea) === pending) pendingLoraInserts.delete(textArea);
+            });
         };
 
         // Back on Config at the Restore or Reset button that reloaded the app (backup.js, cfg.js).

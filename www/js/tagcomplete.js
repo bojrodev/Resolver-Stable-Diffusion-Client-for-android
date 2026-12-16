@@ -61,7 +61,7 @@
     // The file in use: the one picked here, else the server's.
     const fileFor = (k, o = settings()) => picked(k) || (k === 'tag' ? o.tagFile : o.extraFile) || 'None';
 
-    const fileUrl = path => `${HOST}/file=${path}`;
+    const fileUrl = path => `${HOST}/file=${forgeFilePath(path)}`;
 
     async function fetchText(url, method = 'GET') {
         const ctl = new AbortController();

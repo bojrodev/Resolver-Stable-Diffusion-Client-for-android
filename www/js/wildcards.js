@@ -28,11 +28,21 @@
         if (raw !== lastRaw) { lastRaw = raw; lastList = read(); }
         return E.compile(lastList);
     }
+    const contentCache = new Map();
+    let contentRaw = null;
     function write(list) {
-        try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {}
+        try {
+            localStorage.setItem(KEY, JSON.stringify(list));
+        } catch (e) {
+            if (window.dbg) dbg('Wildcard save failed: ' + e.name);
+            toast("Couldn't save the wildcard library");
+            return false;
+        }
+        contentCache.clear();
         if (window.WcAdvanced && WcAdvanced.paintCountSoon) WcAdvanced.paintCountSoon();
         // All combinations' count changes with the library too.
         if (window.MoreSettings && MoreSettings.paintAllSoon) MoreSettings.paintAllSoon();
+        return true;
     }
     const enabled = () => localStorage.getItem(ON_KEY) !== 'false';
     const options = w => weighted(w).map(o => o.text);
@@ -54,7 +64,25 @@
         const lib = E.compile(list);
         return texts.some(t => typeof t === 'string' && ([...t.matchAll(new RegExp(E.CALL.source, 'g'))].some(m => E.entry(lib, m[1])) || E.hasVariant(t) || E.hasGlob(t, lib)));
     }
-    // mode: the job's tab, for random::<LoRA type> (randomtokens.js); wc false: random:: only (wildcards off).
+    function exclusions(negative) {
+        const text = typeof negative === 'string' ? negative : '';
+        const negTags = E.ownTags(text);
+        const avoid = new Set(negTags.filter(t => t[0] !== '~'));
+        // ~word also matches tags ending in that word.
+        avoid.ends = negTags.filter(t => t[0] === '~').map(t => t.slice(1).trim()).filter(Boolean);
+        return { avoid, ban: E.callsIn(text) };
+    }
+    function dropConflicts(out, source, avoid, worn = {}) {
+        const own = new Set(E.ownTags(source));
+        return out.split('\n').map((line, i) => {
+            const occ = worn.lines ? worn.lines[i] : worn.all;
+            return line.split(',').filter(x => {
+                const key = E.plainTag(x);
+                return !key || own.has(key) || !E.avoided(avoid, key) && !(occ && occ.size && E.clashTag(key, occ));
+            }).join(',');
+        }).join('\n');
+    }
+    // mode selects the tab's random:: LoRA pool. With wildcards off, expand random:: only.
     function resolvePayload(payload, list, index = 0, memo = new Map(), problems = null, mode = 'xl', wc = true, record = null) {
         let p = { ...payload };
         if (!wc) return window.RandomTokens ? RandomTokens.expandPayload(p, mode, memo, problems, index) : p;
@@ -62,25 +90,16 @@
         // again after, for ones a wildcard gave.
         if (window.RandomTokens && RandomTokens.inPayload(p)) p = RandomTokens.expandPayload(p, mode, memo, problems, index);
         const lib = E.compile(list), image = E.image();
-        // The negative's own tags: prompt picks avoid them, and ones still picked are left out.
-        // ~word: any tag ending in that word (item 63).
-        const negTags = typeof p.negative_prompt === 'string' ? E.ownTags(p.negative_prompt) : [];
-        const avoid = new Set(negTags.filter(t => t[0] !== '~'));
-        avoid.ends = negTags.filter(t => t[0] === '~').map(t => t.slice(1).trim()).filter(Boolean);
+        const { avoid, ban } = exclusions(p.negative_prompt);
         // What the prompt's character wears: picked tags that clash with it (Scene optimization's too) are left out.
         const worn = E.wearOfText(typeof p.prompt === 'string' ? p.prompt : '');
         // Wildcards written in the negative: kept out of the positive fields, and add nothing to the negative.
-        const ban = typeof p.negative_prompt === 'string' ? E.callsIn(p.negative_prompt) : new Set();
         const r = (t, positive, main) => {
             const s = E.state({ memo, active: new Set(), count: new Map(), index, problems, image, avoid: positive ? avoid : null, record, ban: ban.size ? ban : null, noRepeat: localStorage.getItem('bojroWcNoRepeat') !== 'false' });
             if (!positive && ban.size && typeof t === 'string') t = t.replace(new RegExp(E.CALL.source, 'g'), (w, n) => (ban.has(E.nameKey(n)) ? '' : w));
             let out = E.resolve(t, lib, s);
             if (positive && (avoid.size || avoid.ends.length || worn.all.size) && typeof t === 'string') {
-                const own = new Set(E.ownTags(t));
-                out = out.split('\n').map((line, i) => {
-                    const occ = main && worn.lines ? worn.lines[i] : worn.all;
-                    return line.split(',').filter(x => { const k = E.plainTag(x); return !k || own.has(k) || !E.avoided(avoid, k) && !(occ && occ.size && E.clashTag(k, occ)); }).join(',');
-                }).join('\n');
+                out = dropConflicts(out, t, avoid, main ? worn : { all: worn.all });
                 s.blank = true;
             }
             return s.blank ? E.tidyBlank(out) : out;
@@ -116,7 +135,7 @@
             memoFor = i => { const m = given ? given(i) : new Map(); combo.list[i].forEach((v, k) => { if (!m.has(k)) m.set(k, v); }); return m; };
             comboAt.set(job.mode, { sig: combo.sig, at: (combo.start + n) % combo.total });
         }
-        const problems = [];
+        const problems = [], pinned = window.WcReroll ? WcReroll.lockedMemo(job) : [];
         const seed = Number(job.payload.seed), seeded = localStorage.getItem('bojroWcSeeded') === 'true' && Number.isFinite(seed) && seed !== -1;
         // Same seed, same picks: a seed the app picked notes each image's place (IN ORDER wildcards); one sent back
         // takes it again (randomtokens.js).
@@ -125,6 +144,7 @@
         // Each image's picks are kept with it (Reroll, wcreroll.js); job.reroll gives kept ones back.
         const one = i => {
             const memo = memoFor ? memoFor(i) : new Map(), record = new Map();
+            pinned.forEach(([k, v]) => memo.set(k, Array.isArray(v) ? [...v] : v));
             if (job.reroll) job.reroll.forEach(([k, v]) => { if (!memo.has(k)) memo.set(k, Array.isArray(v) ? [...v] : v); });
             if (rolledSeed) R.seedNote(seed + i, { i });
             if (R && R.atImage) R.atImage(seeded ? seed + i : null);
@@ -143,7 +163,7 @@
                 bits.forEach((b, j) => { if (b.slot) picks.push({ k: `${top.k}/${j}`, name: b.name, pick: b.text, multi: true, parent: top.k, sceneSlot: true }); });
             });
             // fc: Forge Couple's background and region texts and names (one per prompt line), or null when it was off.
-            p.wcPicks = picks.length ? { v: 1, mode: job.mode, prompt: job.typedPrompt != null ? job.typedPrompt : job.payload.prompt, picks, fc: job.fcInfo || null } : null;
+            p.wcPicks = picks.length ? { v: 1, mode: job.mode, prompt: job.typedPrompt != null ? job.typedPrompt : job.payload.prompt, source: job.payload.prompt, picks, fc: job.fcInfo || null } : null;
             return p;
         };
         // The picks travel with the request, not in what is sent.
@@ -278,12 +298,20 @@
     // A wildcard's text for content search: its lines, rules and conditions also in the app's words (+ RULE, the editor's
     // plain words, LIST view's Only if), so "never together" finds "#! a excludes b".
     const RULE_WORDS = { excludes: r => (r.a ? 'never together never with' : 'never'), requires: () => 'needs', one: () => 'only one of', last: () => 'pick last' };
-    function searchText(w) {
-        return w.lines.map(l => {
+    function contentOf(w) {
+        const hit = contentCache.get(w.name);
+        if (hit) return hit;
+        const groups = w.lines.map(l => {
             const t = String(l).trim();
-            if (t.startsWith('#!')) { const r = E.parseRule(t), f = RULE_WORDS[r.type]; return f ? `${t}\n${f(r)}` : t; }
-            return !t.startsWith('#') && t.indexOf('::') >= 0 && E.parseOption(t).cond ? `${t}\nonly if` : t;
-        }).join('\n');
+            if (!t) return null;
+            if (t.startsWith('#!')) { const r = E.parseRule(t), f = RULE_WORDS[r.type]; return f ? [t, f(r)] : [t]; }
+            const group = t.split(/,|##/);
+            if (!t.startsWith('#') && t.includes('::') && E.parseOption(t).cond) group.push('only if');
+            return group;
+        }).filter(Boolean);
+        const index = contentIndex(groups);
+        contentCache.set(w.name, index);
+        return index;
     }
     function render() {
         const listEl = document.getElementById('wcList');
@@ -307,11 +335,14 @@
             const named = (typeof searchFilter === 'function' ? searchFilter(list, nameOf, q) : list.filter(w => w.name.includes(q)))
                 .map((w, i) => ({ w, i, r: rank(w), l: w.name.length })).sort((a, b) => a.r - b.r || (a.r < 2 ? a.l - b.l : 0) || a.i - b.i).map(x => x.w);
             if (inOptions && typeof searchFilter === 'function') {
+                const raw = localStorage.getItem(KEY);
+                if (raw !== contentRaw) {
+                    contentRaw = raw;
+                    contentCache.clear();
+                }
                 const has = new Set(named);
-                // By words, never inside one (item 14): "hat" doesn't find "chatting"; the word being typed matches the start
-                // of a word ("excl" finds "excludes"), a trailing space makes it whole.
-                const whole = typeof searchMatches === 'function' ? list.filter(w => searchMatches(searchText(w), q)) : [];
-                list = named.concat(whole.filter(w => !has.has(w)));
+                const matches = list.filter(w => !has.has(w)).map(w => ({ w, rank: contentRank(contentOf(w), q, true) }));
+                list = named.concat(matches.filter(m => m.rank >= 0).sort((a, b) => a.rank - b.rank).map(m => m.w));
             } else list = named;
         }
         // Favourites only (the star beside the search box).
@@ -634,7 +665,7 @@
         if (!ok) return;
         const going = new Set([...selecting].concat(withFavs ? favShown : []));
         const list = read(), gone = list.filter(w => going.has(nameKey(w.name)));
-        write(list.filter(w => !going.has(nameKey(w.name))));
+        if (!write(list.filter(w => !going.has(nameKey(w.name))))) return;
         if (withFavs) { const left = favSet(); favShown.forEach(x => left.delete(x)); try { localStorage.setItem(FAV_KEY, JSON.stringify([...left])); } catch (e) {} }
         if (window.WcHistory) WcHistory.deletedMany(gone);
         selecting = null;
@@ -835,7 +866,7 @@
             const callers = list.filter(x => x !== w && x.lines.some(l => swap(l) !== l));
             if (callers.length && await window.appConfirm(`${callers.length} wildcard${callers.length === 1 ? ' calls' : 's call'} "${editing}". Change ${callers.length === 1 ? 'it' : 'them'} to "${name}"?`, { title: 'Renamed', okText: 'CHANGE' })) callers.forEach(x => { x.lines = x.lines.map(swap); });
         }
-        write(list);
+        if (!write(list)) return;
         if (was && nameKey(was) !== nameKey(name)) renamedKeys(was, name);
         // Versions (wchistory.js).
         if (window.WcHistory) WcHistory.saved(before, w, was);
@@ -984,7 +1015,7 @@
         if (!editing) return;
         if (!(await window.appConfirm(`Delete wildcard "${editing}"?`, { title: 'Delete Wildcard', okText: 'DELETE', danger: true }))) return;
         const gone = byName(read(), editing);
-        write(read().filter(w => nameKey(w.name) !== nameKey(editing)));
+        if (!write(read().filter(w => nameKey(w.name) !== nameKey(editing)))) return;
         // Recently deleted, with UNDO (wchistory.js).
         if (window.WcHistory) WcHistory.deleted(gone);
         if (trail.length) { renderKeep(); back(); return; }
@@ -995,7 +1026,7 @@
     // Reset App Configuration: the examples back as they came; other wildcards stay.
     function restoreDefaults() {
         const list = read().filter(w => !DEFAULTS.some(d => nameKey(d.name) === nameKey(w.name)));
-        write(list.concat(DEFAULTS.map(d => ({ name: d.name, lines: d.lines.slice() }))));
+        return write(list.concat(DEFAULTS.map(d => ({ name: d.name, lines: d.lines.slice() }))));
     }
     if (localStorage.getItem(KEY) === null) write(DEFAULTS.map(d => ({ name: d.name, lines: d.lines.slice() })));
     // Examples saved with underscores (before names could have spaces) take the spaced name; prompts using either work.
@@ -1147,7 +1178,7 @@
         parts, explain, suggest, noteUsed, send, toggleFav, paintBoxButtons, problemText: p => (PROBLEM[p.type] || (n => n))(p.name), restoreDefaults, resolveText: (t, memo = new Map()) => resolveText(t, library(), memo), enabled, setEnabled,
         open: from => { open(from); if (window.WcAdvanced) WcAdvanced.paint(); }, close, render, clearSearch, toggleSearchOptions, toggleFavOnly, toggleGroups, edit, closeEditor, save, remove, generate, setOrder, saveModel, toggleSettings: () => document.getElementById('wcSettingsBox').classList.toggle('hidden'),
         // Scene optimization (scene.js)
-        _parts: { lib: () => library(), read, nameKey, byName, weighted, weightedPick, resolveText, MAX_DEPTH, tokenRe: () => new RegExp(TOKEN.source, 'g'), hasToken: t => new RegExp(TOKEN.source).test(t) },
+        _parts: { lib: () => library(), read, nameKey, exclusions, dropConflicts, byName, weighted, weightedPick, resolveText, MAX_DEPTH, tokenRe: () => new RegExp(TOKEN.source, 'g'), hasToken: t => new RegExp(TOKEN.source).test(t) },
         // Backup & Restore (backup.js)
         backupList: read, restoreList: list => write(list.filter(w => w && typeof w.name === 'string' && Array.isArray(w.lines))),
         // The Advanced view (wcadvanced.js)

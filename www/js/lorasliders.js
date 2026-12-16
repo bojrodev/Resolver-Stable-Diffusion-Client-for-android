@@ -19,7 +19,7 @@
     function sliderLoras(box) {
         if (typeof loraConfigs === 'undefined') return [];
         const L = LM();
-        const list = Object.keys(loraConfigs).filter(n => loraConfigs[n] && loraConfigs[n].slider).map(n => entry(n, loraConfigs[n], L && (L.allLoras || []).find(l => l.name === n), []));
+        const list = Object.keys(loraConfigs).filter(hasSlider).map(n => entry(n, loraConfigs[n], L && (L.allLoras || []).find(l => l.name === n), []));
         if (allFor(box)) {
             const have = new Set(list.flatMap(s => s.aliases.map(a => a.toLowerCase())));
             const re = /<lora:([^:<>]+):\s*-?\d*\.?\d+[^<>]*>/gi;
@@ -197,7 +197,10 @@
     else watch();
 
     // Whether a LoRA has Slider on (the LoRA list's Sliders chip, lora.js).
-    const hasSlider = name => typeof loraConfigs !== 'undefined' && !!(loraConfigs[name] && loraConfigs[name].slider);
+    function hasSlider(name) {
+        const cfg = typeof loraConfigs !== 'undefined' && loraConfigs[name];
+        return !!(cfg && (cfg.slider || cfg.type === 'slider'));
+    }
     // Of the Slider type (its Type is Slider): what the Sliders filter shows. The Slider switch is not looked at here.
     const inSliderType = name => typeof loraConfigs !== 'undefined' && !!(loraConfigs[name] && loraConfigs[name].type === 'slider');
 

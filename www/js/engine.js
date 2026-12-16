@@ -53,6 +53,14 @@ function connectionLostError(message) {
 // After ABORT, idle time before the job is dropped locally.
 const ABORT_GRACE_MS = 5000;
 
+async function forgeResponseError(response) {
+    const prefix = `Server Error ${response.status}`;
+    const body = await response.json().catch(() => null);
+    const detail = [body?.error, body?.detail, body?.errors]
+        .find(value => typeof value === 'string' && value.trim());
+    return new Error(detail ? `${prefix}: ${detail.trim().slice(0, 300)}` : prefix);
+}
+
 function makeAbortError() {
     const e = new Error('Aborted');
     e.name = 'AbortError';
@@ -332,7 +340,12 @@ function adetailerOutputSize(mode) {
     return { w: to8(w), h: to8(h) };
 }
 
+function parsedNumberOr(value, fallback) {
+    return Number.isFinite(value) ? value : fallback;
+}
+
 function buildAdetailerScriptPayload(mode) {
+    if (window.ShowFor && !ShowFor.on('adetailer', mode)) return {};
     const units = [];
     const outputSize = adetailerOutputSize(mode);
     for (let n = 1; n <= 8; n++) {
@@ -340,10 +353,10 @@ function buildAdetailerScriptPayload(mode) {
         if (!enableEl || !enableEl.checked) continue;
 
         const model = document.getElementById(`${mode}_adetailer_${n}_model`).value;
-        const confidence = parseFloat(document.getElementById(`${mode}_adetailer_${n}_confidence`).value) || 0.3;
-        const denoise = parseFloat(document.getElementById(`${mode}_adetailer_${n}_denoise`).value) || 0.4;
-        const maskBlur = parseInt(document.getElementById(`${mode}_adetailer_${n}_mask_blur`).value) || 4;
-        const padding = parseInt(document.getElementById(`${mode}_adetailer_${n}_padding`).value) || 32;
+        const confidence = parsedNumberOr(parseFloat(document.getElementById(`${mode}_adetailer_${n}_confidence`).value), 0.3);
+        const denoise = parsedNumberOr(parseFloat(document.getElementById(`${mode}_adetailer_${n}_denoise`).value), 0.4);
+        const maskBlur = parsedNumberOr(parseInt(document.getElementById(`${mode}_adetailer_${n}_mask_blur`).value), 4);
+        const padding = parsedNumberOr(parseInt(document.getElementById(`${mode}_adetailer_${n}_padding`).value), 32);
         // Blank is a deliberate value: ADetailer's signal to use the main prompt/negative. Not trimmed.
         const adPrompt = document.getElementById(`${mode}_adetailer_${n}_prompt`)?.value || '';
         // Only does anything when the pass has its own custom prompt (an empty ad_prompt already reuses the main prompt, LoRAs included). Payload-only: the textarea and its saved value are untouched.
@@ -431,6 +444,7 @@ function buildSoftInpaintingScriptPayload(enabled) {
 }
 
 function buildControlNetScriptPayload(mode, sourceImg) {
+    if (window.ShowFor && !ShowFor.on('controlnet', mode)) return {};
     const cnUnits = [];
     let anyCnEnabled = false;
     // The 5 main tabs have no source image (sourceImg is null), so unit 1's image is remembered as units 2/3's fallback.
@@ -554,7 +568,7 @@ function buildJobFromUIRaw() {
         };
         // Mask blur is only included for genuine masked Inpaint requests.
         if (!isImg2img) {
-            payload.mask_blur = parseInt(document.getElementById('inp_mask_blur').value) || 4;
+            payload.mask_blur = parsedNumberOr(parseInt(document.getElementById('inp_mask_blur').value), 4);
         }
 
         if (!sourceImageB64) {
@@ -587,7 +601,7 @@ function buildJobFromUIRaw() {
                 // Masked Only Mode
                 payload.inpaint_full_res = true;
                 // Get padding from UI, default to 32 if parsing fails
-                payload.inpaint_full_res_padding = parseInt(document.getElementById('inp_padding').value) || 32;
+                payload.inpaint_full_res_padding = parsedNumberOr(parseInt(document.getElementById('inp_padding').value), 32);
             } else {
                 // Whole Picture Mode
                 payload.inpaint_full_res = false;
@@ -2671,7 +2685,7 @@ async function runJob(job, isBatch = false) {
             if (res.status === 502 || res.status === 504 || (res.status >= 520 && res.status <= 527)) {
                 throw new Error(`The connection to the server timed out (error ${res.status}), so the image couldn't be collected.`);
             }
-            throw new Error("Server Error " + res.status);
+            throw await forgeResponseError(res);
         }
 
         // Recorded only after a real success.
@@ -2687,6 +2701,10 @@ async function runJob(job, isBatch = false) {
         } catch (e) {
             if (sig.aborted) throw makeAbortError();
             throw connectionLostError("The image was generated, but the connection dropped while downloading it.");
+        }
+        if (!Array.isArray(data?.images) || (!data.images.length && !job.skippedIters.size)) {
+            if (sig.aborted || isAborting) throw makeAbortError();
+            throw new Error('Forge returned no images.');
         }
         if (isBatch) {
             currentBatchProgress += lastDisplayTotal;
@@ -3469,7 +3487,7 @@ window.shareSelectedImages = async function() {
         if (device && device.shareStaged) await device.shareStaged();
         else if (device && device.shareImage && files.length === 1) await device.shareImage({ data: files[0].data.split(',')[1], name: files[0].name, mime: files[0].mime });
         else {
-            const list = await Promise.all(files.map(async f => new File([await (await fetch(f.data)).blob()], f.name, { type: f.mime })));
+            const list = await Promise.all(files.map(async f => new File([await fetchImageBlob(f.data)], f.name, { type: f.mime })));
             await navigator.share({ files: list });
         }
     } catch (e) {
@@ -3487,26 +3505,15 @@ window.shareSelectedImages = async function() {
 function startEditorMetadataCapture(src) {
     editorPendingBadges = null;
     // Same capture as openEditorFromFile() (editor.js): the canvas re-encode on PROCEED would otherwise discard the metadata. src can be a data: or blob: URL.
-    editorPendingMetadataPromise = (async () => {
-        try {
-            return await readImportablePromptsFromBlob(await (await fetch(src)).blob());
-        } catch (e) {
-            return null;
-        }
-    })();
-    editorPendingTextChunksPromise = (async () => {
-        try {
-            return await readPngTextChunks(await (await fetch(src)).blob());
-        } catch (e) {
-            return null;
-        }
-    })();
+    const image = fetchImageBlob(src);
+    editorPendingMetadataPromise = image.then(readImportablePromptsFromBlob).catch(() => null);
+    editorPendingTextChunksPromise = image.then(readPngTextChunks).catch(() => null);
 }
 
 // Opens the shared crop editor over the Inpaint tab with this image (img2img / Inpaint / Upscale share it).
 function showEditorWithImage(src, beforeShow) {
     // Kept in Crop & Edit's RECENT too, as an image picked from the phone is.
-    if (typeof EditHistory !== 'undefined') fetch(src).then(r => r.blob()).then(b => EditHistory.save(b)).catch(() => {});
+    if (typeof EditHistory !== 'undefined') fetchImageBlob(src).then(b => EditHistory.save(b)).catch(() => {});
     // Opens once the image is decoded (loadEditorImage(), editor.js).
     loadEditorImage(src, beforeShow);
 }
@@ -3518,7 +3525,7 @@ async function sendImageToUpscaler(src, badges = null) {
     let img;
     try {
         if (!src.startsWith('data:')) {
-            const blob = await (await fetch(src)).blob();
+            const blob = await fetchImageBlob(src);
             dataUrl = await new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(reader.result);
@@ -3784,7 +3791,7 @@ window.runUpscaleJob = async function() {
             if (res.status === 502 || res.status === 504 || (res.status >= 520 && res.status <= 527)) {
                 throw new Error(`The connection to the server timed out (error ${res.status}), so the image couldn't be collected.`);
             }
-            throw new Error("Server Error " + res.status);
+            throw await forgeResponseError(res);
         }
         try {
             data = await res.json();
@@ -3919,7 +3926,7 @@ function stripCopyLater(img, full, gal) {
 // True for images that may be see-through (PNG with alpha or a palette, WEBP), which a JPEG copy would turn black.
 async function imageMayHaveAlpha(src) {
     try {
-        const b = new Uint8Array(await (await (await fetch(src)).blob()).slice(0, 32).arrayBuffer());
+        const b = new Uint8Array(await (await fetchImageBlob(src)).slice(0, 32).arrayBuffer());
         if (b[0] === 0x89 && b[1] === 0x50) return b[25] === 3 || b[25] === 4 || b[25] === 6;
         return !(b[0] === 0xFF && b[1] === 0xD8);
     } catch (e) {
@@ -4571,7 +4578,7 @@ window.analyzeCurrentFs = async () => {
     const src = document.getElementById('fsImage').src;
     // The viewer stays up until the image has loaded into the Analyzer preview, then the tab is switched and the viewer closed together.
     try {
-        const blob = await fetch(src).then(res => res.blob());
+        const blob = await fetchImageBlob(src);
         await processImageForAnalysis(blob);
     } catch (e) {
         console.error('Analyze from viewer failed:', e);
@@ -4584,10 +4591,9 @@ window.analyzeCurrentFs = async () => {
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }));
 }
 
-// ControlNet counts as on when either of its two Config switches is. The viewer's send-to-ControlNet button and the Analyzer's Send-to-ControlNet button and sticky-bar panel (analyzer.js) all use this one rule.
+// The viewer and Analyzer offer ControlNet when it is enabled for at least one model family.
 function isControlNetEnabledAnywhere() {
-    return localStorage.getItem('bojroShowControlnetSdxlAnima') === 'true'
-        || localStorage.getItem('bojroShowControlnetOther') === 'true';
+    return ShowFor.any('controlnet');
 }
 
 window.updateFsControlNetButtons = function() {
@@ -4619,6 +4625,10 @@ window.sendCurrentFsImageToControlNet = async function() {
 function sendImageToControlNet(src, fromFullscreen) {
     const mode = resolveControlNetModePrefix();
     if (!controlNetImages[mode]) return;
+    if (!ShowFor.on('controlnet', mode)) {
+        Toast.show({ text: 'ControlNet is hidden for this model. Enable it in Config › Extensions.' });
+        return;
+    }
     for (let unit = 0; unit <= 2; unit++) {
         if (!controlNetImages[mode][unit]) {
             applyControlNetImage(mode, unit, src);
@@ -4876,9 +4886,51 @@ function renderUseInButtons() {
 
 // Applies steps/cfg/sampler/scheduler/width/height/seed to a mode's fields. Sampler/scheduler apply only if a matching option exists.
 // Returns the sampler/scheduler that could not be applied; a mode with no such field isn't reported.
+function findAnalyzedCheckpoint(select, { model, modelHash }) {
+    if (!select) return null;
+    const available = new Map((window.allCheckpointModels || []).map(checkpoint => [checkpoint.title, checkpoint]));
+    const choices = Array.from(select.options).filter(option => available.has(option.value) && !option.disabled);
+    const hash = /^[0-9a-f]{8,64}$/i.test(modelHash) ? modelHash.toLowerCase() : '';
+    const hashesOf = option => {
+        const checkpoint = available.get(option.value);
+        return [checkpoint.sha256, checkpoint.hash, /\[([0-9a-f]+)\]\s*$/i.exec(option.value)?.[1]]
+            .filter(value => /^[0-9a-f]{8,64}$/i.test(value));
+    };
+    const byHash = hash ? choices.filter(option => hashesOf(option).some(value => {
+        const candidate = value.toLowerCase();
+        return candidate.startsWith(hash) || hash.startsWith(candidate);
+    })) : [];
+    if (byHash.length === 1) return byHash[0];
+    if (!model) return null;
+
+    const name = stripCheckpointPathNoise(model).trim().toLowerCase();
+    const byName = (byHash.length ? byHash : choices).filter(option =>
+        stripCheckpointPathNoise(option.value).trim().toLowerCase() === name
+    );
+    if (byName.length !== 1) return null;
+    const match = byName[0];
+    return !hash || byHash.length || !hashesOf(match).length ? match : null;
+}
+
 function applyAnalyzedGenParams(mode) {
     const skipped = [];
     if (!currentAnalyzedPrompts) return skipped;
+    const { model, modelHash } = currentAnalyzedPrompts;
+    if (model || modelHash) {
+        const select = document.getElementById(mode + '_modelSelect');
+        const checkpoint = findAnalyzedCheckpoint(select, currentAnalyzedPrompts);
+        if (!checkpoint) skipped.push('checkpoint "' + (model || modelHash) + '"');
+        else if (select.value !== checkpoint.value) {
+            const wasQuiet = checkpointSelectionQuiet;
+            checkpointSelectionQuiet = true;
+            try {
+                select.value = checkpoint.value;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+            } finally {
+                checkpointSelectionQuiet = wasQuiet;
+            }
+        }
+    }
     const setIfPresent = (field, value) => {
         if (!value) return;
         const el = document.getElementById(`${mode}_${field}`);
@@ -4888,8 +4940,10 @@ function applyAnalyzedGenParams(mode) {
         if (!value) return;
         const el = document.getElementById(`${mode}_${field}`);
         if (!el) return;
-        if (Array.from(el.options || []).some(o => o.value === value)) el.value = value;
-        else skipped.push(`${label} "${value}"`);
+        if (Array.from(el.options || []).some(o => o.value === value)) {
+            el.value = value;
+            if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(el.id);
+        } else skipped.push(`${label} "${value}"`);
     };
     setIfPresent('steps', currentAnalyzedPrompts.steps);
     setIfPresent('cfg', currentAnalyzedPrompts.cfg);
@@ -4900,6 +4954,8 @@ function applyAnalyzedGenParams(mode) {
     setIfOptionExists('scheduler', currentAnalyzedPrompts.scheduler, 'scheduler');
     // Programmatic assignment fires no oninput, so refresh the negative prompt's dimming explicitly.
     if (typeof updateNegPromptDimming === 'function') updateNegPromptDimming(mode);
+    if (typeof updateResSwitchHighlight === 'function') updateResSwitchHighlight(mode);
+    if (typeof saveLiveGenParams === 'function') saveLiveGenParams(mode);
     return skipped;
 }
 

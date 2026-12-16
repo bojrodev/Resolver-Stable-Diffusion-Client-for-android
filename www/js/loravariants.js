@@ -172,6 +172,14 @@
         });
         return best;
     }
+    function activeVariants(mode, alias, name) {
+        const first = activeVariant(mode, alias, name);
+        if (first === undefined) return [];
+        const recorded = LM().partsOf(mode, alias);
+        const ids = recorded.length ? recorded.filter(part => part.box).map(part => part.variant) : [first];
+        return [...new Set(ids.filter(id => getVariant(name, id)))];
+    }
+
     // The trigger tags of the variant detected in the prompt, for a LoRA added without a record (Analyze, a paste).
     function detectedTags(mode, alias, name) {
         const v = getVariant(name, activeVariant(mode, alias, name));
@@ -226,8 +234,8 @@
     // One open LoRA's rows: the variant in the prompt, then pinned ones, then the rest, each group alphabetical, then
     // ADD VARIANT. Found by a variant's name, only the matching variants.
     function childItems(l, query) {
-        const active = activeVariant(currentMode(), LM().resolveTagIdentifier(l), l.name);
-        const rank = v => (v.id === active ? 0 : v.pinned ? 1 : 2);
+        const active = activeVariants(currentMode(), LM().resolveTagIdentifier(l), l.name);
+        const rank = v => (active.includes(v.id) ? 0 : v.pinned ? 1 : 2);
         let variants = list(l.name).slice().sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
         const byVariant = foundByVariant(l, query);
         if (byVariant) variants = variants.filter(v => matches(v.name, query));
@@ -310,9 +318,10 @@
     function decorateParent(row, lora, tagId, isActive) {
         const name = lora.name;
         const n = list(name).length;
-        const v = isActive ? getVariant(name, activeVariant(currentMode(), tagId, name)) : null;
+        const active = isActive ? activeVariants(currentMode(), tagId, name) : [];
+        const v = getVariant(name, active[0]);
         const meta = row.querySelector('.lora-item-meta');
-        const label = v ? loraActiveName(v.name) : '';
+        const label = v ? loraActiveName(v.name) + (active.length > 1 ? ` +${active.length - 1}` : '') : '';
         // The dice (random::group::, loragroups.js) on one with two or more variants that's in no group.
         const dice = n >= 2 && window.LoraGroups && LoraGroups.diceHtml && !LoraGroups.groupOf(name);
         if (meta && dice) {
@@ -354,7 +363,7 @@
         }
         const v = item._variant;
         const alias = LM().resolveTagIdentifier(item);
-        const on = activeVariant(currentMode(), alias, name) === v.id;
+        const on = activeVariants(currentMode(), alias, name).includes(v.id);
         row.className = `lora-item-row lv-child${on ? ' active' : ''}`;
         row.innerHTML = `
             <img src="${thumbCache[v.id] || parentImg(name) || 'icon.png'}" class="lora-item-thumb" decoding="sync">
@@ -382,24 +391,42 @@
     // closes the LoRA. The list then redraws from the top, as when a LoRA is added or removed.
     async function apply(name, id) {
         if (applying) return;
-        // One LoRA of a group at a time (loragroups.js).
-        if (window.LoraGroups && activeVariant(currentMode(), LM().resolveTagIdentifier(loraByName(name) || { name, alias: name }), name) === undefined) await window.LoraGroups.clearOthers(name);
+        const manager = LM();
         const lora = loraByName(name);
-        const promptEl = document.getElementById(LM().resolvePromptId());
+        const promptEl = document.getElementById(manager.resolvePromptId());
         const v = getVariant(name, id);
-        if (!lora || !v || !promptEl || !(window.Neo && window.Neo.appInjectConfig)) return;
+        if (!lora || !v || !promptEl || !window.Neo?.appInjectConfig) return;
         applying = true;
         try {
-            const alias = LM().resolveTagIdentifier(lora);
-            const current = activeVariant(currentMode(), alias, name);
+            const mode = promptEl.id.replace(/_prompt$/, '');
+            const alias = manager.resolveTagIdentifier(lora);
+            const current = activeVariant(mode, alias, name);
+            const box = manager.triggerBox(promptEl, loraConfigs[name]);
+            const local = window.ForgeCouple?.isOn(mode);
             if (current !== undefined) {
-                await LM().toggle(alias, name);
-                if (current === id) {
+                let selected = current;
+                if (local) {
+                    if (!manager.partsOf(mode, alias).length) {
+                        const previous = getVariant(name, current);
+                        const trigger = previous?.trigger || loraConfigs[name]?.trigger || '';
+                        const records = manager.appliedInsertions[mode] ||= {};
+                        records[alias] = { variant: current, box: manager.legacyTriggerBox(mode, trigger), trigger, negative: previous?.negative };
+                        manager.saveInsertions(mode);
+                    }
+                    const parts = manager.partsOf(mode, alias);
+                    selected = parts.find(part => part.box === box.id)?.variant;
+                    if (selected !== id && window.LoraGroups) await window.LoraGroups.clearOthers(name, promptEl, box.id);
+                    if (manager.replaceRegionVariant(mode, alias, name, v, box)) return;
+                    // A cleared region can leave the shared LoRA tag without a variant part.
+                    const scopedBox = parts.some(part => part.box === box.id) ? box.id : null;
+                    await manager.toggle(alias, name, promptEl.id, scopedBox);
+                } else await manager.toggle(alias, name, promptEl.id);
+                if (selected === id) {
                     expanded.delete(name);
                     return;
                 }
             }
-            await window.Neo.appInjectConfig(alias, name, promptEl, { id: v.id, weight: v.weight, trigger: v.trigger, negative: v.negative });
+            await window.Neo.appInjectConfig(alias, name, promptEl, v, local ? box.id : null);
         } finally {
             applying = false;
             const box = document.getElementById('loraVerticalList');
@@ -477,7 +504,7 @@
             const url = await lastImageUrl();
             if (!url) return say('No images in History yet');
             try {
-                const blob = await (await fetch(url)).blob();
+                const blob = await fetchImageBlob(url);
                 const dt = new DataTransfer();
                 dt.items.add(new File([blob], 'last.png', { type: blob.type || 'image/png' }));
                 input.files = dt.files;
@@ -918,7 +945,7 @@
     }
 
     const api = {
-        enabledFor, list, getVariant, activeVariant, currentMode, detectedTags, apply, togglePin,
+        enabledFor, list, getVariant, activeVariant, activeVariants, currentMode, detectedTags, apply, togglePin,
         withChildRows, variantMatches, matches, decorateParent, makeRow, toggleExpand, toggleAll,
         renderLoraSwitches, syncLoraSwitches, saveLoraSwitches, openEditor, closeEditor, loadThumbInto, makeThumb, thumbMenu, closeThumbMenu,
         parentThumb, parentThumbLoaded, setParentThumb, parentThumbNames, refreshList: rerender, paintExpand: paintExpandButton,

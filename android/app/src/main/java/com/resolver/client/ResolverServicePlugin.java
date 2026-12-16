@@ -95,20 +95,29 @@ public class ResolverServicePlugin extends Plugin {
         String body = call.getString("body", "Preparing...");
         int progress = call.getInt("progress", 0);
 
-        // 1. Tell Watchdog we EXPECT to be running (Logic Added)
-        setExpectation(true, title, body);
-
-        // 2. Start the Service
-        ResolverForegroundService.startOrUpdateService(getContext(), title, body, progress);
-        
-        // 3. Schedule the Watchdog (Logic Added)
-        scheduleWatchdog();
+        try {
+            ResolverForegroundService.startOrUpdateService(getContext(), title, body, progress);
+        } catch (IllegalStateException e) {
+            call.reject("Android could not start the progress service", e);
+            return;
+        }
+        // 1. The watchdog and its "job running" mark: once per job (not each update).
+        // Also rearm after the service drops a stale notification.
+        if (!armed || !getContext().getSharedPreferences("ResolverPrefs", Context.MODE_PRIVATE).getBoolean("should_be_generating", false)) {
+            armed = true;
+            setExpectation(true, title, body);
+            scheduleWatchdog();
+        }
 
         call.resolve();
     }
     
+    // Set by the first update of a job, cleared by stop().
+    private boolean armed = false;
+
     @PluginMethod()
     public void stop(PluginCall call) {
+        armed = false;
         // 1. Tell Watchdog we are stopping intentionally (Logic Added)
         setExpectation(false, null, null);
         

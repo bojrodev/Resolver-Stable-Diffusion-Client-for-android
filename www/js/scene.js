@@ -34,12 +34,14 @@
     // ---- the plan: the prompt's wildcards as slots ----
     // One option of only wildcards is a template (opened), several a slot the model picks for (its options made by the
     // engine, so conditions and rules hold); IN ORDER ones are fixed, "#! last" ones left to the engine.
-    // Returns { top: [{ key, n, node }], slots, rules }.
-    function plan(text, withCandidates, index = 0, worn = null) {
+    // Returns { top: [{ key, n, node }], slots, rules, exclusions }.
+    function plan(text, withCandidates, index = 0, worn = null, exclusions = null) {
         const w = W(), list = w.read(), slots = [], rules = [], ruled = new Set();
         const lineOf = pos => (text.slice(0, pos).match(/\n/g) || []).length;
         function node(wc, path, depth, active, line) {
-            const key = w.nameKey(wc.name), opts = w.weighted(wc);
+            const key = w.nameKey(wc.name);
+            if (exclusions?.ban.has(key)) return { kind: 'text', text: '' };
+            const opts = w.weighted(wc);
             const own = wc.lines.map(l => String(l).trim()).filter(l => l.startsWith('#!'));
             if (own.length && !ruled.has(key)) { ruled.add(key); own.forEach(l => { const r = window.WcEngine.parseRule(l); if (r.type !== 'bad') rules.push(r); }); }
             if (!opts.length || active.has(key) || depth >= w.MAX_DEPTH) return { kind: 'text', text: '' };
@@ -77,12 +79,12 @@
             count.set(key, n);
             top.push({ key, n, index: m.index, length: m[0].length, node: node(wc, [], 0, new Set(), lineOf(m.index)) });
         }
-        if (withCandidates) fill(slots, rules, String(text || ''), worn, index);
-        return { top, slots, rules };
+        if (withCandidates) fill(slots, rules, String(text || ''), worn, index, exclusions);
+        return { top, slots, rules, exclusions };
     }
     // Each slot's options, slots giving what others check first; a slot checking what earlier ones give has option k made
     // with their option k's tags, so its options suit theirs.
-    function fill(slots, rules, text, worn, index) {
+    function fill(slots, rules, text, worn, index, exclusions) {
         const w = W(), E = window.WcEngine, lib = w.lib(), lines = text.split('\n');
         const info = slots.map(s => { const d = E.depsFor(lib, s.wc.name); return { s, reads: new Set(d.reads.filter(r => !r.startsWith('var:'))), makes: new Set(d.makes || []) }; });
         // Menus for the slots reaching the most options first, while the budget lasts.
@@ -98,7 +100,7 @@
             const a = wait.splice(k, 1)[0], s = a.s, from = done.filter(b => feeds(b, a));
             const occ = worn && (worn.lines ? worn.lines[s.line] : worn.all);
             s.menu = !!a.menu;
-            s.cands = candidates(s, { lib, index, occ, rules, label: lines[s.line] || '', count: big(s.wc) ? BIG : CANDIDATES, menu: a.menu,
+            s.cands = candidates(s, { ...exclusions, lib, index, occ, rules, label: lines[s.line] || '', count: big(s.wc) ? BIG : CANDIDATES, menu: a.menu,
                 seed: from.length ? i => from.flatMap(b => ((b.s.cands[i % (b.s.cands.length || 1)] || {}).tags || []).filter(t => a.reads.has(t))) : null });
             if (s.menu) {
                 const order = [];
@@ -110,7 +112,7 @@
         }
         slots.order = done.map(a => a.s);
         // Where the slots' outfits are worn, when another slot could take it.
-        if (slots.length > 1) slots.forEach(s => { s.places = clothes(s) ? usualPlaces(s) : []; });
+        if (slots.length > 1) slots.forEach(s => { s.places = clothes(s) ? usualPlaces(s, exclusions) : []; });
         // A menu's options matching an outfit's usual places (one's words held in the other's): first, as their own group.
         const wearing = slots.filter(s => s.places && s.places.length);
         if (wearing.length) slots.filter(m => m.menu && !wearing.includes(m)).forEach(m => {
@@ -163,19 +165,22 @@
     }
     // Most of the slot's options are worn clothing (not places, poses or props).
     const clothes = s => s.cands.length && s.cands.filter(c => [...window.WcEngine.wearOfText(c.text).all.values()].some(x => x.kinds.size)).length * 2 >= s.cands.length;
-    function usualPlaces(s) {
+    function usualPlaces(s, exclusions) {
         const w = W(), E = window.WcEngine, lib = w.lib(), out = [], seen = new Set();
         const names = [s.name].concat(...s.cands.map(c => c.path.slice().reverse()));
         for (const n of names) {
             if (out.length >= PLACES_LISTS) break;
             const sc = sceneListFor(n);
-            if (!sc || seen.has(w.nameKey(sc.name))) continue;
+            if (!sc || seen.has(w.nameKey(sc.name)) || exclusions?.ban.has(w.nameKey(sc.name))) continue;
             seen.add(w.nameKey(sc.name));
             const got = new Set();
             // All its places (up to 40), the line showing 5 of them.
             for (let k = 0; k < 120 && got.size < 40; k++) {
-                const st = E.state({ problems: [], image: E.image() });
-                const t = tidy(E.resolve(`__${sc.name}__`, lib, st));
+                const st = E.state({ problems: [], image: E.image(), ...exclusions });
+                let text = E.resolve(`__${sc.name}__`, lib, st);
+                const avoid = exclusions && exclusions.avoid;
+                if (avoid && (avoid.size || avoid.ends.length)) text = w.dropConflicts(text, '', avoid);
+                const t = tidy(text);
                 if (t) got.add(bare(t).split(',')[0].trim());
             }
             const all = [...got];
@@ -279,12 +284,16 @@
         const tries = menu ? menu.length : want * 4;
         const make = (seed, steer) => {
             const rec = [];
-            const st = E.state({ problems: [], image: E.image(), index: ctx.index || 0, steer, onPick: (name, o) => rec.push({ name, o }) });
+            const st = E.state({ problems: [], image: E.image(), index: ctx.index || 0, steer, ban: ctx.ban, avoid: ctx.avoid, onPick: (name, o) => rec.push({ name, o }) });
             E.seedLabels(st, ctx.label, ctx.lib);
             (ctx.rules || []).forEach(r => { if (!st.rules.some(x => x.src === r.src)) st.rules.push(r); });
             seed.forEach(t => st.tags.add(t));
             const base = new Set(st.tags), ruled = st.rules.length;
-            const text = E.resolve(`__${slot.wc.name}__`, ctx.lib, st);
+            let text = E.resolve(`__${slot.wc.name}__`, ctx.lib, st);
+            if (ctx.avoid && (ctx.avoid.size || ctx.avoid.ends.length)) {
+                text = w.dropConflicts(text, '', ctx.avoid);
+                st.blank = true;
+            }
             return { rec, st, base, ruled, seed, text: tidy(st.blank ? E.tidyBlank(text) : text) };
         };
         for (let t = 0; t < tries && (menu || out.length < want); t++) {
@@ -353,7 +362,13 @@
         const put = (t, slot) => { if (bits) bits.push(slot ? { text: t, name: slot.name, slot: true } : { text: t }); return t; };
         if (n.kind === 'text') return put(n.text);
         if (n.kind === 'engine') return put(`__${n.wc.name}__`);
-        if (n.kind === 'fixed') return put(w.resolveText(`__${n.wc.name}__`, w.read(), new Map(), new Set(), 0, new Map(), index));
+        if (n.kind === 'fixed') {
+            const E = window.WcEngine, st = E.state({ index, ...acc.exclusions });
+            let text = E.resolve(`__${n.wc.name}__`, w.lib(), st);
+            const avoid = acc.exclusions && acc.exclusions.avoid;
+            if (avoid && (avoid.size || avoid.ends.length)) text = w.dropConflicts(text, '', avoid);
+            return put(text);
+        }
         if (n.kind === 'tpl') return n.parts.map(p => render(p, picks, index, acc, bits)).join('');
         const s = n.slot;
         if (!acc.decided) acc.decided = new Map();
@@ -455,6 +470,9 @@
     function replayKey(job, kind, seedAt, n) {
         const p = job.payload, seed = seedAt != null ? seedAt : Number(p.seed);
         if (localStorage.getItem('bojroWcSeeded') !== 'true' || !Number.isFinite(seed) || seed === -1) return null;
+        const { avoid, ban } = W().exclusions(p.negative_prompt);
+        // Old saved answers may have been chosen from excluded options.
+        if (avoid.size || avoid.ends.length || ban.size) kind += ':exclusions';
         return JSON.stringify([kind, job.mode, job.typedPrompt != null ? job.typedPrompt : p.prompt, p.negative_prompt || '', seed, n != null ? n : (p.n_iter || 1), p.width || 0, p.height || 0, recolorOn(), dropOn(), negOn(), job.fcLabels || null]);
     }
     const plainMemo = m => [...m].filter(([k, v]) => !/^(random|order):/.test(k) && (typeof v === 'string' || Array.isArray(v)));
@@ -487,7 +505,7 @@
         const labels = job.fcLabels || null;
         const where = s => (labels && labels[s.line] ? ` [${labels[s.line]}]` : '');
         // The prompt as the model sees it: slots as {s1}, fixed (IN ORDER) wildcards as their first image's pick.
-        const shape = nd => (nd.kind === 'text' ? nd.text : nd.kind === 'engine' ? '' : nd.kind === 'fixed' ? render(nd, null, 0) : nd.kind === 'tpl' ? nd.parts.map(shape).join('') : `{${nd.slot.id}}`);
+        const shape = nd => (nd.kind === 'text' ? nd.text : nd.kind === 'engine' ? '' : nd.kind === 'fixed' ? render(nd, null, 0, { exclusions: p.exclusions }) : nd.kind === 'tpl' ? nd.parts.map(shape).join('') : `{${nd.slot.id}}`);
         let text = '', last = 0;
         const src = String(job.payload.prompt || '');
         p.top.forEach(t => { text += src.slice(last, t.index) + shape(t.node); last = t.index + t.length; });
@@ -624,13 +642,18 @@
     // Whole prompts, when no wildcard is a plain choice: WHOLE engine picks per image (each with its picks, so Hi-Res and
     // ADetailer follow the chosen one), and the model picks one per image.
     const WHOLE = 8;
-    function wholeCandidates(job, n) {
+    function wholeCandidates(job, n, exclusions) {
         const w = W(), lib = w.lib(), E = window.WcEngine, each = Math.max(2, Math.min(WHOLE, Math.floor(16 / n)));
+        const source = String(job.payload.prompt || '');
         return Array.from({ length: n }, (_, i) => {
             const seen = new Set(), out = [], steer = spreader();
             for (let k = 0; k < each * 2 && out.length < each; k++) {
-                const memo = new Map(), st = E.state({ memo, active: new Set(), count: new Map(), index: i, problems: [], image: E.image(), steer });
-                let t = E.resolve(String(job.payload.prompt || ''), lib, st);
+                const memo = new Map(), st = E.state({ memo, active: new Set(), count: new Map(), index: i, problems: [], image: E.image(), steer, ...exclusions });
+                let t = E.resolve(source, lib, st);
+                if (exclusions.avoid.size || exclusions.avoid.ends.length) {
+                    t = w.dropConflicts(t, source, exclusions.avoid);
+                    st.blank = true;
+                }
                 t = tidy(st.blank ? E.tidyBlank(t) : t);
                 if (!t || seen.has(t)) continue;
                 seen.add(t);
@@ -648,8 +671,8 @@
         return `${shapeLine}${(job.sceneLoras || '').replace(/^\n/, '')}${job.sceneLoras ? '\n' : ''}${job.payload.negative_prompt ? `Negative (fixed): ${job.payload.negative_prompt}\n` : ''}Each image has whole prompts to choose from. ` +
             `Pick the one that forms the most coherent scene.\n\n${list}\n\nReply with JSON only: ${cands.length > 1 ? `{"images": [${cands.length} objects, one per image]}, each object {"pick": number}` : 'one object, {"pick": number}, and nothing after it'}.` + neg + people;
     }
-    async function whole(job, n, btn) {
-        const cands = wholeCandidates(job, n);
+    async function whole(job, n, btn, exclusions) {
+        const cands = wholeCandidates(job, n, exclusions);
         if (cands.every(c => c.length < 2)) return Wildcards.parts(job);
         const pre = prepick(job, n);
         job.sceneLoras = loraLines(pre.texts);
@@ -731,11 +754,13 @@
     // The requests a job is sent as (generate(), processQueue()), with the model's picks when it was marked.
     async function parts(job, btn) {
         if (!job || !job.scene || !W() || !Wildcards.enabled()) return Wildcards.parts(job);
+        if (window.WcReroll && WcReroll.lockedMemo(job).length) return Wildcards.parts(job);
         const n = (job.payload && job.payload.n_iter) || 1;
-        const E = window.WcEngine, p = plan(job.payload.prompt, true, 0, E.wearOfText(job.payload.prompt));
+        const E = window.WcEngine, exclusions = W().exclusions(job.payload.negative_prompt);
+        const p = plan(job.payload.prompt, true, 0, E.wearOfText(job.payload.prompt), exclusions);
         // Colour words are never garments (a typed palette like "blue and white").
         p.unknown = E.unknownWear(job.payload.prompt).filter(x => !COLOURS.has(String(x).toLowerCase()));
-        if (!p.slots.length) return p.top.length ? whole(job, n, btn) : Wildcards.parts(job);
+        if (!p.slots.length) return p.top.length ? whole(job, n, btn, exclusions) : Wildcards.parts(job);
         if (p.slots.length > MAX_SLOTS) { toast('Too many wildcards to set the scene: picked at random'); return Wildcards.parts(job); }
         const pre = prepick(job, n);
         job.sceneLoras = loraLines(pre.texts);
@@ -757,7 +782,7 @@
         if (!picks) return Wildcards.parts(job, withPre(pre, null));
         // Each image's picks go in as the wildcards' first uses, so Hi-Res and ADetailer prompts follow them.
         const memos = Array.from({ length: n }, (_, i) => {
-            const memo = new Map(), dec = decide(p, picks[i]), acc = { tags: new Set(), decided: dec.decided }, budget = { recolor: 0, drop: 0 }, done = [];
+            const memo = new Map(), dec = decide(p, picks[i]), acc = { tags: new Set(), decided: dec.decided, exclusions }, budget = { recolor: 0, drop: 0 }, done = [];
             p.top.forEach(t => {
                 const before = new Set(acc.tags);
                 const bits = [];

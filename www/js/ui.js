@@ -31,7 +31,9 @@ window.normalizeBatchField = function(el) {
 // to -1 (normalizeSeedField()).
 document.addEventListener('focusin', e => {
     const el = e.target;
-    if (el && el.matches && el.matches('input[onblur*="normalizeSeedField"]') && el.value.trim() === '-1') el.value = '';
+    if (!el?.matches || el.readOnly) return;
+    if (el.matches('input[onblur*="normalizeSeedField"]') && el.value.trim() === '-1') el.value = '';
+    if (el.matches('input[onblur*="normalizeBatchField"]') && el.value.trim() === '1') el.value = '';
 }, true);
 // As normalizeBatchField, for seed fields: an empty value means -1 (random). Uses parseSeedValue since 0 is a valid seed.
 window.normalizeSeedField = function(el) {
@@ -204,26 +206,12 @@ function updateInpFluxModuleVisibility(mode) {
     fluxRow.classList.toggle('hidden', !isFlux);
     teCol.classList.toggle('hidden', isFlux);
 
-    // Inpaint/img2img can have any checkpoint, so re-classify their ControlNet/ADetailer sections and re-apply the CFG toggle's feature-hidden state on every change.
-    const isSdxlAnima = ['xl', 'anima'].includes(window.LoraManager.detectCheckpointArchitecture(modelSelect.value));
-    const cnGroup = document.getElementById(`${mode}ControlnetGroup`);
-    if (cnGroup) {
-        cnGroup.classList.toggle('controlnet-section-sdxl-anima', isSdxlAnima);
-        cnGroup.classList.toggle('controlnet-section-other', !isSdxlAnima);
-        const cnKey = isSdxlAnima ? 'bojroShowControlnetSdxlAnima' : 'bojroShowControlnetOther';
-        cnGroup.classList.toggle('feature-hidden', localStorage.getItem(cnKey) !== 'true');
-    }
-    const adetailerWrapper = document.getElementById(`${mode}AdetailerGroup`);
-    const adetailerSection = adetailerWrapper ? adetailerWrapper.querySelector('.adetailer-section') : null;
-    if (adetailerSection) {
-        adetailerSection.classList.toggle('adetailer-section-sdxl-anima', isSdxlAnima);
-        adetailerSection.classList.toggle('adetailer-section-other', !isSdxlAnima);
-        const adKey = isSdxlAnima ? 'bojroShowAdetailerSdxlAnima' : 'bojroShowAdetailerOther';
-        adetailerSection.classList.toggle('feature-hidden', localStorage.getItem(adKey) !== 'true');
-    }
+    window.ShowFor?.paintMode(mode);
 }
 
 window.saveSelection = function(key) {
+    const model = document.getElementById(`${key}_modelSelect`);
+    if (model && window.LoraManager) window.LoraManager.checkpointSelectionChanged(key, model.value);
     if (key === 'xl') {
         localStorage.setItem('bojroModel_xl', document.getElementById('xl_modelSelect').value);
         if (typeof applyCheckpointSelection === 'function') applyCheckpointSelection('xl', document.getElementById('xl_modelSelect').value);
@@ -1180,6 +1168,10 @@ function injectConfigModal() {
                         <div class="col"><label>CFG</label><input type="number" id="cfgLoraOverrideCfg" placeholder="Default" step="0.5"></div>
                     </div>
                     <div style="margin-top: 10px;">
+                        <label>Checkpoint</label>
+                        <div class="row"><select id="cfgLoraOverrideCheckpoint" style="display:none;"><option value="">Not Set</option></select><button type="button" class="model-picker-trigger hidden" data-target="cfgLoraOverrideCheckpoint" data-kind="lora-checkpoint" aria-label="Checkpoint" data-pin-first="" data-modal-title="Select Checkpoint" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button></div>
+                    </div>
+                    <div style="margin-top: 10px;">
                         <label for="cfgLoraAdditionalNegative">Negative</label>
                         <textarea id="cfgLoraAdditionalNegative" rows="3" placeholder="bad hands, extra fingers" style="margin-top:5px;"></textarea>
                     </div>
@@ -1229,6 +1221,27 @@ function populateLoraOverrideSelectors() {
     };
     copyOptions('xl_sampler', 'cfgLoraOverrideSampler');
     copyOptions('xl_scheduler', 'cfgLoraOverrideScheduler');
+}
+
+function fillLoraCheckpointSelect(saved, mode) {
+    const target = document.getElementById('cfgLoraOverrideCheckpoint');
+    const manager = window.LoraManager;
+    if (!target || !manager) return;
+    const source = document.getElementById(`${mode || 'xl'}_modelSelect`);
+    const arch = (mode === 'inp' || mode === 'img2img') ? manager.detectedCheckpointArch : null;
+    const listed = new Set();
+    target.replaceChildren(new Option('Not Set', ''));
+    for (const opt of Array.from(source?.options || [])) {
+        if (!manager.checkpointOption(source, opt.value) || (arch && manager.detectCheckpointArchitecture(opt.value) !== arch)) continue;
+        const key = manager.checkpointKey(opt.value);
+        if (listed.has(key)) continue;
+        listed.add(key);
+        target.add(new Option(opt.text, key));
+    }
+    const wanted = manager.checkpointKey(saved);
+    if (wanted && !listed.has(wanted)) target.add(new Option(`${wanted} (Unavailable)`, wanted));
+    target.value = wanted;
+    if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(target.id);
 }
 
 window.openLoraSettings = async (e, loraName, loraPath) => {
@@ -1292,6 +1305,7 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
     document.getElementById('cfgLoraOverrideScheduler').value = cfg.overrideScheduler || '';
     document.getElementById('cfgLoraOverrideSteps').value = cfg.overrideSteps || '';
     document.getElementById('cfgLoraOverrideCfg').value = cfg.overrideCfg || '';
+    fillLoraCheckpointSelect(cfg.overrideCheckpoint, window.LoraManager?.targetMode);
     document.getElementById('cfgLoraAdditionalNegative').value = cfg.additionalNegative || '';
     // Its type (random::<type>, randomtokens.js; Slider is a type too, for the Sliders filter) and Slider.
     // A type this list doesn't have (from a newer or older version) is shown and kept, not saved back as None.
@@ -1331,6 +1345,7 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
         const overrideScheduler = document.getElementById('cfgLoraOverrideScheduler').value;
         const overrideSteps = document.getElementById('cfgLoraOverrideSteps').value;
         const overrideCfg = document.getElementById('cfgLoraOverrideCfg').value;
+        const overrideCheckpoint = document.getElementById('cfgLoraOverrideCheckpoint').value;
         const additionalNegative = document.getElementById('cfgLoraAdditionalNegative').value.trim();
         const type = document.getElementById('cfgLoraType').value;
         const slider = document.getElementById('cfgLoraSliderSwitch').checked;
@@ -1349,6 +1364,7 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
             overrideScheduler,
             overrideSteps,
             overrideCfg,
+            overrideCheckpoint,
             // Tags appended to the Negative box when this LoRA is added and removed when toggled off (LoraManager.applyAdditionalNegative()/removeAdditionalNegative(), lora.js). The object is rebuilt on every save, so it must be listed here.
             additionalNegative,
             // type: character, artstyle, ... (random::<type>, randomtokens.js); slider: a weight slider under the prompt while
@@ -1363,7 +1379,7 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
         // Reset and saved unchanged: the sidecar's settings again, not an override, so later edits on the PC show.
         const c = loraConfigs[loraName];
         if (reset && String(c.weight) === String(parseFloat(reset.weight)) && c.trigger === reset.trigger && !overrideSampler && !overrideScheduler
-            && !overrideSteps && !overrideCfg && !additionalNegative && !type && !slider && !sliderName) {
+            && !overrideSteps && !overrideCfg && !overrideCheckpoint && !additionalNegative && !type && !slider && !sliderName) {
             loraConfigs[loraName] = { weight: reset.weight, trigger: reset.trigger };
         }
         localStorage.setItem('bojroLoraConfigs', JSON.stringify(loraConfigs));
@@ -1470,6 +1486,7 @@ window.resetLoraOverrides = async function() {
     document.getElementById('cfgLoraOverrideScheduler').value = '';
     document.getElementById('cfgLoraOverrideSteps').value = '';
     document.getElementById('cfgLoraOverrideCfg').value = '';
+    fillLoraCheckpointSelect('', window.LoraManager?.targetMode);
     document.getElementById('cfgLoraAdditionalNegative').value = '';
     document.getElementById('cfgLoraType').value = '';
     if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('cfgLoraType');

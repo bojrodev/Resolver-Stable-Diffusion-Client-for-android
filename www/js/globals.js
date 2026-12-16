@@ -4,7 +4,7 @@ if (typeof lucide !== 'undefined') {
 }
 
 // Single source of truth for the app version (used by the backup version check).
-const APP_VERSION = '2.4';
+const APP_VERSION = '3.2';
 
 // --- CAPACITOR PLUGINS ---
 // We define these globally so all other modules can access them

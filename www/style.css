@@ -916,6 +916,23 @@ input[readonly]:not([data-touch-lock]), textarea[readonly]:not([data-touch-lock]
     box-shadow: 0 1px 2px rgba(0,0,0,0.05);
 }
 
+.update-button-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 18px;
+    height: 18px;
+}
+.update-button-icon .spinner {
+    display: none;
+    box-sizing: border-box;
+    width: 18px;
+    height: 18px;
+    border-width: 2px;
+    margin: 0;
+}
+#btnDoUpdate[aria-busy="true"] .update-button-icon > :not(.spinner) { display: none; }
+#btnDoUpdate[aria-busy="true"] .update-button-icon .spinner { display: block; }
+
 .btn-small:active {
     transition: none;
     transform: scale(0.96);
@@ -4076,6 +4093,12 @@ button[onclick*="setComfyLoraStrength"] {
 }
 /* Mode selector (advcontrol.js). Simple hides what only Advanced Control shows. */
 body:not(.adv-control) #view-cfg .cfg-adv { display: none !important; }
+body.no-modules .modules-box { display: none; }
+.extension-mode-action { flex: 0 0 auto; width: auto; gap: 8px; align-items: center; }
+.extension-mode-action span { color: var(--text-muted); font-size: var(--fs-btn-small); white-space: nowrap; }
+.extension-mode-rows { gap: 14px; margin-bottom: 12px; }
+.extension-mode-row { justify-content: space-between; align-items: center; }
+.extension-mode-row .cfg-opt { margin: 0; color: var(--text-main); }
 #cfgTopBar {
     display: flex;
     gap: 8px;
@@ -5064,6 +5087,7 @@ body.ad-chip-names .ad-pass-name, .ad-chip-preview .ad-pass-name { display: bloc
 /* Both layers at exactly their CSS size: Android's WebView can enlarge page text but not a text box, so the colored text
    would draw wider than the box's own and the caret drift behind it (promptcolors.js also checks and corrects). */
 .pc-view, textarea.pc-on { -webkit-text-size-adjust: none; text-size-adjust: none; }
+.pc-view .pc-wv { position: absolute; height: 6px; background: var(--pc-wave) repeat-x left top / 9px 6px; pointer-events: none; }
 textarea.pc-on { color: transparent !important; -webkit-text-fill-color: transparent; caret-color: var(--text-main); }
 textarea.pc-on::placeholder { color: var(--text-muted); -webkit-text-fill-color: var(--text-muted); }
 textarea.pc-on::selection { -webkit-text-fill-color: transparent; background: rgba(var(--accent-primary-rgb), 0.35); }

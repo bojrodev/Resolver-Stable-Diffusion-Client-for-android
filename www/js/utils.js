@@ -1,3 +1,8 @@
+// Escape URL delimiters while preserving the filesystem path used by Forge's /file= route.
+function forgeFilePath(path) {
+    return path.replace(/[%#?]/g, encodeURIComponent);
+}
+
 // --- BODY SCROLL LOCK (foreground picker/browser modals) ---
 // A counter, so lock/unlock calls nest safely.
 let bodyScrollLockCount = 0;
@@ -1216,6 +1221,31 @@ async function readPngMetadata(blob) {
     }
 }
 
+// Splits infotext fields and preserves commas inside their values.
+function parseParamPairs(line) {
+    const pieces = [];
+    let current = '';
+    let inQuotes = false;
+    for (const ch of String(line || '')) {
+        if (ch === '"') inQuotes = !inQuotes;
+        if (ch === ',' && !inQuotes) { pieces.push(current); current = ''; } else { current += ch; }
+    }
+    pieces.push(current);
+
+    const pairs = [];
+    pieces.forEach(piece => {
+        if (!piece.trim()) return; // also covers the empty piece after a trailing comma
+        const m = piece.match(/^\s*([A-Za-z][A-Za-z0-9 _\-.\/()]*?):\s*([\s\S]*)$/);
+        if (m) {
+            pairs.push({ key: m[1].trim(), value: m[2].trim() });
+        } else if (pairs.length) {
+            pairs[pairs.length - 1].value += ', ' + piece.trim();
+        }
+    });
+    pairs.forEach(p => { p.value = p.value.replace(/^"([\s\S]*)"$/, '$1').trim(); });
+    return pairs.filter(p => p.value !== '');
+}
+
 function parseGenInfo(rawText) {
     if (!rawText) return {
         pos: "",
@@ -1267,6 +1297,7 @@ function parseGenInfo(rawText) {
     const sizeMatch = paramsLine.match(/Size:\s*(\d+)x(\d+)/);
     const width = sizeMatch ? sizeMatch[1] : "";
     const height = sizeMatch ? sizeMatch[2] : "";
+    const modelFields = new Map(parseParamPairs(paramsLine).map(({ key, value }) => [key.toLowerCase(), value]));
 
     return {
         pos,
@@ -1278,7 +1309,9 @@ function parseGenInfo(rawText) {
         sampler,
         scheduler,
         width,
-        height
+        height,
+        model: modelFields.get('model') || '',
+        modelHash: modelFields.get('model hash') || ''
     };
 }
 
@@ -1329,6 +1362,36 @@ function searchMatches(text, query, loose = false) {
         return true;
     });
 }
+// Keep the tags in each option separate from the tags of other options.
+function contentIndex(groups) {
+    return groups.map(tags => tags.map(tag => searchWords(searchKey(tag)).join(' ')).filter(Boolean));
+}
+
+// 0 means the words are adjacent, 1 means they match in a different order, and -1 means no match.
+function contentRank(index, query, typing = false) {
+    const raw = String(query || '');
+    const parts = raw.split(',').map(part => searchWords(searchKey(part))).filter(words => words.length);
+    if (!parts.length) return -1;
+    const prefix = typing && /[\p{L}\p{N}]$/u.test(raw);
+    let best = -1;
+    for (const tags of index) {
+        let rank = 0;
+        for (const [i, words] of parts.entries()) {
+            const text = words.join(' ');
+            const suffix = prefix && i === parts.length - 1 ? '' : ' ';
+            if (tags.some(tag => (' ' + tag + ' ').includes(' ' + text + suffix))) continue;
+            if (!tags.some(tag => searchMatches(tag, text + suffix))) {
+                rank = -1;
+                break;
+            }
+            rank = 1;
+        }
+        if (rank === 0) return 0;
+        if (rank === 1) best = 1;
+    }
+    return best;
+}
+
 // The items with a text (textsOf(item) gives its texts) matching the query by words, or, if none does, anywhere.
 function searchFilter(items, textsOf, query) {
     if (!query) return items;

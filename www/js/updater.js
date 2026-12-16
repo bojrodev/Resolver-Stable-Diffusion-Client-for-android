@@ -48,7 +48,7 @@ async function checkForAppUpdate(silent = false) {
 
         // IMPORTANT: Update this number manually when you release a new version
         // (and versionCode / versionName in android/app/build.gradle for an APK release).
-        const currentVersion = '3.1.1';
+        const currentVersion = APP_VERSION;
         // ---------------------
 
         const response = await fetch(UPDATE_URL + '?t=' + new Date().getTime());
@@ -91,12 +91,20 @@ function showUpdateModal(data, UpdaterPlugin) {
     if (notes) notes.innerText = data.note || "New features and improvements.";
     if (skipTag) skipTag.innerText = data.version;
 
+    const label = btnUpdate.querySelector('.update-button-label');
+    const setUpdateButton = (text, busy = false) => {
+        label.textContent = text;
+        btnUpdate.setAttribute('aria-busy', String(busy));
+        btnUpdate.disabled = busy;
+    };
+    setUpdateButton('INSTALL UPDATE');
+
     btnUpdate.onclick = async () => {
         
         // --- 1. NEW NATIVE POPUP LOGIC ---
         // If the JSON tells us a native update is required, open the browser!
         if (data.isNativeRequired && data.nativeUrl) {
-            btnUpdate.innerHTML = `<div class="spinner" style="width:16px;height:16px;border-width:2px;margin-right:8px; display:inline-block;"></div> OPENING...`;
+            setUpdateButton('OPENING...', true);
             
             try {
                 // Try to open the Capacitor Browser Plugin (In-App Popup)
@@ -107,34 +115,29 @@ function showUpdateModal(data, UpdaterPlugin) {
                     window.open(data.nativeUrl, '_blank');
                 }
                 
-                // Reset button text so they can click it again if they closed the popup
-                setTimeout(() => {
-                    btnUpdate.innerHTML = `OPEN GITHUB AGAIN`;
-                }, 1500);
-                
             } catch (e) {
                 console.error("Browser plugin failed:", e);
                 window.open(data.nativeUrl, '_blank');
+            } finally {
+                setUpdateButton('OPEN GITHUB AGAIN');
             }
             return; // <--- CRITICAL: Stop here so it doesn't try to download an OTA zip!
         }
 
         // --- 2. ORIGINAL OTA ZIP DOWNLOAD LOGIC ---
-        btnUpdate.disabled = true;
-        btnUpdate.innerHTML = `<div class="spinner" style="width:16px;height:16px;border-width:2px;margin-right:8px; display:inline-block;"></div> DOWNLOADING...`;
+        setUpdateButton('DOWNLOADING...', true);
         
         try {
             const update = await UpdaterPlugin.download({
                 url: data.url,
                 version: data.version
             });
-            btnUpdate.innerHTML = `RESTARTING...`;
+            setUpdateButton('RESTARTING...', true);
             await UpdaterPlugin.set(update);
         } catch (e) {
             console.error(e);
             await window.appAlert("Download Failed: " + e.message, { title: 'Download Failed', danger: true });
-            btnUpdate.disabled = false;
-            btnUpdate.innerHTML = `<i data-lucide="download-cloud"></i> RETRY`;
+            setUpdateButton('RETRY');
         }
     };
 

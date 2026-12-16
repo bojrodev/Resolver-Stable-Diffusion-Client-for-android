@@ -99,7 +99,7 @@
     // Base64 of the shown image, from a data URL or by fetching it.
     async function asDataUrl(src) {
         if (/^data:/.test(src)) return src;
-        const blob = await fetch(src).then(r => r.blob());
+        const blob = await fetchImageBlob(src);
         return await new Promise((resolve, reject) => {
             const r = new FileReader();
             r.onload = () => resolve(r.result);

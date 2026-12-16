@@ -7,31 +7,6 @@
 
     // ---- settings: parsing ----
 
-    // Parses "Steps: 15, Sampler: Euler a, ..." into pairs, splitting on commas outside double quotes.
-    function parseParamPairs(line) {
-        const pieces = [];
-        let current = '';
-        let inQuotes = false;
-        for (const ch of String(line || '')) {
-            if (ch === '"') inQuotes = !inQuotes;
-            if (ch === ',' && !inQuotes) { pieces.push(current); current = ''; } else { current += ch; }
-        }
-        pieces.push(current);
-
-        const pairs = [];
-        pieces.forEach(piece => {
-            if (!piece.trim()) return; // also covers the empty piece after a trailing comma
-            const m = piece.match(/^\s*([A-Za-z][A-Za-z0-9 _\-.\/()]*?):\s*([\s\S]*)$/);
-            if (m) {
-                pairs.push({ key: m[1].trim(), value: m[2].trim() });
-            } else if (pairs.length) {
-                pairs[pairs.length - 1].value += ', ' + piece.trim();
-            }
-        });
-        pairs.forEach(p => { p.value = p.value.replace(/^"([\s\S]*)"$/, '$1').trim(); });
-        return pairs.filter(p => p.value !== '');
-    }
-
     const CANONICAL_LABEL = {
         'steps': 'Steps',
         'sampler': 'Sampler',
@@ -377,7 +352,7 @@
         const src = preview && (preview.fullSrc || preview.getAttribute('src'));
         if (!src) return null;
         try {
-            const blob = await (await fetch(src)).blob();
+            const blob = await fetchImageBlob(src);
             return await new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(reader.result);

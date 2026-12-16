@@ -16,7 +16,7 @@ window.LoraManager = {
     favorites: [],
 
     // The exact substring inserted per LoRA alias, so removal strips precisely that. Persisted; a manually typed or preset-loaded tag has no record and falls back to removing the bare tag.
-    appliedInsertions: {}, // { mode: { alias: "insertedString" } }
+    appliedInsertions: {}, // { mode: { alias: insertionRecord } }
 
     // Writes this mode's appliedInsertions to localStorage after every change.
     saveInsertions: function(mode) {
@@ -76,24 +76,236 @@ window.LoraManager = {
 
     // On removal: takes its additional negative tags out of the Negative box however they got there, except ones the
     // default negative, another LoRA in the prompt or a tapped style also wants.
-    removeAdditionalNegative: function(mode, alias, name) {
+    removeAdditionalNegative: function(mode, alias, name, keepText = '') {
         const records = this.appliedNegatives[mode] || (this.appliedNegatives[mode] = {});
         const tags = this.negTagsFor(mode, alias, name);
         const added = new Set(withFormattedPieces((records[alias] && records[alias].inserted) || []).map(normaliseTag));
-        delete records[alias];
+        const keep = parseTagList(window.formatInsertedTags ? window.formatInsertedTags(keepText, mode) : keepText);
+        const keptTags = new Set(withFormattedPieces(keep).map(normaliseTag));
+        if (keep.length) {
+            const inserted = (records[alias]?.inserted || []).filter(t => keptTags.has(normaliseTag(t)));
+            records[alias] = { tags: keep, inserted };
+        } else delete records[alias];
 
         const nEl = document.getElementById(`${mode}_neg`);
         if (nEl && tags.length) {
             const defaults = window.StyleManager ? window.StyleManager.defaultTagSet(mode, 'neg') : new Set();
             // Matched loosely, so a copy the box formatted after it went in still goes.
             const toRemove = new Set(withFormattedPieces(tags).map(normaliseTag)
-                .filter(n => (added.has(n) || !defaults.has(n)) && !this.claimNegative(mode, n, alias) && !(window.StyleManager && window.StyleManager.claimTag(mode, 'neg', n))));
+                .filter(n => !keptTags.has(n) && (added.has(n) || !defaults.has(n)) && !this.claimNegative(mode, n, alias) && !(window.StyleManager && window.StyleManager.claimTag(mode, 'neg', n))));
             if (toRemove.size) nEl.value = withTrailingComma(removeTagsFromText(nEl.value, toRemove, true));
         }
 
         this.saveNegatives(mode);
         if (typeof saveNegativePrompt === 'function') saveNegativePrompt(mode);
         if (mode === 'inp' && typeof saveCurrentInpaintModeStateLive === 'function') saveCurrentInpaintModeStateLive();
+    },
+
+    checkpointKey: function(title) {
+        return typeof checkpointConfigKey === 'function' ? checkpointConfigKey(String(title || '')) : String(title || '');
+    },
+
+    checkpointOption: function(el, title) {
+        const key = this.checkpointKey(title);
+        if (!el || !key) return null;
+        const installed = window.allCheckpointModels;
+        if (Array.isArray(installed) && !installed.some(m => this.checkpointKey(m.title) === key)) return null;
+        const choices = Array.from(el.options).filter(o => o.hasAttribute('value') && !o.disabled);
+        return choices.find(o => o.value === title) || choices.find(o => this.checkpointKey(o.value) === key) || null;
+    },
+
+    checkpointEntries: function(mode) {
+        const promptMode = mode === 'img2img' ? 'inp' : mode;
+        return Object.entries(this.appliedInsertions[promptMode] || {})
+            .filter(([, record]) => record?.checkpoint?.mode === mode)
+            .sort(([, a], [, b]) => a.checkpoint.order - b.checkpoint.order);
+    },
+
+    // A manual selection or an applied preset ends the override chain for this checkpoint picker.
+    checkpointSelectionChanged: function(mode, value) {
+        if (this.selectingOverrideCheckpoint === mode) return;
+        const entries = this.checkpointEntries(mode);
+        const latest = entries[entries.length - 1]?.[1].checkpoint;
+        if (!latest || this.checkpointKey(latest.to) === this.checkpointKey(value)) return;
+        entries.forEach(([, record]) => { delete record.checkpoint; });
+        this.saveInsertions(mode === 'img2img' ? 'inp' : mode);
+    },
+
+    selectOverrideCheckpoint: function(mode, el, value) {
+        if (el.value === value) return false;
+        const quiet = typeof checkpointSelectionQuiet !== 'undefined';
+        const previousQuiet = quiet && checkpointSelectionQuiet;
+        const previousMode = this.selectingOverrideCheckpoint;
+        this.selectingOverrideCheckpoint = mode;
+        if (quiet) checkpointSelectionQuiet = true;
+        try {
+            el.value = value;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(el.id);
+        } finally {
+            this.selectingOverrideCheckpoint = previousMode;
+            if (quiet) checkpointSelectionQuiet = previousQuiet;
+        }
+        return true;
+    },
+
+    applyCheckpointOverride: function(promptMode, alias, config, mode = promptMode) {
+        if (!config?.overrideCheckpoint) return false;
+        const el = document.getElementById(`${mode}_modelSelect`);
+        const wanted = this.checkpointOption(el, config.overrideCheckpoint);
+        if (!wanted || !this.checkpointOption(el, el.value)) return false;
+        this.checkpointSelectionChanged(mode, el.value);
+        const entries = this.checkpointEntries(mode);
+        const latest = entries[entries.length - 1]?.[1].checkpoint;
+        const record = this.appliedInsertions[promptMode]?.[alias];
+        if (!record || typeof record !== 'object') return false;
+        record.checkpoint = { mode, to: wanted.value, base: latest?.base || el.value, order: (latest?.order || 0) + 1 };
+        this.saveInsertions(promptMode);
+        return this.selectOverrideCheckpoint(mode, el, wanted.value);
+    },
+
+    releaseCheckpoint: function(promptMode, alias, promptText) {
+        const checkpoint = this.appliedInsertions[promptMode]?.[alias]?.checkpoint;
+        if (!checkpoint) return;
+        const { mode, to, base } = checkpoint;
+        const el = document.getElementById(`${mode}_modelSelect`);
+        if (!el) return;
+        this.checkpointSelectionChanged(mode, el.value);
+        const entries = this.checkpointEntries(mode);
+        if (entries[entries.length - 1]?.[0] !== alias || this.checkpointKey(el.value) !== this.checkpointKey(to)) return;
+        let option = null;
+        for (const [other, record] of entries.slice(0, -1).reverse()) {
+            const candidate = this.hasLora(promptText, other) && this.checkpointOption(el, record.checkpoint.to);
+            if (candidate) option ||= candidate;
+            else delete record.checkpoint;
+        }
+        option ||= this.checkpointOption(el, base);
+        if (option && this.selectOverrideCheckpoint(mode, el, option.value) && typeof Toast !== 'undefined') {
+            Toast.show({ text: 'Checkpoint restored', duration: 'short' });
+        }
+    },
+
+    hasLora: function(text, alias) {
+        return new RegExp(`<lora:${this.escapeRegExp(alias)}:[^>]+>`, 'i').test(text);
+    },
+
+    regionGroupTypes: ['character', 'characterpack', 'clothing', 'pose'],
+
+    triggerBox: function(promptEl, config) {
+        const mode = promptEl.id.replace(/_prompt$/, '');
+        const wholeImage = ['tool', 'artstyle', 'background', 'slider'].includes(config?.type);
+        return (!wholeImage && window.ForgeCouple?.triggerBox(mode)) || promptEl;
+    },
+
+    partsOf: function(mode, alias) {
+        const record = this.appliedInsertions[mode]?.[alias];
+        if (!record || typeof record !== 'object') return [];
+        const { variant, inserted, trigger, negative, more } = record;
+        const box = 'box' in record ? record.box : this.legacyTriggerBox(mode, trigger);
+        return [{ box, variant: variant || null, inserted, trigger, negative }, ...(Array.isArray(more) ? more : [])];
+    },
+
+    legacyTriggerBox: function(mode, trigger) {
+        const id = `${mode}_prompt`;
+        const boxes = window.ForgeCouple?.regionBoxes(mode) || [];
+        const tags = parseTagList(trigger || '').map(normaliseTag);
+        if (!tags.length || !boxes.length) return id;
+        const prompt = document.getElementById(id);
+        const matches = [prompt, ...boxes].filter(box => {
+            if (!box) return false;
+            const present = boxTagSet(box);
+            return tags.every(tag => present.has(tag));
+        });
+        return matches.length === 1 ? matches[0].id : id;
+    },
+
+    partTags: function(name, part) {
+        const variant = part.variant && window.LoraVariants?.getVariant(name, part.variant);
+        const current = part.variant ? variant?.trigger : loraConfigs[name]?.trigger;
+        return [...new Set([...parseTagList(part.trigger || ''), ...parseTagList(current || '')])];
+    },
+
+    removePartWords: function(mode, alias, name, part, kept, promptText) {
+        const box = part.box && document.getElementById(part.box);
+        if (!box) return;
+        const background = box.id === `${mode}_prompt`;
+        const defaults = background ? window.StyleManager?.defaultTagSet(mode, 'prompt') : null;
+        const claims = (l, p, tag) => withFormattedPieces(this.partTags(l, p)).some(t => normaliseTag(t) === tag);
+        const otherLoras = this.lorasInPrompt(mode, promptText, alias);
+        const tags = new Set(withFormattedPieces(this.partTags(name, part)).map(normaliseTag).filter(tag => {
+            if (defaults?.has(tag) || (background && window.StyleManager?.claimTag(mode, 'prompt', tag))) return false;
+            if (kept.some(p => p.box === part.box && claims(name, p, tag))) return false;
+            return !otherLoras.some(l => {
+                if (this.releasedFor(mode, l.alias).has(tag)) return false;
+                const parts = this.partsOf(mode, l.alias);
+                if (parts.length) return parts.some(p => p.box === part.box && claims(l.name, p, tag));
+                return background && withFormattedPieces(this.triggerTagsFor(mode, l.alias, l.name)).some(t => normaliseTag(t) === tag);
+            });
+        }));
+        if (!tags.size) return;
+        const value = withTrailingComma(removeTagsFromText(box.value, tags, true).replace(/^[\s,]+|[\s,]+$/g, ''));
+        if (background) box.value = value;
+        else window.ForgeCouple?.setBox(box, value);
+    },
+
+    storeParts: function(mode, alias, name, parts) {
+        const record = this.appliedInsertions[mode][alias];
+        Object.assign(record, parts[0]);
+        if (parts.length > 1) record.more = parts.slice(1);
+        else delete record.more;
+        this.saveInsertions(mode);
+        const partNegatives = parts.filter(p => p.box).map(p => p.negative ?? window.LoraVariants?.getVariant(name, p.variant)?.negative);
+        const negative = [loraConfigs[name]?.additionalNegative, ...partNegatives].filter(Boolean).join(', ');
+        this.removeAdditionalNegative(mode, alias, name, negative);
+        if (negative) this.applyAdditionalNegative(mode, alias, negative);
+    },
+
+    // One Forge LoRA tag and weight are shared across its variants' prompt boxes.
+    replaceRegionVariant: function(mode, alias, name, variant, box) {
+        const parts = this.partsOf(mode, alias);
+        if (!parts.length) return false;
+        const prompt = document.getElementById(`${mode}_prompt`);
+        const previous = parts.find(p => p.box === box.id);
+        const rest = parts.filter(p => p.box !== box.id && p.box);
+        if (previous?.variant === variant.id) {
+            if (!rest.length) return false;
+            this.removePartWords(mode, alias, name, previous, rest, prompt.value);
+            this.storeParts(mode, alias, name, rest);
+            if (typeof savePrompt === 'function') savePrompt(mode);
+            return true;
+        }
+        if (!rest.length) return false;
+        if (previous) this.removePartWords(mode, alias, name, previous, rest, prompt.value);
+        const trigger = String(variant.trigger || '').split('\n').map(line => line.trim().replace(/[ \t]+/g, ' ')).filter(Boolean).join('\n');
+        const formatted = window.formatInsertedTags ? window.formatInsertedTags(trigger, mode) : trigger;
+        const present = boxTagSet(box);
+        const add = removeTagsFromText(formatted, new Set(parseTagList(formatted).map(normaliseTag).filter(t => present.has(t))));
+        if (add.trim()) {
+            if (box === prompt) appendTagsToBox(box, add);
+            else window.ForgeCouple?.addTo(box, add);
+        }
+        this.storeParts(mode, alias, name, [...rest, { box: box.id, variant: variant.id, trigger, inserted: parseTagList(add), negative: variant.negative }]);
+        if (typeof savePrompt === 'function') savePrompt(mode);
+        return true;
+    },
+
+    remapRegionBoxes: function(mode, map) {
+        for (const [alias, record] of Object.entries(this.appliedInsertions[mode] || {})) {
+            if (!record || typeof record !== 'object') continue;
+            const parts = this.partsOf(mode, alias);
+            let changed = false;
+            const moved = parts.map(part => {
+                const match = /_fc(\d+)$/.exec(part.box || '');
+                if (!match) return part;
+                const index = Number(match[1]), next = map(index);
+                if (index === next) return part;
+                changed = true;
+                return next == null ? null : { ...part, box: `${mode}_fc${next}` };
+            }).filter(Boolean);
+            if (!changed) continue;
+            const lora = this.allLoras.find(l => this.resolveTagIdentifier(l) === alias);
+            this.storeParts(mode, alias, lora?.name, moved.length ? moved : [{ box: null, variant: null, trigger: '', inserted: [], negative: '' }]);
+        }
     },
 
     // The LoRAs in a prompt other than exceptAlias, matched ignoring case as Forge does: { alias, name, path }.
@@ -128,9 +340,9 @@ window.LoraManager = {
         const record = this.appliedInsertions[mode] && this.appliedInsertions[mode][alias];
         const cfg = name && loraConfigs[name];
         // Added as a variant: that variant's tags, as added and as it is now (loravariants.js).
-        if (record && typeof record === 'object' && record.variant) {
-            const v = window.LoraVariants && name ? window.LoraVariants.getVariant(name, record.variant) : null;
-            return [...new Set([...parseTagList(record.trigger || ''), ...parseTagList((v && v.trigger) || '')])];
+        if (record && typeof record === 'object' && (record.variant || 'box' in record)) {
+            const parts = this.partsOf(mode, alias).filter(p => p.box);
+            return [...new Set(parts.flatMap(p => this.partTags(name, p)))];
         }
         // Without a record, the variant whose tags are in the prompt (loravariants.js).
         const variantTags = !record && window.LoraVariants ? window.LoraVariants.detectedTags(mode, alias, name) : [];
@@ -345,7 +557,7 @@ window.LoraManager = {
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : 0;
         try {
-            const url = `${host}/file=${pathNoExt}.api_info.json`;
+            const url = `${host}/file=${forgeFilePath(pathNoExt)}.api_info.json`;
             const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
             clearTimeout(timer);
             if (!res.ok) {
@@ -690,7 +902,8 @@ window.LoraManager = {
 
             if (aActive && !bActive) return -1;
             if (!aActive && bActive) return 1;
-            return order(a, b);
+            const content = this.contentHits;
+            return ((content?.get(a.name) ?? -1) - (content?.get(b.name) ?? -1)) || order(a, b);
         });
     },
 
@@ -962,6 +1175,9 @@ window.LoraManager = {
         const vs = lv && lv.enabledFor(l.name) ? lv.list(l.name).flatMap(v => [v.name, v.trigger, v.negative]) : [];
         return [l.name, l.alias, c.trigger, c.additionalNegative, c.sliderName].concat(vs).filter(Boolean).join('\n');
     },
+    contentRank: function(l, query) {
+        return contentRank(contentIndex([this.contentOf(l).split(/[,\n]/)]), query);
+    },
     toggleSearchContent: function() {
         const on = !this.searchContentOn();
         localStorage.setItem('bojroLoraSearchContent', on ? 'true' : 'false');
@@ -1002,14 +1218,20 @@ window.LoraManager = {
         const texts = l => [this.getDisplayName(l)].concat(lv && lv.enabledFor(l.name) ? lv.list(l.name).map(v => v.name) : []);
         this.searchLoose = !!query && !list.some(l => texts(l).some(t => searchMatches(t, query)));
         // Content search (the button beside the tag): LoRAs whose prompts, variants, slider name or file name have the
-        // words (whole words, item 10) come after the name matches.
-        this.contentHits = new Set();
+        // words in its tags come after the name matches.
+        this.contentHits = new Map();
         if (query) {
             const named = searchFilter(list, texts, query);
             if (this.searchContentOn()) {
                 const has = new Set(named.map(l => l.name));
-                list.forEach(l => { if (!has.has(l.name) && searchMatches(this.contentOf(l), query + ' ')) this.contentHits.add(l.name); });
-                list = named.concat(list.filter(l => this.contentHits.has(l.name)));
+                const content = list.filter(l => {
+                    if (has.has(l.name)) return false;
+                    const rank = this.contentRank(l, query);
+                    if (rank < 0) return false;
+                    this.contentHits.set(l.name, rank);
+                    return true;
+                });
+                list = named.concat(content);
             } else list = named;
         }
         // Search by Type (the tag button): a Type, None, or Mixed (LoRAs in a group whose types differ).
@@ -1276,8 +1498,7 @@ window.LoraManager = {
     },
 
     // --- TOGGLE LOGIC ---
-    toggle: async function(alias, name) {
-        const promptId = this.resolvePromptId();
+    toggle: async function(alias, name, promptId = this.resolvePromptId(), boxId = null) {
         const promptEl = document.getElementById(promptId);
         if(!promptEl) return;
         const mode = promptId.replace(/_prompt$/, '');
@@ -1289,45 +1510,56 @@ window.LoraManager = {
 
         try {
             let val = promptEl.value;
-            const hasTag = new RegExp(`<lora:${this.escapeRegExp(alias)}:[^>]+>`, 'i').test(val);
+            const hasTag = this.hasLora(val, alias);
+            if (boxId && !hasTag) return;
 
             if (hasTag) {
                 // REMOVE
                 // Every LoRA in the prompt needs its trigger words known, including ones from Analyze or pasted.
                 await this.loadPromptLoraConfigs(mode, val);
                 val = promptEl.value;
+                if (!this.hasLora(val, alias)) return;
+                const parts = this.partsOf(mode, alias);
+                const removing = boxId ? parts.filter(p => p.box === boxId) : parts;
+                if (boxId && !removing.length && (parts.length || boxId !== promptId)) return;
+                const kept = boxId ? parts.filter(p => p.box && p.box !== boxId) : [];
+                if (kept.length) {
+                    removing.forEach(part => this.removePartWords(mode, alias, name, part, kept, val));
+                    this.storeParts(mode, alias, name, kept);
+                    if (typeof savePrompt === 'function') savePrompt(mode);
+                    this.filterAndRender(this.currentFolder);
+                    return;
+                }
                 const bareTagRegex = new RegExp(`<lora:${this.escapeRegExp(alias)}:[^>]+>`, 'gi');
                 // A tag alone at the start of a line takes the line break with it, as removeTagsFromText() does.
                 val = val.replace(new RegExp(`\\n[ \\t]*<lora:${this.escapeRegExp(alias)}:[^>]+>(?=[ \\t]*(?:,|\\n|$))`, 'gi'), ',');
                 val = val.replace(bareTagRegex, '');
                 // Its trigger words go too, however they got there, except ones the default prompt, another LoRA or a tapped style wants.
-                const triggers = this.triggerTagsFor(mode, alias, name);
-                if (triggers.length) {
-                    const owned = withFormattedPieces(triggers);
-                    const defaults = window.StyleManager ? window.StyleManager.defaultTagSet(mode, 'prompt') : new Set();
-                    const toRemove = new Set(), fromRegions = new Set();
-                    owned.forEach(t => {
-                        const n = normaliseTag(t);
-                        if (this.claimTrigger(mode, n, alias, val)) return;
-                        // Forge Couple's region boxes (forgecouple.js) only keep what another LoRA wants.
-                        fromRegions.add(n);
-                        if (defaults.has(n)) return;
-                        if (window.StyleManager && window.StyleManager.claimTag(mode, 'prompt', n)) return;
-                        toRemove.add(n);
-                    });
-                    val = removeTagsFromText(val, toRemove, true);
-                    if (window.ForgeCouple) window.ForgeCouple.removeTags(mode, fromRegions);
-                }
-                if (this.appliedInsertions[mode]) {
-                    delete this.appliedInsertions[mode][alias];
-                    this.saveInsertions(mode);
+                if (removing.length && (boxId || parts.some(p => p.box !== promptId) || window.ForgeCouple?.isOn(mode))) {
+                    promptEl.value = val;
+                    removing.forEach(part => this.removePartWords(mode, alias, name, part, [], val));
+                    val = promptEl.value;
+                } else {
+                    const triggers = this.triggerTagsFor(mode, alias, name);
+                    if (triggers.length) {
+                        const owned = withFormattedPieces(triggers);
+                        const defaults = window.StyleManager ? window.StyleManager.defaultTagSet(mode, 'prompt') : new Set();
+                        const toRemove = new Set(), fromRegions = new Set();
+                        owned.forEach(t => {
+                            const n = normaliseTag(t);
+                            if (this.claimTrigger(mode, n, alias, val)) return;
+                            fromRegions.add(n);
+                            if (defaults.has(n) || window.StyleManager?.claimTag(mode, 'prompt', n)) return;
+                            toRemove.add(n);
+                        });
+                        val = removeTagsFromText(val, toRemove, true);
+                        if (!boxId && window.ForgeCouple) window.ForgeCouple.removeTags(mode, fromRegions);
+                    }
                 }
                 this.setReleased(mode, alias, null);
             } else {
                 // ADD
                 if (window.Neo && window.Neo.appInjectConfig) {
-                    // One LoRA of a group at a time (loragroups.js).
-                    if (window.LoraGroups) await window.LoraGroups.clearOthers(name);
                     // Awaited, because appInjectConfig fetches the sidecar config on first use, which can be slow over a tunnel.
                     await window.Neo.appInjectConfig(alias, name, promptEl);
                     this.filterAndRender(this.currentFolder);
@@ -1341,6 +1573,13 @@ window.LoraManager = {
                 .replace(/[\s,]+$/, ''));
             // As the add path: programmatic assignment doesn't trigger the textarea's auto-save.
             if (typeof savePrompt === 'function') savePrompt(mode);
+            if (hasTag) {
+                this.releaseCheckpoint(mode, alias, promptEl.value);
+                if (this.appliedInsertions[mode]) {
+                    delete this.appliedInsertions[mode][alias];
+                    this.saveInsertions(mode);
+                }
+            }
             // Takes this LoRA's "Additional Negative Prompts" back out of the Negative box. After the prompt is written back, since it checks which other LoRAs remain.
             this.removeAdditionalNegative(mode, alias, name);
             this.filterAndRender(this.currentFolder);
@@ -1419,7 +1658,7 @@ window.LoraManager = {
 
         // 3. Helper to Check Server HEAD
         const checkServer = async (ext) => {
-            const url = `${host}/file=${pathNoExt}${ext}`;
+            const url = `${host}/file=${forgeFilePath(pathNoExt)}${ext}`;
             try {
                 // Add headers here too if authentication is needed for images
                 // Note: /file= might not strictly require them depending on config, but safer to omit or test

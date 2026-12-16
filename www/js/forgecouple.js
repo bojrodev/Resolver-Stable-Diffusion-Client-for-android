@@ -7,7 +7,8 @@
     const COLOURS = ['#4dd0e1', '#f06292', '#aed581', '#ffb74d', '#b39ddb'];
     const MAX = 5, SNAP = 0.05, MIN_SIZE = 0.1;
     const $ = id => document.getElementById(id);
-    const shown = () => localStorage.getItem(SHOW_KEY) === 'true';
+    const shownIn = m => MODES.includes(m) && (window.ShowFor ? window.ShowFor.on('forgecouple', m) : localStorage.getItem(SHOW_KEY) === 'true');
+    const shown = m => m ? shownIn(m) : MODES.some(shownIn);
     let state = {};
     try { state = JSON.parse(localStorage.getItem(STATE_KEY)) || {}; } catch (e) {}
     const selected = { xl: 0, anima: 0 };
@@ -23,7 +24,7 @@
         return s;
     }
     const save = () => { try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch (e) {} };
-    const active = m => MODES.includes(m) && shown() && st(m).on;
+    const active = m => shownIn(m) && st(m).on;
     const r2 = v => Math.round(v * 100) / 100;
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     const snap = v => r2(Math.round(v / SNAP) * SNAP);
@@ -226,7 +227,7 @@
         const s = st(m), act = active(m);
         const card = $(`fc-${m}-card`);
         if (!card) return;
-        card.classList.toggle('hidden', !shown());
+        card.classList.toggle('hidden', !shownIn(m));
         $(`fc-${m}-regions`).classList.toggle('hidden', !act);
         $(`fc-${m}-bgtag`).classList.toggle('hidden', !act);
         $(`${m}_prompt`).classList.toggle('fc-bg', act);
@@ -392,14 +393,11 @@
         return out;
     }
 
-    async function toggleShown() {
-        const sw = $('cfgForgeCoupleSwitch');
-        if (sw.checked) {
-            const ok = await window.appConfirm('Show Forge Couple on the SDXL and Anima tabs? Requires the Forge Couple extension installed on your Forge Neo server.',
-                { title: 'Forge Couple', okText: 'SHOW', link: { text: 'sd-forge-couple', url: EXT_URL } });
-            if (!ok) { sw.checked = false; return; }
-        }
-        localStorage.setItem(SHOW_KEY, sw.checked ? 'true' : 'false');
+    function confirmShow() {
+        return window.appConfirm('Show Forge Couple? Requires the sd-forge-couple extension installed on your Forge Neo server.',
+            { title: 'Forge Couple', okText: 'SHOW', link: { text: 'sd-forge-couple', url: EXT_URL } });
+    }
+    function repaint() {
         MODES.forEach(paint);
         paintConfig();
     }
@@ -424,8 +422,6 @@
         needsRow,
         start() {
             MODES.forEach(m => { buildCard(m); render(m); });
-            const sw = $('cfgForgeCoupleSwitch');
-            if (sw) sw.checked = shown();
             paintConfig();
             // The preview follows the tab's size (set by these as well as typed).
             ['setMode', 'setRes', 'flipRes'].forEach(name => {
@@ -433,7 +429,7 @@
                 if (typeof fn === 'function') window[name] = function (md) { const r = fn.apply(this, arguments); if (MODES.includes(md)) drawPrev(md, true); return r; };
             });
         },
-        apply, restore, fromAnalyzed, toggleShown, colour: i => COLOURS[i % COLOURS.length],
+        apply, restore, fromAnalyzed, confirmShow, repaint, colour: i => COLOURS[i % COLOURS.length],
         supports: m => MODES.includes(m),
         shown,
         isOn: m => active(m),
@@ -478,6 +474,8 @@
         triggerBox: m => (active(m) && lastBox[m] !== null ? $(`${m}_fc${lastBox[m]}`) : null),
         // Every tag in the region boxes, normalised (for LoRA claims, lora.js).
         regionTags: m => (MODES.includes(m) ? st(m).regions.flatMap(r => [...boxTagSet({ value: r.t || '' })]) : []),
+        regionBoxes: m => active(m) ? st(m).regions.map((_, i) => $(`${m}_fc${i}`)).filter(Boolean) : [],
+        setBox(el, text) { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); },
         addTo: (el, text) => { appendTagsToBox(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); },
         // A LoRA removed (LoraManager.toggle(), lora.js): its trigger words leave the region boxes too.
         removeTags(m, normSet) {
@@ -510,9 +508,17 @@
         add: m => edit(m, s => { if (s.regions.length < MAX) s.regions.push(s.edited ? { t: '', box: [0.25, 0.75, 0.25, 0.75] } : { t: '' }); }),
         // The bin beside a region's name empties its box; the X at the end removes the region.
         clear: (m, i) => { st(m).regions[i].t = ''; save(); const e = $(`${m}_fc${i}`); if (e) e.value = ''; },
-        remove: (m, i) => edit(m, s => { if (s.regions.length > 2) s.regions.splice(i, 1); }),
+        remove: (m, i) => edit(m, s => {
+            if (s.regions.length <= 2) return;
+            const map = j => j === i ? null : j > i ? j - 1 : j;
+            window.LoraManager?.remapRegionBoxes(m, map);
+            if (lastBox[m] !== null) lastBox[m] = map(lastBox[m]);
+            s.regions.splice(i, 1);
+        }),
         // Swaps two neighbouring regions' prompts; where the regions are stays.
         swap: (m, i) => {
+            const map = j => j === i ? i - 1 : j === i - 1 ? i : j;
+            window.LoraManager?.remapRegionBoxes(m, map);
             edit(m, s => { const a = s.regions[i - 1], b = s.regions[i]; [a.t, b.t] = [b.t, a.t]; });
             // A pulse on the button and both boxes shows what moved.
             [$(`${m}_fc${i - 1}`), $(`${m}_fc${i}`), document.querySelectorAll(`#fc-${m}-regions .fc-swap`)[i - 1]].forEach(el => {
