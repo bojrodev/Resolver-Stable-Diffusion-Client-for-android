@@ -1,7 +1,7 @@
 {
-  "id": "thanks-note",
-  "title": "1k+ Downloads",
-  "message": "Resolver now has become an app with 1000+ downloads on github. We were small and we became quite big(In my opinion). Thank you Bungles for making this app so more feature rich. Your contribution means a lot. I am currently implementing Bungle's latest patches to the kotlin app and it will soon be ready. I will give out a beta test for the new version too, Very soon.",
+  "id": "update-shoutout",
+  "title": "A extension released",
+  "message": "Resolver now has a new extension for Forge neo. The extension was created by Bungles and it is called the Resolver-bridge. Give it a try. Access it from the Advanced tab. Required app version is 3.3. To download the extension check the latest release page!",
   "type": "info",
   "date": "2026-11-18",
   "active": true,
