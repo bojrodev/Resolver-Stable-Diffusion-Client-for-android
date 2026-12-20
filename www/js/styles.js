@@ -232,6 +232,38 @@ window.StyleManager = {
     },
 
     // --- SYNC & FILESYSTEM ---
+    // SYNC STYLES: MERGE FROM SERVER / UPLOAD TO SERVER (Resolver Bridge 1.6.0).
+    syncMenu: function(btn) {
+        document.getElementById('thumbMenu')?.remove();
+        const can = !!(window.ForgeSys && ForgeSys.has && ForgeSys.has('1.6.0'));
+        const m = document.createElement('div');
+        m.id = 'thumbMenu';
+        m.className = 'modal wxp-menu sort-menu st-sync-menu';
+        m.innerHTML = `<div class="thumb-menu-box"><div class="sort-menu-h">SYNC STYLES</div>` +
+            `<button type="button" class="btn-small" data-k="merge"><i data-lucide="download" width="16" height="16"></i>MERGE FROM SERVER</button>` +
+            `<button type="button" class="btn-small" data-k="upload"${can ? '' : ' disabled'}><i data-lucide="upload" width="16" height="16"></i><span>UPLOAD TO SERVER${can ? '' : '<small>Pair with the PC in Config</small>'}</span></button></div>`;
+        m.onclick = e => { if (e.target === m) m.remove(); };
+        m.querySelectorAll('button[data-k]').forEach(b => { b.onclick = () => { m.remove(); if (b.dataset.k === 'merge') this.syncWithServer(); else this.uploadToServer(); }; });
+        document.body.appendChild(m);
+        if (window.lucide) lucide.createIcons();
+        const r = btn.getBoundingClientRect(), box = m.firstChild;
+        box.style.left = `${Math.max(8, Math.min(r.right - box.offsetWidth, window.innerWidth - box.offsetWidth - 8))}px`;
+        box.style.top = `${Math.min(r.bottom + 6, window.innerHeight - box.offsetHeight - 8)}px`;
+    },
+    // The app's styles (not Forge Couple's: Forge can't hold their regions) in place of the PC's styles.csv.
+    uploadToServer: async function() {
+        const list = this.styles.filter(s => !s.fc).map(s => ({ name: s.name, prompt: s.prompt || '', negative_prompt: s.negative_prompt || '' }));
+        const fc = this.styles.length - list.length, n = list.length;
+        const yes = await window.appConfirm(`Replace the styles.csv on the PC with the app's ${n} style${n === 1 ? '' : 's'}? The old file goes to the Recycle Bin.${fc ? ' Forge Couple styles stay in the app only.' : ''}`,
+            { title: 'Upload Styles', okText: 'UPLOAD', cancelText: 'CANCEL' });
+        if (!yes) return;
+        try {
+            const r = await ForgeSys.call('styles', { styles: list }, 30000);
+            if (typeof Toast !== 'undefined') Toast.show({ text: `Uploaded ${r.count} style${r.count === 1 ? '' : 's'}`, duration: 'short' });
+        } catch (e) {
+            await window.appAlert(`Couldn't upload the styles: ${e.message || e}`, { title: 'Upload Failed', danger: true });
+        }
+    },
     syncWithServer: async function() {
         const host = typeof buildWebUIUrl === 'function' ? buildWebUIUrl() : "";
         

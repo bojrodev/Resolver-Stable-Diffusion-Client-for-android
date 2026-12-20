@@ -47,11 +47,15 @@ window.DockGlide = (() => {
         if (!target.classList.contains('lit')) target.classList.add('lit');
         if (instant) glider.classList.add('no-anim');
         glider.style.opacity = '1';
-        glider.style.width = target.offsetWidth + 'px';
-        glider.style.height = target.offsetHeight + 'px';
-        glider.style.borderRadius = getComputedStyle(target).borderRadius;
-        glider.style.setProperty('--gx', target.offsetLeft + 'px');
-        glider.style.setProperty('--gy', target.offsetTop + 'px');
+        // A square (never taller or wider than it is the other way: no ovals), the item's own corners, a circle once
+        // they meet.
+        const w = target.offsetWidth, h = target.offsetHeight, s = Math.min(w, h);
+        const cr = getComputedStyle(target).borderTopLeftRadius, r = /%/.test(cr) ? s / 2 : Math.min(parseFloat(cr) || 0, s / 2);
+        glider.style.width = s + 'px';
+        glider.style.height = s + 'px';
+        glider.style.borderRadius = r + 'px';
+        glider.style.setProperty('--gx', (target.offsetLeft + (w - s) / 2) + 'px');
+        glider.style.setProperty('--gy', (target.offsetTop + (h - s) / 2) + 'px');
         if (instant) { void glider.offsetWidth; glider.classList.remove('no-anim'); }
         if (press && press.sliding) {
             tip.textContent = target.getAttribute('aria-label') || '';

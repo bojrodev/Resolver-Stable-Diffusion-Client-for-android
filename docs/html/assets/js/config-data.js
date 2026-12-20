@@ -1,4 +1,4 @@
-// Every option in the app's Config tab (www/index.html #view-cfg, Resolver v3.2), in the app's order, for the Config
+// Every option in the app's Config tab (www/index.html #view-cfg, Resolver v3.3), in the app's order, for the Config
 // page's explorer. n: the name as the app shows it, v: its default, d: what it does (HTML), k: more search words,
 // sub: shown under the option above it (only while that one is on).
 window.CFG_DATA = [
@@ -11,14 +11,21 @@ window.CFG_DATA = [
         { n: 'Wake port', v: '5000', d: 'The port of the Bojro Dev Power PC app, for <a href="dev-power.html">Dev Power</a>.', k: 'wake dev power port 5000' },
         { n: 'Forge URL', v: 'Remote only', d: 'In REMOTE mode: Forge’s full public address, e.g. <code>https://my-app.ngrok-free.app</code>.', k: 'remote url ngrok external' },
         { n: 'Dev Power (Wake) URL', v: 'Remote only', d: 'In REMOTE mode: the Dev Power PC app’s public address.', k: 'remote wake url' },
-        { n: 'Cloudflare Zero Trust', v: 'Off', d: 'Sends Cloudflare Access service tokens with every request, for a Forge kept behind Cloudflare Access.', k: 'cloudflare access zero trust' },
+        { n: 'Cloudflare Zero Trust', v: 'Off', d: 'Sends Cloudflare Access service tokens to the configured Forge server, for a Forge kept behind Cloudflare Access.', k: 'cloudflare access zero trust' },
         { n: 'Client ID', v: 'empty', d: 'The service token’s Client ID (shown with Cloudflare Zero Trust on).', k: 'cloudflare client id', sub: true },
         { n: 'Client secret', v: 'empty', d: 'The service token’s Client Secret.', k: 'cloudflare secret', sub: true },
-        { n: 'Civitai API key', v: 'empty', d: 'For Civitai downloads that need a login when importing wildcards (a key with <b>Models: Read</b> is enough). <span class="ui">SHOW</span> reveals it. It goes into backups only when you tick it.', k: 'civitai key api token login' },
+        { n: 'Forge API username', v: 'empty', d: 'Use the login configured with <code>--api-auth</code>.', k: 'forge auth login' },
+        { n: 'Forge API password', v: 'empty', d: 'The password for that Forge server.', k: 'forge auth login' },
+        { n: 'Resolver Bridge', v: 'Pair', d: 'Scan the QR code or type a code from the PC. <a href="resolver-bridge.html#pair">Pair a phone</a>.', k: 'qr pc pair' },
+        { n: 'Civitai API key', v: 'empty', d: 'For downloads and wildcard imports that require login. Use Models read access.', k: 'civitai login token' },
+        { n: 'Hugging Face token', v: 'empty', d: 'For gated files your account can access. A read token is enough.', k: 'hf gated downloads' },
+        { n: 'Model folders', v: 'Manage', d: 'Set where Bridge downloads each type of model on the PC.', k: 'downloads files paths' },
     ] },
     { id: 'interface', name: 'Interface', icon: 'layout', shot: 'cfg-interface', items: [
         { n: 'Dock style', v: 'Floating', d: 'How the dock at the bottom looks: <b>Floating</b>, <b>Bar</b>, <b>Bar, rounded top</b>, <b>Bar, highlight inside</b> or <b>Floating, filled under</b>.', k: 'dock bar floating look navigation' },
-        { n: 'Light mode', v: 'Off', d: 'A light theme instead of the dark one.', k: 'theme light dark' },
+        { n: 'Show browser', v: 'Off', d: 'Adds the <a href="resolver-bridge.html#browser">Civitai and Hugging Face browser</a> to the dock.', k: 'models downloads browse' },
+        { n: 'Delete permanently', v: 'Off', d: 'Requires PC permission. Bypasses the recycle bin.', k: 'bridge remove delete', sub: true },
+        { n: 'Save pictures as', v: 'JPEG', d: 'Choose JPEG, WebP or original for browser pictures.', k: 'image format', sub: true },
         { n: 'Notification icon', v: 'Logo', d: 'The status-bar icon of the progress and <b>Generation Complete</b> notifications: Logo, Badge, Bold R or Sparkles. In the Android app only.', k: 'notification icon status bar' },
         { n: 'Show Dev Power', v: 'On', d: 'The <b>Use Bojro Dev Power</b> row at the top of Generate. <a href="dev-power.html">Dev Power</a>.', k: 'dev power row hide' },
         { n: 'Show loading circle', v: 'On', d: 'The spinner above the results while a job runs (Generate and Inpaint tabs).', k: 'spinner loading circle' },
@@ -28,7 +35,7 @@ window.CFG_DATA = [
         { n: 'Visible tabs', v: '5 model tabs on, COMFY off', d: 'Which model tabs (SDXL, ANIMA, QWEN, FLUX, KREA) are shown on Generate, and <b>COMFY</b>, the <a href="comfyui.html">ComfyUI tab</a> in the dock. Analyze’s <b>Use In</b> buttons follow this.', k: 'visible tabs hide model comfy' },
     ] },
     { id: 'prompts', name: 'Prompts', icon: 'text-cursor-input', shot: 'cfg-prompts', items: [
-        { n: 'Auto-expand prompt boxes', v: 'On', d: 'Prompt boxes grow with their text, so you don’t scroll inside them.', k: 'auto grow expand height' },
+        { n: 'Auto-expand prompt boxes', v: 'Off', d: 'Prompt boxes grow with their text, so you don’t scroll inside them.', k: 'auto grow expand height' },
         { n: 'Color-coded prompts', v: 'On', d: 'Colors brackets, weights, LoRA tags, wildcards and BREAK in every prompt box; the <b>?</b> explains the colors. Nothing sent changes. <a href="prompting.html#colors">Try it</a>.', k: 'colors colour syntax highlight' },
         { n: 'Double negative box height', v: 'Off', d: 'Negative boxes 6 lines tall instead of 3.', k: 'tall height negative' },
         { n: 'Double prompt box height', v: 'Off', d: 'Prompt boxes 6 lines tall instead of 3.', k: 'tall height prompt' },
@@ -50,11 +57,13 @@ window.CFG_DATA = [
         { n: 'Wildcard generate', v: 'On', d: 'The Magic Prompt row in the wildcard editor, which writes options for a wildcard.', k: 'wildcard generate options', sub: true },
         { n: 'Scene optimization', v: 'On', d: 'The wand button beside PROMPT: the AI model chooses wildcard picks that suit each other. SDXL and Anima. <a href="magic-prompt.html#scene">More</a>.', k: 'scene optimization wand', sub: true },
         { n: 'Scene model', v: 'Same as Magic Prompt', d: 'Which model Scene optimization uses.', k: 'scene model' },
-        { n: 'Unload after picking', v: 'On', d: 'Frees the AI model’s memory once it has chosen, so Forge has the VRAM for the picture (Ollama at once; LM Studio unloads a model it loaded for this after 5 s idle).', k: 'unload vram ollama lm studio' },
+        { n: 'Unload after picking', v: 'On', d: 'Frees the AI model’s memory once it has chosen, so Forge has the VRAM for the picture (LM Studio or Ollama).', k: 'unload vram ollama lm studio' },
         { n: 'Recolor to match', v: 'Off', d: 'The model may swap a few colours in the picks so the outfit’s colours go together.', k: 'recolor colours palette' },
         { n: 'Backgrounds too', v: 'Off', d: 'Places, lighting and props are recolored too.', k: 'recolor background', sub: true },
         { n: 'Drop tags that don’t fit', v: 'Off', d: 'The model may leave out picked tags that clash with the rest (never the character’s).', k: 'drop clash tags' },
         { n: 'Add negatives', v: 'Off', d: 'The model adds a few negative tags of its own for each image.', k: 'negatives' },
+        { n: 'Unload after each reply', v: 'Off', d: 'Release model memory after each reply from LM Studio or Ollama.', k: 'vram eject llm' },
+        { n: 'Unload before images', v: 'On', d: 'Free selected or recently used LLMs before generation. <a href="magic-prompt.html#memory">Memory controls</a>.', k: 'vram eject llm' },
     ] },
     { id: 'generation', name: 'Generation', icon: 'sliders-horizontal', shot: 'cfg-generation', items: [
         { n: 'Abort on close or disconnect', v: 'Off', d: 'Stops Forge’s job when you swipe the app away, on the next launch after the app closed or crashed mid-job, and when the connection comes back after it was lost mid-job.', k: 'abort close swipe crash disconnect' },
@@ -96,7 +105,7 @@ window.CFG_DATA = [
         { n: 'Show Never OOM', v: 'Off', d: 'The Never OOM section: tiled VAE and UNet offload, for cards short of memory.', k: 'never oom tiled vae offload' },
     ] },
     { id: 'extensions', name: 'Extensions', icon: 'puzzle', shot: 'cfg-extensions', items: [
-        { n: 'Progress Bridge', v: 'Off', d: 'Real progress for ADetailer and Upscale, and which ADetailer models found something. Needs the forge-neo-progress-bridge extension. <a href="extensions.html#progress-bridge">More</a>.', k: 'progress bridge' },
+        { n: 'Progress Bridge', v: 'Off', d: 'Real progress for ADetailer and Upscale, and which ADetailer models found something. Works with Resolver Bridge or the original progress extension. <a href="extensions.html#progress-bridge">More</a>.', k: 'progress bridge' },
         { n: 'Show ADetailer', v: 'Off', d: 'Tap <b>Manage</b> to show ADetailer for individual model families. Inpaint and img2img follow the selected checkpoint’s family. <a href="extensions.html#adetailer">ADetailer</a>.', k: 'adetailer face hands per model sdxl anima qwen flux krea' },
         { n: 'ADetailer model settings', v: '', d: '<span class="ui">MANAGE</span>: chip names and the toast text for each detection model. Shown with ADetailer on.', k: 'adetailer model chips toast' },
         { n: 'ControlNet [ADetailer]', v: 'Off', d: 'A ControlNet model for each ADetailer pass. Off resets them to None.', k: 'adetailer controlnet' },
@@ -119,6 +128,8 @@ window.CFG_DATA = [
         { n: 'Live update notification', v: 'Off', d: 'Progress as an Android 16 Live Update (a chip in the status bar). Shown on Android 16 and up. <a href="background.html#notifications">More</a>.', k: 'live update android 16 notification' },
     ] },
     { id: 'sys', name: 'System Settings', icon: 'smartphone', shot: 'cfg-sys', items: [
+        { n: 'FORGE & EXTENSIONS', v: 'Button', d: 'View Forge and extension versions. <a href="resolver-bridge.html#permissions">Manage with PC approval</a>.', k: 'restart updates bridge' },
+        { n: 'RESTART FORGE', v: 'Button', d: 'Requires a paired PC with restart enabled and a supported launcher.', k: 'bridge restart' },
         { n: 'IGNORE BATTERY OPTIMIZATIONS', v: 'Button', d: 'Asks Android to let Resolver run with the screen off, so a generation isn’t stopped. <a href="background.html#battery">Background mode</a>.', k: 'battery optimization background doze' },
         { n: 'UPDATE CHECK', v: 'Button', d: 'Looks for a newer version now.', k: 'update check version' },
         { n: 'Update notifications', v: 'On', d: 'Tells you when an update is out.', k: 'update notices' },
@@ -126,5 +137,8 @@ window.CFG_DATA = [
         { n: 'RESTORE', v: 'Button', d: 'Brings back parts of a backup.', k: 'restore import' },
         { n: 'CLEAN UP MODEL DATA', v: 'Button', d: 'Finds settings kept for LoRAs and checkpoints no longer on your PC (and thumbnails of deleted styles), and clears them once you confirm.', k: 'clean up loras checkpoints data' },
         { n: 'RESET APP CONFIGURATION', v: 'Button', d: 'Every Config option back to its default. Connections, prompts, History, styles, LoRAs and presets are kept; the example wildcards are put back.', k: 'reset defaults' },
+    ] },
+    { id: 'contributors', name: 'Contributors', icon: 'users', items: [
+        { n: 'Contributors', v: 'Credits', d: 'Bojrodev leads development. Marjuk06 designed the interface and CSS. Bungles contributed features, fixes and the original Resolver Bridge.', k: 'credits author' },
     ] },
 ];

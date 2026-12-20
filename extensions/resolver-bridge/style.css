@@ -1,0 +1,49 @@
+#resolver-desktop {
+    max-width: 1050px; margin: 12px auto; color: var(--body-text-color); line-height: 1.55;
+    --rb-border: var(--block-border-color, #8886); --rb-muted: var(--body-text-color, currentColor);
+}
+#resolver-desktop [hidden] { display: none !important; }
+#resolver-desktop header, #resolver-desktop .rb-actions, #resolver-desktop .rb-item {
+    display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap;
+}
+#resolver-desktop header { padding: 8px 0 20px; }
+#resolver-desktop main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 375px), 1fr)); gap: 16px; }
+#resolver-desktop section { padding: 20px; border: 1px solid var(--rb-border); border-radius: 12px; background: var(--block-background-fill); }
+#resolver-desktop h2, #resolver-desktop h3 { font-weight: 650; margin: 0 0 8px; font-size: 18px; }
+#resolver-desktop h2 { font-size: 24px; margin: 0; }
+#resolver-desktop small, #resolver-desktop p, #rb-seen, #rb-saved { color: var(--rb-muted); font-size: 13px; font-weight: 400; opacity: .78; }
+#resolver-desktop p { margin: 6px 0; }
+#resolver-desktop label { display: flex; gap: 9px; margin: 16px 0 5px; align-items: center; cursor: pointer; }
+/* Gradio resets native checkboxes and paints a white tick on a transparent field. */
+#resolver-desktop input[type="checkbox"] {
+    appearance: auto !important;
+    -webkit-appearance: checkbox !important;
+    background: revert !important;
+    border: revert !important;
+    box-shadow: none !important;
+    accent-color: #1967d2;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    margin: 0;
+    cursor: pointer;
+}
+#resolver-desktop input[type="checkbox"]:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+#resolver-desktop button, #resolver-desktop select {
+    background: var(--button-secondary-background-fill); color: var(--button-secondary-text-color);
+    border: 1px solid var(--rb-border); border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer;
+}
+#resolver-desktop button:hover { filter: brightness(1.12); }
+#resolver-desktop button:disabled { opacity: 0.5; cursor: default; }
+#resolver-desktop .rb-primary { background: var(--button-primary-background-fill); color: var(--button-primary-text-color); }
+#resolver-desktop select { width: 100%; background: var(--input-background-fill); }
+#resolver-desktop .rb-actions { margin: 16px 0 0; justify-content: flex-start; }
+#resolver-desktop .rb-item { padding: 9px 0; border-top: 1px solid var(--rb-border); }
+#resolver-desktop .rb-item span:first-child { overflow-wrap: anywhere; flex: 1; }
+#rb-pair { text-align: center; padding: 12px 0; }
+#rb-pair canvas { display: block; margin: 0 auto 8px; width: 222px; max-width: 100%; image-rendering: pixelated; }
+#rb-code { font: bold 26px monospace; letter-spacing: 3px; user-select: all; }
+#rb-error { border-left: 3px solid #e87939; padding: 10px 16px; margin-bottom: 12px; }

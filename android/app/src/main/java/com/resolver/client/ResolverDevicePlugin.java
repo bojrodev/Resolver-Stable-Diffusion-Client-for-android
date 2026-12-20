@@ -17,7 +17,12 @@ import android.view.View;
 import android.view.Window;
 import android.webkit.WebView;
 
+import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.journeyapps.barcodescanner.ScanContract;
+import com.journeyapps.barcodescanner.ScanOptions;
+import com.journeyapps.barcodescanner.ScanIntentResult;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -38,6 +43,47 @@ import java.util.Iterator;
 
 @CapacitorPlugin(name = "ResolverDevice")
 public class ResolverDevicePlugin extends Plugin {
+
+    @PluginMethod
+    public void openPromptMaster(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(
+            "https://huggingface.co/bojrodev/BojroPromptMaster_uncensored_v3-8B"));
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (android.content.ActivityNotFoundException e) {
+            call.reject("No browser available");
+        }
+    }
+
+    @PluginMethod
+    public void pairingDevice(PluginCall call) {
+        JSObject data = new JSObject();
+        data.put("name", Build.MODEL);
+        call.resolve(data);
+    }
+
+    @PluginMethod
+    public void scanBridge(PluginCall call) {
+        ScanOptions options = new ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setBeepEnabled(false)
+                .setBarcodeImageEnabled(false)
+                .setPrompt("Scan the QR code in Forge’s Resolver Bridge tab");
+        startActivityForResult(call, options.createScanIntent(getContext()), "bridgeScanResult");
+    }
+
+    @ActivityCallback
+    private void bridgeScanResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        ScanIntentResult scan = new ScanContract().parseResult(result.getResultCode(), result.getData());
+        JSObject data = new JSObject();
+        String value = scan.getContents();
+        if (value != null && value.length() <= 100) data.put("value", value);
+        else if (value != null) data.put("invalid", true);
+        call.resolve(data);
+    }
 
     static final String PREFS = "ResolverPrefs";
     static final String KEY_LIVE_UPDATE = "live_update";

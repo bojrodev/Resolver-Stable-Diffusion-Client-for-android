@@ -14,16 +14,16 @@ async function performNativeRequest(url, options = {}) {
     }
 
     const method = options.method || 'GET';
-    const headers = options.headers || {};
+    const headers = { ...options.headers };
     
     // INJECT CLOUDFLARE CREDENTIALS
-    if (connectionConfig.isCloudflare) {
+    if (connectionConfig.isRemote && connectionConfig.isCloudflare && [connectionConfig.extForge, connectionConfig.extWake].some(base => base && window.ForgeAuth?.relative(url, base) != null)) {
         if (connectionConfig.cfClientId) headers['CF-Access-Client-Id'] = connectionConfig.cfClientId;
         if (connectionConfig.cfClientSecret) headers['CF-Access-Client-Secret'] = connectionConfig.cfClientSecret;
     }
 
     // Ensure JSON content type for POST/PUT if missing
-    if (method !== 'GET' && !headers['Content-Type']) {
+    if (method !== 'GET' && !headers['Content-Type'] && !headers['content-type']) {
         headers['Content-Type'] = 'application/json';
     }
 
@@ -32,7 +32,7 @@ async function performNativeRequest(url, options = {}) {
     // CapacitorHttp Data Normalization
     try {
         if (data && typeof data === 'string') {
-            if (headers['Content-Type'] && headers['Content-Type'].includes('json')) {
+            if ((headers['Content-Type'] || headers['content-type'] || '').includes('json')) {
                 data = JSON.parse(data);
             }
         }
@@ -48,6 +48,9 @@ async function performNativeRequest(url, options = {}) {
             url,
             headers,
             data,
+            disableRedirects: options.redirect === 'error' || !!headers['CF-Access-Client-Secret'],
+            ...(options.connectTimeout ? { connectTimeout: options.connectTimeout } : {}),
+            ...(options.readTimeout ? { readTimeout: options.readTimeout } : {}),
             ...(options.responseType === 'blob' ? { responseType: 'blob' } : {})
         });
         const response = !signal ? await request : await new Promise((resolve, reject) => {
@@ -109,6 +112,12 @@ async function fetchImageBlob(url, options) {
 // 3. Global Override Logic
 window.fetch = async function(input, init) {
     
+    const target = input?.url || String(input);
+    if (window.ForgeAuth) {
+        const options = input?.headers && !init?.headers ? { ...init, headers: input.headers } : init;
+        init = ForgeAuth.addTo(target, options);
+    }
+
     // --- FORGE NEO SANITIZER PATCH ---
     try {
         let urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
@@ -168,7 +177,7 @@ window.fetch = async function(input, init) {
         url = input;
     } else if (input instanceof Request) {
         url = input.url;
-        options = { ...options, method: input.method, headers: input.headers };
+        options = { ...options, method: input.method, headers: options.headers || input.headers };
     } else {
         url = input.toString();
     }
@@ -179,7 +188,7 @@ window.fetch = async function(input, init) {
         connectionConfig.extWake
     ].filter(h => h && h.length > 0);
 
-    const isTarget = targetHosts.some(host => url.startsWith(host));
+    const isTarget = targetHosts.some(host => window.ForgeAuth?.relative(url, host) != null);
 
     if (isTarget) {
         return performNativeRequest(url, options);
@@ -279,7 +288,8 @@ window.connect = async function(silent = false) {
 
         // 5. TIMEOUT FOR CONNECTION (Prevents Network Hang)
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3000); // 3 Second Timeout
+        // 3 s on the home network; a tunnel (Cloudflare, mobile data) can take longer.
+        const timeoutId = setTimeout(() => controller.abort(), connectionConfig && connectionConfig.isRemote ? 8000 : 3000);
 
         const res = await fetch(`${HOST}/sdapi/v1/sd-models`, {
             headers: getHeaders(),
@@ -339,6 +349,7 @@ window.connect = async function(silent = false) {
                 let msg = e.message;
                 if (e.name === 'AbortError') msg = "Connection Timed Out";
                 else if (e.message.includes("Failed to fetch")) msg = "Host Unreachable";
+                else if (/Status 401/.test(e.message)) msg = window.ForgeAuth && ForgeAuth.header() ? "Forge refused the API username or password (Config > Connection)." : "Forge wants an API username and password (Config > Connection).";
                 
                 await window.appAlert("Failed: " + msg, { title: 'Connection Failed', danger: true });
                 
@@ -652,6 +663,17 @@ async function fetchUpscalers() {
 }
 
 // ADetailer's model list has no REST endpoint, so read Gradio's /config for "script_txt2img_adetailer_ad_model"/"script_img2img_adetailer_ad_model". Any failure leaves the static list untouched.
+// The detection models on the PC (fresh), or null when they can't be read (Clean Up Model Data then leaves them alone).
+async function readAdetailerModelNames() {
+    try {
+        const res = await fetch(`${HOST}/config`, { headers: getHeaders() });
+        if (!res.ok) return null;
+        const t = ((await res.json())?.components || []).find(c => c?.props?.elem_id === 'script_txt2img_adetailer_ad_model' || c?.props?.elem_id === 'script_img2img_adetailer_ad_model');
+        const names = (t?.props?.choices || []).map(c => Array.isArray(c) ? c[c.length - 1] : c).filter(n => n && n !== 'None');
+        return names.length ? names : null;
+    } catch (e) { return null; }
+}
+window.readAdetailerModelNames = readAdetailerModelNames;
 async function fetchAdetailerModels() {
     try {
         const res = await fetch(`${HOST}/config`, { headers: getHeaders() });
@@ -695,19 +717,9 @@ async function fetchAdetailerModels() {
             return;
         }
 
-        let updated = 0;
-        ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(mode => {
-            [1, 2, 3, 4, 5, 6, 7, 8].forEach(slot => {
-                const el = document.getElementById(`${mode}_adetailer_${slot}_model`);
-                if (!el) return;
-                const saved = localStorage.getItem(`bojro_${mode}_adetailer_${slot}_model`);
-                el.innerHTML = "";
-                modelNamesNoNone.forEach(name => el.appendChild(new Option(name, name)));
-                if (saved && Array.from(el.options).some(o => o.value === saved)) el.value = saved;
-                updated++;
-            });
-            if (typeof paintAdChipNames === 'function') paintAdChipNames();
-        });
+        // Every model on the PC (ADetailer Model Settings lists them all); the menus leave out hidden ones.
+        window.adInstalledModels = modelNamesNoNone.slice();
+        const updated = typeof fillAdetailerModelMenus === 'function' ? fillAdetailerModelMenus() : 0;
 
         console.log(`ADetailer model list: successfully fetched ${modelNamesNoNone.length} models from the live server via Gradio's /config, replacing the built-in list on ${updated} dropdowns.`);
         if (typeof refreshAllModelPickerTriggers === 'function') refreshAllModelPickerTriggers();
@@ -834,16 +846,20 @@ window.confirmUnloadModels = async function() {
 };
 
 window.unloadModel = async function(silent = false) {
-    // Clearing VRAM... stays up until it's done (item 54).
+    // Clearing VRAM... stays up until it's done.
     const say = !silent && typeof Toast !== 'undefined', HOLD = 'Clearing VRAM...';
     if (say) Toast.show({ text: HOLD, duration: 'hold' });
     let ok = false;
     try {
-        const res = await fetch(`${HOST}/sdapi/v1/unload-checkpoint`, {
-            method: 'POST',
-            headers: getHeaders()
-        });
-        ok = res.ok;
+        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);
+        try {
+            const res = await fetch(`${HOST}/sdapi/v1/unload-checkpoint`, {
+                method: 'POST',
+                headers: getHeaders(),
+                signal: ctl.signal
+            });
+            ok = res.ok;
+        } finally { clearTimeout(t); }
     } catch (e) {}
     if (say) {
         Toast.dismiss(HOLD);
@@ -868,129 +884,108 @@ function normalize(str) {
 
 // --- LLM API COMMUNICATION ---
 
-// Helper to resolve settings from DOM or Memory
 function getLlmConfig() {
-    let baseUrl = "";
-    let key = "";
-    let model = "";
-
-    // 1. Base URL
-    // Only try to build URL if we are Local (baseIp exists) OR if connectionConfig logic allows it.
-    // Since we disabled buildLlmUrl for Remote, this will return "" in remote mode.
-    if (connectionConfig && typeof buildLlmUrl === 'function') {
-        baseUrl = buildLlmUrl();
-    }
-    
-    // Fallbacks
-    if (!baseUrl && document.getElementById('llmApiBase')) {
-        baseUrl = document.getElementById('llmApiBase').value.replace(/\/$/, "");
-    } else if (!baseUrl && llmSettings && llmSettings.baseUrl) {
-        baseUrl = llmSettings.baseUrl;
-    }
-
-    // ... key and model logic remains the same ...
-    if (document.getElementById('llmApiKey')) key = document.getElementById('llmApiKey').value;
-    else if (llmSettings && llmSettings.key) key = llmSettings.key;
-
-    if (document.getElementById('llmModelSelect')) model = document.getElementById('llmModelSelect').value;
-    else if (llmSettings && llmSettings.model) model = llmSettings.model;
-
+    const baseUrl = buildLlmUrl();
+    const select = document.getElementById('llmModelSelect');
+    // Never reuse credentials or a discovered model on a different PC.
+    const key = baseUrl && llmSettings.baseUrl === baseUrl ? llmSettings.key : '';
+    const model = baseUrl && select?.dataset.server === baseUrl ? select.value : '';
     return { baseUrl, key, model };
 }
 
-window.generateLlmPrompt = async function() {
-    if (!window.Capacitor || !window.Capacitor.Plugins.CapacitorHttp) {
-        await window.appAlert("Native HTTP Plugin not loaded!");
-        return;
-    }
-    
-    const btn = document.getElementById('llmGenerateBtn');
-    const inputEl = document.getElementById('llmInput');
-    const sysEl = document.getElementById('llmSystemPrompt');
-    const outputEl = document.getElementById('llmOutput');
-    
-    if (!inputEl) return; 
-
-    const inputVal = inputEl.value;
-    if (!inputVal) {
-        await window.appAlert("Please enter an idea!");
-        return;
-    }
-
-    let { baseUrl, key, model } = getLlmConfig();
-
-    const modelSelect = document.getElementById('llmModelSelect');
-    const notYetLinked = !modelSelect || !modelSelect.value;
-    if (notYetLinked) {
-        if (typeof connectToLlmService === 'function') {
-            await connectToLlmService();
-            ({ baseUrl, key, model } = getLlmConfig());
-        }
-        if (!modelSelect || !modelSelect.value) return; // connectToLlmService already alerted on failure
-    }
-
-    if(btn) {
-        btn.disabled = true;
-        btn.innerText = "GENERATING...";
-    }
-
-    const sysPrompt = sysEl ? sysEl.value : "";
-    
-    try {
-        const payload = {
-            model: model || "default",
-            messages: [
-                { role: "system", content: sysPrompt }, 
-                { role: "user", content: inputVal }
-            ],
-            temperature: 0.8,
-            max_tokens: 300,
-            top_p: 0.9,
-            repetition_penalty: 1.2,
-            stream: false
-        };
-        
-        const headers = { 'Content-Type': 'application/json' };
-        if (key) headers['Authorization'] = `Bearer ${key}`;
-        
-        // --- FIXED: Use fetch() instead of CapacitorHttp.post() ---
-        // This ensures headers are injected by the proxy.
-        const response = await fetch(`${baseUrl}/v1/chat/completions`, {
-            method: 'POST',
-            headers: headers,
-            body: JSON.stringify(payload)
-        });
-        
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        
-        const data = await response.json(); // fetch returns a response object, so we need .json()
-
-        let result = "";
-        if (data.choices && data.choices[0] && data.choices[0].message) {
-            result = data.choices[0].message.content;
-        } else if (data.response) {
-            result = data.response;
-        }
-        
-        if(outputEl) outputEl.value = result;
-        
-        if (llmState && activeLlmMode) {
-            llmState[activeLlmMode].output = result;
-        }
-        
-        if (typeof updateLlmButtonState === 'function') updateLlmButtonState();
-        
-        if (Toast) Toast.show({
-            text: 'Prompt Generated!',
-            duration: 'short'
-        });
-    } catch (e) {
-        await window.appAlert("Generation failed: " + (e.message || JSON.stringify(e)), { title: 'Generation Failed', danger: true });
-    } finally {
-        if(btn) btn.disabled = false;
-        if (typeof updateLlmButtonState === 'function') updateLlmButtonState();
-    }
+function llmPromptText(data) {
+    const raw = data?.choices?.[0]?.message?.content ?? data?.response;
+    if (typeof raw !== 'string' || !raw.trim()) throw new Error('The model returned an empty prompt.');
+    const result = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    if (!result || /<think>/i.test(result)) throw new Error('The model returned no finished prompt.');
+    return result;
 }
+
+// Reject obvious diffusion tags, not illustration subjects or ordinary sentences with commas.
+function llmLooksLikeTags(text) {
+    const fields = text.replace(/^(?:positive )?prompt:\s*/i, '').split(/[,\n]+/)
+        .map(s => s.trim().toLowerCase().replace(/^[(*\x60\s]+|(?::\d+(?:\.\d+)?)?[)*\x60.\s]+$/g, ''))
+        .filter(Boolean);
+    if (fields.length < 3) return false;
+    const marker = /^(?:score[_ ]\d+(?:[_ ]up)?|source_(?:anime|pony|cartoon)|rating_\w+|masterpiece|best quality|highres|absurdres|\d+(?:girls?|boys?|women|men)|solo)$/;
+    const hits = fields.slice(0, 10).filter(field => marker.test(field)).length;
+    if (hits >= 2 || /^score_\d/.test(fields[0])) return true;
+    if (/[.!?](?:\s|$)/.test(text)) return false;
+    const short = fields.filter(field => field.split(/\s+/).length <= 3).length;
+    return fields.length >= (hits ? 4 : 6) && short >= fields.length * 0.85;
+}
+
+window.generateLlmPrompt = async function() {
+    // Capture the originating mode before discovery or generation can yield to a tab change.
+    const mode = activeLlmMode;
+    const state = llmState[mode];
+    if (!state || state.busy) return;
+    const idea = document.getElementById('llmInput').value.trim();
+    if (!idea) return window.appAlert('Please enter an idea!');
+    const history = state.history;
+    const remember = state.persistent;
+    state.busy = true;
+    updateLlmButtonState();
+    try {
+        let { baseUrl, key, model } = getLlmConfig();
+        if (!model) {
+            if (!await connectToLlmService()) return;
+            const linked = getLlmConfig();
+            if (linked.baseUrl !== baseUrl || !linked.model) return;
+            model = linked.model;
+        }
+        const user = { role: 'user', content: idea };
+        const previous = remember && state.history === history &&
+            state.server === baseUrl && state.model === model ? history : [];
+        const prose = ['krea', 'flux', 'qwen'].includes(mode);
+        const system = { role: 'system', content: LLM_SYSTEM_PROMPTS[mode] };
+        const payload = {
+            model, messages: [system, ...previous, user],
+            temperature: prose ? 0.72 : 0.8, max_tokens: 300, top_p: 0.9,
+            repetition_penalty: prose ? 1.12 : 1.2, stream: false
+        };
+        const headers = { 'Content-Type': 'application/json' };
+        if (key) headers.Authorization = 'Bearer ' + key;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 180000);
+        let data;
+        try {
+            data = await LlmMemory.chat(baseUrl, model, {
+                headers, body: JSON.stringify(payload), signal: controller.signal,
+                retryBody(reply) {
+                    if (!prose || !llmLooksLikeTags(llmPromptText(reply))) return;
+                    if (activeLlmMode === mode) document.getElementById('llmGenerateBtn').innerText = 'RETRYING...';
+                    // Preserve the exact system prompt. Do not teach the model its rejected output.
+                    const correction = { role: 'user', content: idea + '\n\nWrite one natural-language paragraph in complete sentences. Omit all score tags, quality tags and comma-separated tag lists.' };
+                    const context = state.history === history ? previous : [];
+                    return JSON.stringify({ ...payload, temperature: 0.35, messages: [system, ...context, correction] });
+                }
+            });
+        } finally {
+            clearTimeout(timer);
+        }
+        const result = llmPromptText(data);
+        if (prose && llmLooksLikeTags(result)) {
+            throw new Error('The model returned tags twice. Try rephrasing the idea or selecting another model.');
+        }
+        state.output = result;
+        // A reset or opt-out during generation replaces the array. Never restore discarded context.
+        if (remember && state.persistent && state.history === history) {
+            state.history = [...previous, user, { role: 'assistant', content: result }].slice(-8);
+            state.server = baseUrl;
+            state.model = model;
+        }
+        if (activeLlmMode === mode) {
+            document.getElementById('llmOutput').value = result;
+            if (Toast) Toast.show({ text: 'Prompt generated', duration: 'short' });
+        }
+    } catch (e) {
+        await window.appAlert(e.name === 'AbortError' ? 'The model timed out.' : e.message, { title: 'Generation Failed', danger: true });
+    } finally {
+        state.busy = false;
+        updateLlmButtonState();
+    }
+};
 
 // --- CONTROLNET (Inpaint + img2img) ---
 // Populates both modes' Preprocessor/Model dropdowns from ControlNet's API (no-op if not installed). One shared mode list keeps the places below in step.
@@ -2064,9 +2059,10 @@ window.sendPowerSignal = async function() {
     try {
         const targetUrl = `${serverUrl}/power`;
 
-        await fetch(targetUrl, {
+        const res = await fetch(targetUrl, {
             method: 'POST'
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         if (Toast) Toast.show({
             text: 'Signal Sent! Starting Services...',
@@ -2080,7 +2076,7 @@ window.sendPowerSignal = async function() {
     } catch (error) {
         console.error(error);
         if (Toast) Toast.show({
-            text: 'Signal Sent (Or Check Connection)',
+            text: /^HTTP \d+/.test(error?.message) ? `The PC server answered ${error.message}` : 'Signal Sent (Or Check Connection)',
             duration: 'short'
         });
         if (btn) btn.classList.remove('active');
@@ -2115,9 +2111,10 @@ window.sendStopSignal = async function() {
         // Simple POST to /power/off (bojro_app.py) with no headers, so there is no CORS preflight.
         const targetUrl = `${serverUrl}/power/off`;
 
-        await fetch(targetUrl, {
+        const res = await fetch(targetUrl, {
             method: 'POST'
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         if (Toast) Toast.show({
             text: 'System Halted Successfully',
@@ -2131,7 +2128,7 @@ window.sendStopSignal = async function() {
     } catch (error) {
         console.error(error);
         if (Toast) Toast.show({
-            text: 'Signal Sent (Or Check Connection)',
+            text: /^HTTP \d+/.test(error?.message) ? `The PC server answered ${error.message}` : 'Signal Sent (Or Check Connection)',
             duration: 'short'
         });
         if (btn) btn.classList.remove('active');
@@ -2178,9 +2175,10 @@ window.sendServiceSignal = async function(service, action) {
         // Matches Python routes: /power/forge/on, /power/lm/off, etc.
         const endpoint = `${serverUrl}/power/${service}/${action}`;
 
-        await fetch(endpoint, {
+        const res = await fetch(endpoint, {
             method: 'POST'
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         if (Toast) Toast.show({
             text: `${displayName} ${action === 'on' ? 'Started' : 'Killed'}`,
@@ -2189,7 +2187,7 @@ window.sendServiceSignal = async function(service, action) {
     } catch (error) {
         console.error(error);
         if (Toast) Toast.show({
-            text: 'Signal Sent (Or Check Connection)',
+            text: /^HTTP \d+/.test(error && error.message) ? `The PC server answered ${error.message}` : 'Signal Sent (Or Check Connection)',
             duration: 'short'
         });
     } finally {

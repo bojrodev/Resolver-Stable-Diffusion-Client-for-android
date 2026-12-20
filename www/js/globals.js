@@ -4,7 +4,9 @@ if (typeof lucide !== 'undefined') {
 }
 
 // Single source of truth for the app version (used by the backup version check).
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
+const BRIDGE_SETUP_URL = 'https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/resolver-bridge.html';
+const BRIDGE_ZIP_URL = 'https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest/download/resolver-bridge.zip';
 
 // --- CAPACITOR PLUGINS ---
 // We define these globally so all other modules can access them
@@ -269,14 +271,15 @@ let selectedImageIds = new Set();
 let currentAnalyzedPrompts = null;
 
 // LLM / PROMPT GENERATION STATE
-let llmSettings = {
-    baseUrl: 'http://localhost:11434',
-    key: '',
-    model: '',
-    system_xl: `You are an expert SDXL Prompt Engineer. Your task is to expand the user's short concept into a high-quality, detailed generation prompt. Adapt the formatting, style, and tag usage to match the user's specified category (Anime, Pony, or Realistic).`,
-    system_flux: ` you are the Flux Photographic Director. You translate ideas into immersive, natural language prose for the T5-XXL encoder. Describe scenes with spatial awareness, camera technicals, and lighting types. OUTPUT ONLY THE PROSE`,
-    system_qwen: ` You are the Z-Image Narrative Engine. You specialize in dense, material-focused storytelling prompts for the Qwen text encoder. Focus on textures, atmospheric effects, and sensory details. OUTPUT ONLY THE NARRATIVE.`
-};
+// Mode instructions belong to the app. Older backups may contain stale system_* fields.
+const LLM_SDXL = "You are an expert SDXL Prompt Engineer. Your task is to expand the user's short concept into a high-quality, detailed generation prompt. Adapt the formatting, style, and tag usage to match the user's specified category (Anime, Pony, or Realistic).";
+const LLM_FLUX = "You are the Flux Photographic Director. You translate ideas into immersive, natural language prose for the T5-XXL encoder. Describe scenes with spatial awareness, camera technicals, and lighting types. OUTPUT ONLY THE PROSE.";
+const LLM_SYSTEM_PROMPTS = Object.freeze({
+    xl: LLM_SDXL, anima: LLM_SDXL,
+    flux: LLM_FLUX, krea: LLM_FLUX,
+    qwen: "You are the Z-Image Narrative Engine. You specialize in dense, material-focused storytelling prompts for the Qwen text encoder. Focus on textures, atmospheric effects, and sensory details. OUTPUT ONLY THE NARRATIVE."
+});
+const llmSettings = { baseUrl: '', key: '', model: '' };
 
 // MODIFIED: History and Persistent states are now isolated per mode to support your silo logic.
 let llmState = {

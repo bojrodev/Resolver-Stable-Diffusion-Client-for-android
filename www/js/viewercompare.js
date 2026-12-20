@@ -1,5 +1,6 @@
 // Viewer: hold an Upscale, img2img or Inpaint result (made this session) to see the image it was made from, at the
-// same zoom. And Share, through Android's share sheet.
+// same zoom; hold a main-tab result made with ADetailer to see it before ADetailer (Resolver Bridge 1.5.0 keeps the
+// last 24 on the PC, by seed). And Share, through Android's share sheet.
 (function() {
     const MAX = 30;
     const HOLD_MS = 400;
@@ -24,6 +25,35 @@
         const k = originals.get(imageDataKey(data));
         return k ? sources.get(k) || null : null;
     }
+
+    // ---- Before ADetailer: main generation tabs only (not Inpaint / img2img / Upscale, which have ORIGINAL) ----
+    const adBefore = new Map(); // image key -> blob URL, or null when there's none
+    const AD_MAX = 24;
+    const adPending = new Map(); // image key -> its fetch
+    function adBeforeOf(src) {
+        if (!window.ForgeAuth?.ready() || !src || typeof imageDataKey !== 'function' || typeof readPngMetadata !== 'function') return Promise.resolve(null);
+        const k = imageDataKey(src);
+        if (adPending.has(k)) return adPending.get(k);
+        if (adBefore.has(k)) return Promise.resolve(adBefore.get(k));
+        const pr = adFetch(src, k).finally(() => adPending.delete(k));
+        adPending.set(k, pr);
+        return pr;
+    }
+    async function adFetch(src, k) {
+        adBefore.set(k, null);
+        try {
+            const blob = await (await fetch(src)).blob();
+            const meta = (await readPngMetadata(blob)) || '';
+            // Made with ADetailer, in a main tab: img2img / Inpaint write a denoising strength without Hires.
+            const seed = (meta.match(/Seed:\s*(\d+)/) || [])[1];
+            if (!seed || !/ADetailer model:/.test(meta) || (/Denoising strength:/.test(meta) && !/Hires (upscale|upscaler|steps):/.test(meta))) return null;
+            const url = URL.createObjectURL(await fetchImageBlob(`${HOST}/resolver-bridge/ad-before?seed=${seed}`, { headers: getHeaders() }));
+            adBefore.delete(k); adBefore.set(k, url);
+            while (adBefore.size > AD_MAX) { const [k0, u0] = adBefore.entries().next().value; if (u0) URL.revokeObjectURL(u0); adBefore.delete(k0); }
+            return url;
+        } catch (e) { return null; }
+    }
+    const adReady = src => { if (!src || typeof imageDataKey !== 'function') return null; const k = imageDataKey(src); return adBefore.get(k) || null; };
 
     function setup() {
         const container = document.getElementById('lightboxContainer');
@@ -55,16 +85,26 @@
             if (e.touches.length !== 1) return;
             const item = currentGalleryImages[currentGalleryIndex];
             const original = originalOf(item && item.data);
-            if (!original) return;
+            let before = !original && adReady(img.src);
+            // Still being fetched (or not yet asked for): the hold waits for it.
+            const coming = !original && !before && typeof imageDataKey === 'function' && img.src && !adBefore.has(imageDataKey(img.src)) || (img.src && typeof imageDataKey === 'function' && adPending.has(imageDataKey(img.src)));
+            if (!original && !before && !coming) return;
+            const wait = coming ? adBeforeOf(img.src) : null;
             start = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-            timer = setTimeout(() => {
+            const show = () => {
                 holding = true;
-                over.src = original;
+                label.textContent = original ? 'ORIGINAL' : 'BEFORE ADETAILER';
+                over.src = original || before;
                 over.style.transform = img.style.transform;
                 over.classList.remove('hidden');
                 label.classList.remove('hidden');
                 // The viewer's own gesture (swipe, tap) is dropped.
                 container.dispatchEvent(new Event('touchcancel'));
+            };
+            const held = start;
+            timer = setTimeout(() => {
+                if (!wait) return show();
+                wait.then(url => { if (url && start === held) { before = url; show(); } });
             }, HOLD_MS);
         }, { capture: true, passive: false });
 
@@ -90,6 +130,10 @@
         };
         container.addEventListener('touchend', release, { capture: true, passive: false });
         container.addEventListener('touchcancel', e => { if (e.isTrusted) release(e); }, { capture: true });
+
+        // The before-ADetailer image is fetched as the viewer shows each image, so a hold has it at once.
+        new MutationObserver(() => { const it = currentGalleryImages[currentGalleryIndex]; if (img.src && !originalOf(it && it.data)) adBeforeOf(img.src); })
+            .observe(img, { attributes: true, attributeFilter: ['src'] });
 
         const modal = document.getElementById('fullScreenModal');
         new MutationObserver(() => { if (modal.classList.contains('hidden')) { end(); closeSendMenu(); } })
@@ -158,7 +202,7 @@
 
     window.toggleFsSendMenu = toggleSendMenu;
     window.closeFsSendMenu = closeSendMenu;
-    window.ViewerCompare = { remember, originalOf };
+    window.ViewerCompare = { remember, originalOf, adBeforeOf, adReady };
     window.shareCurrentFs = share;
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
     else setup();

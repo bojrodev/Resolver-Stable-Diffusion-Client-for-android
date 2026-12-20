@@ -1769,6 +1769,40 @@ function jpegSizeFromBytes(b) {
     }
     return null;
 }
+// `text` in a WebP's EXIF UserComment (as Forge does for WebP; the file made extended, VP8X, if it isn't), Size set
+// to its size. The data URL back unchanged if it can't be read.
+async function embedWebpParameters(dataUrl, text) {
+    try {
+        const b = new Uint8Array(await (await fetch(dataUrl)).arrayBuffer());
+        const str = (o, n) => String.fromCharCode(...b.subarray(o, o + n)), u32 = o => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+        if (str(0, 4) !== 'RIFF' || str(8, 4) !== 'WEBP') return dataUrl;
+        const chunks = [];
+        for (let off = 12; off + 8 <= b.length;) { const len = u32(off + 4), end = Math.min(b.length, off + 8 + len + (len & 1)); chunks.push({ type: str(off, 4), start: off, end }); off = end; }
+        let w = 0, h = 0, alpha = chunks.some(c => c.type === 'ALPH');
+        const x = chunks.find(c => c.type === 'VP8X'), img = chunks.find(c => c.type === 'VP8 ' || c.type === 'VP8L');
+        if (x) { const p = x.start + 8; w = 1 + (b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16)); h = 1 + (b[p + 7] | (b[p + 8] << 8) | (b[p + 9] << 16)); }
+        else if (img && img.type === 'VP8 ') { const p = img.start + 8; w = (b[p + 6] | (b[p + 7] << 8)) & 0x3fff; h = (b[p + 8] | (b[p + 9] << 8)) & 0x3fff; }
+        else if (img) { const p = img.start + 8, bits = (b[p + 1] | (b[p + 2] << 8) | (b[p + 3] << 16) | (b[p + 4] << 24)) >>> 0; w = (bits & 0x3fff) + 1; h = ((bits >>> 14) & 0x3fff) + 1; alpha = alpha || !!((bits >>> 28) & 1); }
+        if (!w || !h) return dataUrl;
+        text = text.replace(/Size: \d+x\d+(?![\s\S]*Size: \d+x\d+)/, `Size: ${w}x${h}`);
+        const body = [0x55, 0x4E, 0x49, 0x43, 0x4F, 0x44, 0x45, 0];
+        for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); body.push(c >> 8, c & 255); }
+        const tiff = [0x4D, 0x4D, 0, 42, 0, 0, 0, 8,
+            0, 1, 0x87, 0x69, 0, 4, 0, 0, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0,
+            0, 1, 0x92, 0x86, 0, 7, ...[24, 16, 8, 0].map(s => (body.length >>> s) & 255), 0, 0, 0, 44, 0, 0, 0, 0, ...body];
+        const le4 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255], le3 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255];
+        const chunk = (type, data) => new Uint8Array([...type.split('').map(c => c.charCodeAt(0)), ...le4(data.length), ...data, ...(data.length & 1 ? [0] : [])]);
+        let head;
+        if (x) { head = b.slice(x.start, x.end); head[8] |= 0x08; }
+        else head = chunk('VP8X', [0x08 | (alpha ? 0x10 : 0), 0, 0, 0, ...le3(w - 1), ...le3(h - 1)]);
+        const parts = [head, ...chunks.filter(c => c.type !== 'VP8X' && c.type !== 'EXIF').map(c => b.subarray(c.start, c.end)), chunk('EXIF', tiff)];
+        const size = 4 + parts.reduce((n, q) => n + q.length, 0);
+        const out = new Blob([new Uint8Array([0x52, 0x49, 0x46, 0x46, ...le4(size), 0x57, 0x45, 0x42, 0x50]), ...parts], { type: 'image/webp' });
+        return await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(out); });
+    } catch (e) {
+        return dataUrl;
+    }
+}
 // Puts `text` in a JPEG's EXIF UserComment as Forge does (replacing any EXIF), with Size set to the JPEG's size.
 async function embedJpegParameters(dataUrl, text) {
     const bytes = new Uint8Array(await (await fetch(dataUrl)).arrayBuffer());
@@ -1877,6 +1911,11 @@ async function embedPngTextChunks(dataUrl, chunks) {
         if (mime === 'image/jpeg') {
             const text = parametersFromTextChunks(chunks);
             return text ? await embedJpegParameters(dataUrl, text) : dataUrl;
+        }
+        // ...and a WebP one in its EXIF too.
+        if (mime === 'image/webp') {
+            const text = parametersFromTextChunks(chunks);
+            return text ? await embedWebpParameters(dataUrl, text) : dataUrl;
         }
         if (mime !== 'image/png') return dataUrl;
         const blob = await (await fetch(dataUrl)).blob();

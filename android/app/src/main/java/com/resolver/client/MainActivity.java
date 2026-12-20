@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity {
         });
         ui.postDelayed(this::onBootReady, 4000);
 
+        discardPreviousApkBundles();
         registerPlugin(ResolverServicePlugin.class);
         registerPlugin(ResolverDevicePlugin.class);
         registerPlugin(ResolverBootPlugin.class);
@@ -36,6 +37,27 @@ public class MainActivity extends BridgeActivity {
         // OLD LOCKS REMOVED:
         // The Service (ResolverForegroundService) now manages the CPU/WiFi locks.
         // This ensures the app stays alive even if this Activity is destroyed.
+    }
+
+    // Run before BridgeActivity loads the WebView or Capgo can apply a queued bundle.
+    // Previous builds disabled resetWhenUpdate, so Capgo may have no previous build
+    // number. Capacitor records the APK identity independently on the first launch.
+    private void discardPreviousApkBundles() {
+        android.content.SharedPreferences prefs = getSharedPreferences(
+            com.getcapacitor.plugin.WebView.WEBVIEW_PREFS_NAME, MODE_PRIVATE);
+        try {
+            android.content.pm.PackageInfo apk = getPackageManager().getPackageInfo(getPackageName(), 0);
+            String code = Long.toString(androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(apk));
+            if (code.equals(prefs.getString("lastBinaryVersionCode", null))
+                    && java.util.Objects.equals(apk.versionName, prefs.getString("lastBinaryVersionName", null))) {
+                return;
+            }
+            // Only the bundle pointers. Keep WebView storage, preferences and images.
+            prefs.edit().remove(com.getcapacitor.plugin.WebView.CAP_SERVER_PATH)
+                .remove("pastVersion").remove("nextVersion").apply();
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            android.util.Log.w("Resolver", "Cannot read installed APK version", e);
+        }
     }
 
     // Called on the main thread when the web app has shown itself (or the time limit passes).
@@ -59,7 +81,7 @@ public class MainActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebSettings settings = this.bridge.getWebView().getSettings();
             settings.setJavaScriptCanOpenWindowsAutomatically(true);
-            settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+            settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
             // The app's background behind the page, so a reload doesn't flash black (ResolverBootPlugin.background()).
             this.bridge.getWebView().setBackgroundColor(getSharedPreferences(ResolverBootPlugin.PREFS, MODE_PRIVATE).getInt(ResolverBootPlugin.KEY_BG, 0xFF0F0518));

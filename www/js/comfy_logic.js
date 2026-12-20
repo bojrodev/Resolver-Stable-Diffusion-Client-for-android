@@ -935,6 +935,9 @@ async function queueComfyPrompt() {
     if (typeof updateBatchNotification === 'function') updateBatchNotification('ComfyUI: Generating...', true);
 
     try {
+        await LlmMemory.beforeImage();
+        if (run !== comfyActiveRun) return;
+        if (run.stopRequested) return finishComfyRun(run, 'INTERRUPTED');
         const res = await fetch(`${run.baseUrl}/prompt`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

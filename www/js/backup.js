@@ -2,26 +2,29 @@
 // History favourites always as a .zip);
 // RESTORE asks which parts of a backup to restore.
 (function () {
-    // A-Z (Ollie, 7.4-checkpoint24).
+    // A-Z.
     const PARTS = [
-        { id: 'civitai', name: 'Civitai API Key', sub: 'Saved as plain text in the backup', icon: 'key-round' },
         { id: 'comfy', name: 'Comfy Templates', sub: 'Saved ComfyUI workflows', icon: 'workflow' },
         { id: 'favs', name: 'History Favorites', sub: 'Favorite images', icon: 'star' },
+        { id: 'keys', name: 'Keys and Logins', sub: 'Saved as plain text in the backup', icon: 'key-round' },
         { id: 'lora', name: 'LoRA Data', sub: 'Settings, names, thumbnails, variants, groups', icon: 'layers' },
         { id: 'presets', name: 'Presets', sub: 'img2img presets and favorites', icon: 'images' },
         { id: 'settings', name: 'Settings', sub: 'Every app option', icon: 'settings' },
         { id: 'styles', name: 'Styles', sub: 'Styles, favorites and thumbnails', icon: 'palette' },
-        { id: 'wildcards', name: 'Wildcards', sub: 'Wildcards, favorites, groups and library links', icon: 'shuffle' },
+        { id: 'wildcards', name: 'Wildcards', sub: 'Wildcards, favorites, groups, library links and versions', icon: 'shuffle' },
     ];
-    const CIVITAI_KEY = 'bojroCivitaiKey';
+    const CIVITAI_KEY = 'bojroCivitaiKey', HF_TOKEN = 'bojroHfToken', API_USER = 'bojroApiUser', API_PASS = 'bojroApiPass', CONN = 'bojroConnectionConfig';
     const WILDCARDS_KEY = 'bojroWildcards';
     const PRESETS_KEY = 'bojroImg2imgPresets';
     const STYLES_KEY = 'resolver_styles_fallback', COUPLE_KEY = 'resolver_couple_styles';
     const WC_EXTRA = ['bojroWcFavs', 'bojroWcGroups', 'bojroWcLinks'], STYLE_EXTRA = ['bojroStyleFavs'], PRESET_EXTRA = ['bojroPresetFavs'];
     // Not backed up: History favourites (image numbers, which a fresh install gives to other images), the queue and a running
-    // job's flag, recent lists and caches, and the Civitai API key.
-    const SKIP = ['bojroCivitaiKey', 'bojroGalFavs', 'bojroQueueState', 'bojroJobRunning', 'bojroLoraNameCache', 'bojroEmbeddingNames', 'bojroDataUsageHistory',
-        'bojroDescribeRecent', 'bojroWcRecent', 'bojroSceneReplay'];
+    // job's flag, recent lists and caches, the Civitai API key, and what this device last read from the PC (Forge's
+    // updates, Civitai updates, downloads it started).
+    const SKIP = ['bojroLlmPendingUnload', 'bojroLastLlmServer', 'bojroCivitaiKey', 'bojroHfToken', 'bojroGalFavs', 'bojroQueueState', 'bojroJobRunning', 'bojroLoraNameCache', 'bojroEmbeddingNames', 'bojroDataUsageHistory',
+        'bojroDescribeRecent', 'bojroWcRecent', 'bojroSceneReplay',
+        'bojroApiUser', 'bojroApiPass', 'bojroApiHost', 'bojroBridgeToken', 'bojroBridgeHost', 'bojroBridgeVer', 'bojroExtOff',
+        'bojroForgeSysSeen', 'bojroFxChecked', 'bojroFxUpd', 'bojroFxUpdSeen', 'bojroCivUpdAt', 'bojroCivUpdSig', 'bojroCivUpdSeen', 'bojroCivPending', 'bojroCivReplaced'];
     const LV = () => window.LoraVariants;
     // Which part a saved key belongs to: settings unless it's one of the others'.
     const partOfKey = k => (k === PRESETS_KEY ? 'presets' : k === STYLES_KEY || k === COUPLE_KEY ? 'styles' : k === WILDCARDS_KEY ? 'wildcards'
@@ -37,11 +40,32 @@
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     // ---- each part's contents ----
+    // Keys and Logins: the Civitai key, Hugging Face token, Forge's API login and the Cloudflare Access ID / secret
+    // (kept in the connection settings, left out of the Settings part).
+    const conn = () => { try { const c = JSON.parse(localStorage.getItem(CONN) || '{}'); return isObj(c) ? c : {}; } catch (e) { return {}; } };
+    function keysNow() {
+        const c = conn(), o = { civitai: localStorage.getItem(CIVITAI_KEY), hf: localStorage.getItem(HF_TOKEN), apiHost: localStorage.getItem('bojroApiHost'), bridgeHost: localStorage.getItem('bojroBridgeHost'), bridgeToken: localStorage.getItem('bojroBridgeToken'), apiUser: localStorage.getItem(API_USER), apiPass: localStorage.getItem(API_PASS), cfId: c.cfClientId, cfSecret: c.cfClientSecret };
+        Object.keys(o).forEach(k => { if (typeof o[k] !== 'string' || !o[k]) delete o[k]; });
+        return o;
+    }
+    const keysText = k => [k.bridgeToken && 'Resolver Bridge', k.civitai && 'Civitai', k.hf && 'Hugging Face', (k.apiUser || k.apiPass) && 'Forge login', (k.cfId || k.cfSecret) && 'Cloudflare'].filter(Boolean).join(', ');
+    function readKeys(j) {
+        if (!isObj(j) || j.type !== 'keys' || !isObj(j.keys)) return null;
+        const o = {};
+        ['civitai', 'hf', 'apiUser', 'apiPass', 'apiHost', 'bridgeHost', 'bridgeToken', 'cfId', 'cfSecret'].forEach(k => { const v = j.keys[k]; if (typeof v === 'string' && v && v.length <= 2000) o[k] = v; });
+        return Object.keys(o).length ? o : null;
+    }
     function settingsPayload() {
         const settings = {};
         for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
             if (k && partOfKey(k) === 'settings') settings[k] = localStorage.getItem(k);
+        }
+        if (settings[CONN]) {
+            const c = conn();
+            delete c.cfClientId;
+            delete c.cfClientSecret;
+            settings[CONN] = JSON.stringify(c);
         }
         return { app: 'Resolver', appVersion: version(), exportedAt: new Date().toISOString(), settings };
     }
@@ -166,7 +190,7 @@
     }
     async function backupParts(ids) {
         // One part: its usual file (History favourites always come as a .zip).
-        if (ids.length === 1 && ids[0] !== 'favs' && ids[0] !== 'civitai') {
+        if (ids.length === 1 && ids[0] !== 'favs' && ids[0] !== 'keys') {
             const one = { presets: () => window.exportImg2imgPresets(), lora: () => LV().backup(), settings: () => window.backupAppSettings(), styles: backupStyles, wildcards: backupWildcards, comfy: backupComfy }[ids[0]];
             return one();
         }
@@ -178,11 +202,11 @@
             if (ids.includes('settings')) files.push({ name: 'settings.json', data: enc(settingsPayload()) });
             if (ids.includes('styles')) files.push({ name: 'styles.json', data: enc(await stylesPayload()) });
             if (ids.includes('styles') && hasCouple()) files.push({ name: 'couple-styles.json', data: enc(couplePayload()) });
-            if (ids.includes('wildcards')) files.push({ name: 'wildcards.json', data: enc(wildcardsPayload()) });
+            if (ids.includes('wildcards')) files.push({ name: 'wildcards.json', data: enc(await wildcardsPayload()) });
             if (ids.includes('lora')) (await LV().backupFiles()).forEach(f => files.push({ name: 'lora/' + f.name, data: f.data }));
             if (ids.includes('comfy')) files.push({ name: 'comfy-templates.json', data: enc(await comfyPayload()) });
             if (ids.includes('favs')) (await favFiles()).forEach(f => files.push(f));
-            if (ids.includes('civitai') && localStorage.getItem(CIVITAI_KEY)) files.push({ name: 'civitai-key.json', data: enc({ app: 'Resolver', type: 'civitai-key', key: localStorage.getItem(CIVITAI_KEY) }) });
+            if (ids.includes('keys') && Object.keys(keysNow()).length) files.push({ name: 'keys.json', data: enc({ app: 'Resolver', type: 'keys', keys: keysNow() }) });
             await saveFile(`resolver-backup-${stamp()}.zip`, LV().makeZip(files), 'application/zip');
             busy();
         } catch (e) {
@@ -244,10 +268,10 @@
     // History Favorites starts unticked (it can be large); greyed out with none.
     async function openBackup() {
         const fav = await favSummary();
-        // The Civitai key starts unticked; greyed out with none set.
-        const key = !!localStorage.getItem(CIVITAI_KEY);
-        openWindow('Back Up', '', { presets: true, lora: true, settings: true, styles: true, wildcards: true, comfy: true, favs: fav.n ? false : null, civitai: key ? false : null }, 'BACK UP', false, backupParts,
-            { favs: fav.text, ...(key ? {} : { civitai: 'No key set' }) });
+        // Keys and Logins starts unticked; greyed out with none set.
+        const keys = keysText(keysNow());
+        openWindow('Back Up', '', { presets: true, lora: true, settings: true, styles: true, wildcards: true, comfy: true, favs: fav.n ? false : null, keys: keys ? false : null }, 'BACK UP', false, backupParts,
+            { favs: fav.text, keys: keys ? `${keys} · plain text` : 'Nothing set' });
     }
 
     // ---- restoring ----
@@ -320,10 +344,16 @@
                 parts.presets = p;
                 parts.presetExtras = readExtras(j, PRESET_EXTRA);
             }
+            if (files['keys.json']) { const k = readKeys(json(files['keys.json'])); if (!k) return null; parts.keys = Object.assign(parts.keys || {}, k); }
+            if (files['hf-token.json']) {
+                const j = json(files['hf-token.json']);
+                if (!isObj(j) || j.type !== 'hf-token' || typeof j.key !== 'string' || !j.key.trim() || j.key.length > 500) return null;
+                parts.keys = Object.assign(parts.keys || {}, { hf: j.key.trim() });
+            }
             if (files['civitai-key.json']) {
                 const j = json(files['civitai-key.json']);
                 if (!isObj(j) || j.type !== 'civitai-key' || typeof j.key !== 'string' || !j.key.trim() || j.key.length > 500) return null;
-                parts.civitai = j.key.trim();
+                parts.keys = Object.assign(parts.keys || {}, { civitai: j.key.trim() });
             }
             if (files['settings.json']) { const s = readSettings(json(files['settings.json'])); if (!s) return null; parts.settings = s; }
             if (files['styles.json']) { const j = json(files['styles.json']); const s = readStyles(j); if (!s) return null; parts.styles = s; parts.styleThumbs = readStyleThumbs(j); parts.styleExtras = readExtras(j, STYLE_EXTRA); }
@@ -365,10 +395,16 @@
         try {
             const p = found.parts;
             await part('settings', () => {
+                // The Cloudflare ID / secret travel in Keys and Logins: a backup without them keeps this device's.
+                const cf = conn();
                 const current = [];
                 for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && partOfKey(k) === 'settings') current.push(k); }
                 current.forEach(k => localStorage.removeItem(k));
                 Object.entries(p.settings).forEach(([k, v]) => { if (partOfKey(k) === 'settings') localStorage.setItem(k, v); });
+                if (cf.cfClientId || cf.cfClientSecret) {
+                    const c = conn();
+                    if (cf.extForge === c.extForge && cf.extWake === c.extWake && !c.cfClientId && !c.cfClientSecret) { if (cf.cfClientId) c.cfClientId = cf.cfClientId; if (cf.cfClientSecret) c.cfClientSecret = cf.cfClientSecret; localStorage.setItem(CONN, JSON.stringify(c)); }
+                }
                 // An older backup kept wildcard and style favourites with the settings.
                 const old = { ...(p.oldExtras || {}) };
                 Object.entries(p.settings).forEach(([k, v]) => { if (/-extra$/.test(partOfKey(k))) old[k] = v; });
@@ -382,7 +418,24 @@
                 // A file from before favorites leaves the app's as they are.
                 if (p.presetExtras && Object.keys(p.presetExtras).length) { PRESET_EXTRA.forEach(k => localStorage.removeItem(k)); Object.entries(p.presetExtras).forEach(([k, v]) => localStorage.setItem(k, v)); }
             });
-            await part('civitai', () => localStorage.setItem(CIVITAI_KEY, p.civitai));
+            // Only what the backup has; the rest stay as they are.
+            await part('keys', () => {
+                const k = p.keys;
+                if (k.civitai) localStorage.setItem(CIVITAI_KEY, k.civitai);
+                if (k.hf) localStorage.setItem(HF_TOKEN, k.hf);
+                if (k.bridgeHost && /^[\w-]{43}$/.test(k.bridgeToken || '')) {
+                    localStorage.setItem('bojroBridgeHost', k.bridgeHost);
+                    localStorage.setItem('bojroBridgeToken', k.bridgeToken);
+                }
+                if (k.apiUser || k.apiPass) { localStorage.setItem('bojroApiHost', k.apiHost || ''); localStorage.setItem(API_USER, k.apiUser || ''); localStorage.setItem(API_PASS, k.apiPass || ''); }
+                if (k.cfId || k.cfSecret) {
+                    const c = conn();
+                    if (k.cfId) c.cfClientId = k.cfId;
+                    if (k.cfSecret) c.cfClientSecret = k.cfSecret;
+                    localStorage.setItem(CONN, JSON.stringify(c));
+                    if (typeof connectionConfig !== 'undefined' && connectionConfig) Object.assign(connectionConfig, { cfClientId: c.cfClientId, cfClientSecret: c.cfClientSecret });
+                }
+            });
             await part('styles', async () => {
                 // A couple styles file restores those alone; a styles backup without them leaves the app's as they are.
                 if (p.styles) localStorage.setItem(STYLES_KEY, JSON.stringify(p.styles));
@@ -431,6 +484,7 @@
             const rows = {};
             PARTS.forEach(part => { rows[part.id] = found.parts[part.id] || (part.id === 'styles' && found.parts.coupleStyles) ? true : null; });
             const subs = found.parts.favs ? { favs: `${found.parts.favs.images.length} image${found.parts.favs.images.length === 1 ? '' : 's'}` } : {};
+            if (found.parts.keys) subs.keys = `${keysText(found.parts.keys)} · plain text`;
             const when = found.when ? new Date(found.when).toLocaleString() : '';
             openWindow('Restore', `From <b>${esc(file.name)}</b>${when ? `<br>${esc(when)}` : ''}`, rows, 'RESTORE', true, ids => restoreParts(found, ids), subs);
         };

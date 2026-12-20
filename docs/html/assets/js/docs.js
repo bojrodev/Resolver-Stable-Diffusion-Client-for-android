@@ -253,7 +253,8 @@
             gal: { icon: 'image', name: 'History', shot: 'tab-history', text: 'Every image you make, with search, favourites, date sections, multi-select, sharing and comparing.', link: 'history' },
             ana: { icon: 'scan-line', name: 'Analyze', shot: 'tab-analyze', text: "Open any image to read how it was made (prompt, seed, model, LoRAs) and send those settings straight back to Generate.", link: 'analyze' },
             comfy: { icon: 'workflow', name: 'ComfyUI', shot: 'tab-comfy', text: 'Run your own ComfyUI workflows. Resolver builds controls for the workflow’s inputs. Hidden until you switch it on in Config.', link: 'comfyui' },
-            cfg: { icon: 'settings', name: 'Config', shot: 'tab-config', text: 'Every setting, in 13 sections. It starts in Simple mode (Connection, theme, dock, visible tabs, System Settings); the Mode selector at the top switches on Advanced Control for the rest. Search with the icon beside it.', link: 'config' },
+            civ: { icon: 'compass', name: 'Browser', shot: 'tab-browser', text: 'Search Civitai and Hugging Face. Pair with Resolver Bridge for downloads and files on the PC. Turn on Show browser under Interface in Advanced Control.', link: 'resolver-bridge' },
+            cfg: { icon: 'settings', name: 'Config', shot: 'tab-config', text: 'Config starts in Simple mode with connection basics, dock style, visible tabs, System Settings and Contributors. The Mode selector at the top switches on Advanced Control for the rest. Search with the icon beside it.', link: 'config' },
         };
         const MODELS = [['xl', 'SDXL', '#ff9800', 'gen-sdxl'], ['anima', 'ANIMA', '#00c853', 'gen-anima'], ['qwen', 'QWEN', '#ff007f', 'gen-qwen'], ['flux', 'FLUX', '#00e5ff', 'gen-flux'], ['krea', 'KREA', '#b026ff', 'gen-krea']];
         const img = $('.screen img', el), dock = $('.tour-dock', el), info = $('.tour-info', el);
@@ -436,15 +437,16 @@
     const paintPc = t => (window.PromptPaint ? PromptPaint.html(t, false) : esc(t));
     $$('[data-pc]').forEach(el => { el.innerHTML = paintPc(el.dataset.pc); el.classList.add('pc-text'); });
 
-    // Config's two modes (the app's advcontrol.js). Simple, the default, shows Connection, System Settings and, in
-    // Interface, Dock style, Light mode and Visible tabs; everything else shows with Advanced Control on.
+    // Connection and Interface each have a mix of Simple and Advanced options.
     const CFG_SECTIONS = { 'connection': 'connection', 'interface': 'interface', 'prompts': 'prompts', 'magic prompt': 'magic',
         'generation': 'generation', 'live preview': 'livepreview', 'history & results': 'history', 'inpaint & analyze': 'inpana',
         'models': 'models', 'extensions': 'extensions', 'diagnostics': 'diag', 'experimental': 'experimental', 'system settings': 'sys' };
-    const SIMPLE_IFACE = ['dock style', 'light mode', 'visible tabs'];
-    const cfgAdvanced = (sec, item) => sec === 'interface'
-        ? !SIMPLE_IFACE.some(n => String(item || '').trim().toLowerCase().startsWith(n))
-        : !['connection', 'sys'].includes(sec);
+    const cfgAdvanced = (sec, item) => {
+        const name = String(item || '').trim().toLowerCase();
+        if (sec === 'connection') return /^(forge api|resolver bridge|scan qr|civitai|hugging face|model folders)/.test(name);
+        if (sec === 'interface') return !/^(dock style|visible tabs)/.test(name);
+        return !['sys', 'contributors'].includes(sec);
+    };
     const ADV_TAG = `<a class="adv-tag" href="config.html#modes" title="Shown with Advanced Control on">${icon('cpu')}Advanced Control</a>`;
     // Each "Config → Section → Option" in the text gets that tag when the option is only in Advanced Control.
     (function tagAdvanced() {
@@ -628,7 +630,7 @@
                 shown += items.length;
                 if (!items.length) return '';
                 const tag = `<span class="adv-tag">${icon('cpu')}Advanced Control</span>`;
-                return `<div class="cfgx-sec" id="cfg-${s.id}">${icon(s.icon)}${esc(s.name)}<span class="muted" style="letter-spacing:0;text-transform:none;font-weight:600">· ${s.items.length}</span>${secAdv(s) ? tag : ''}${s.shot ? `<a href="assets/img/shots/${s.shot}.webp" class="cfgx-shot" data-shot="${s.shot}">SCREENSHOT</a>` : ''}</div>` +
+                return `<div class="cfgx-sec" id="cfg-${s.id}">${icon(s.icon)}${esc(s.name)}<span class="muted" style="letter-spacing:0;text-transform:none;font-weight:600">· ${items.length}</span>${secAdv(s) ? tag : ''}${s.shot ? `<a href="assets/img/shots/${s.shot}.webp" class="cfgx-shot" data-shot="${s.shot}">SCREENSHOT</a>` : ''}</div>` +
                     items.map(it => `<div class="cfgx-item${it.sub ? ' cfgx-sub' : ''}"><b>${hi(esc(it.n), words)}${!secAdv(s) && cfgAdvanced(s.id, it.n) ? tag : ''}</b><span class="def${/^on$/i.test(it.v) ? ' on' : ''}">${esc(it.v || '')}</span><p>${hi(it.d, words)}</p></div>`).join('');
             }).join('') || `<div class="cfgx-none">No setting matches${q.value ? ` “${esc(q.value)}”` : ''}${mode !== 'all' ? ' ' + MODE_NAME[mode] : ''}.</div>`;
             count.textContent = words.length || sec !== 'all' || mode !== 'all' ? `${shown} of ${total} settings${mode !== 'all' ? ' ' + MODE_NAME[mode] : ''}` : `${total} settings in ${D.length} sections`;
@@ -693,8 +695,8 @@
 
     // Backup: the parts ticked, and the file BACK UP saves (backup.js).
     W.backup = el => {
-        const FILES = { presets: ['presets.json'], settings: ['settings.json'], styles: ['styles.json', 'couple-styles.json (with Forge Couple styles)'], wildcards: ['wildcards.json'], lora: ['lora/ (settings, names, thumbnails, variants, groups)'], comfy: ['comfy-templates.json'], favs: ['favorites.json', 'favorites/1.png, 2.png …'], civitai: ['civitai-key.json'] };
-        // One part alone: its own file (backupParts(), backup.js); History favourites and the Civitai key always in the .zip.
+        const FILES = { presets: ['presets.json'], settings: ['settings.json'], styles: ['styles.json', 'couple-styles.json (with Forge Couple styles)'], wildcards: ['wildcards.json'], lora: ['lora/ (settings, names, thumbnails, variants, groups)'], comfy: ['comfy-templates.json'], favs: ['favorites.json', 'favorites/1.png, 2.png …'], keys: ['keys.json'] };
+        // One part alone: its own file (backupParts(), backup.js); History favourites and Keys and Logins always in the .zip.
         const ONE = { presets: ['resolver-presets-DATE.json'], settings: ['resolver-DATE.json'], styles: ['resolver-styles-DATE.json', 'resolver-couple-styles-DATE.json (only with Forge Couple styles)'], wildcards: ['resolver-wildcards-DATE.json'], lora: ['resolver-loras-DATE.zip'], comfy: ['resolver-comfy-templates-DATE.json'] };
         const out = $('.bk-files', el), note = $('.bk-note', el);
         const date = (() => { const iso = new Date().toISOString(); return iso.slice(0, 10).replace(/-/g, '') + iso.slice(11, 19).replace(/:/g, ''); })();
@@ -707,7 +709,7 @@
                 return;
             }
             out.innerHTML = `<li>resolver-backup-${date}.zip</li><li class="in">manifest.json</li>` + ids.flatMap(id => FILES[id]).map(f => `<li class="in">${esc(f)}</li>`).join('');
-            note.textContent = 'Several parts (or History Favorites / the Civitai key) go in one .zip, saved to the phone’s Documents folder. RESTORE then asks which parts to bring back.';
+            note.textContent = 'Several parts (or History Favorites / Keys and Logins) go in one .zip, saved to the phone’s Documents folder. RESTORE then asks which parts to bring back.';
         }
         $$('input', el).forEach(i => i.addEventListener('change', paint));
         paint();

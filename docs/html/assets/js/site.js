@@ -1,13 +1,13 @@
 // Resolver docs: the site map. Every page (in reading order), the sidebar's groups, and the search index.
 // A page with ready: false is listed in the sidebar as coming soon and left out of search and prev / next.
 window.SITE = {
-    version: '3.2',
+    version: '3.3',
     groups: [
         { name: 'Start', pages: ['index', 'getting-started'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
         { name: 'Edit', pages: ['inpaint'] },
         { name: 'Review', pages: ['queue', 'history', 'analyze'] },
-        { name: 'Advanced', pages: ['comfyui', 'dev-power', 'background'] },
+        { name: 'Advanced', pages: ['resolver-bridge', 'comfyui', 'dev-power', 'background'] },
         { name: 'Settings', pages: ['config', 'backup'] },
         { name: 'Help', pages: ['help'] },
     ],
@@ -24,6 +24,7 @@ window.SITE = {
         'queue': { title: 'Queue', icon: 'layers', ready: true },
         'history': { title: 'History', icon: 'image', ready: true },
         'analyze': { title: 'Analyze', icon: 'scan-line', ready: true },
+        'resolver-bridge': { title: 'Resolver Bridge', icon: 'puzzle', ready: true },
         'comfyui': { title: 'ComfyUI', icon: 'workflow', ready: true },
         'dev-power': { title: 'Dev Power & Remote', icon: 'power', ready: true },
         'background': { title: 'Background & Notifications', icon: 'bell', ready: true },
@@ -34,7 +35,7 @@ window.SITE = {
     // Search: one entry per section. t: title, p: page, h: heading id, k: words people might search for.
     index: [
         { t: 'Welcome to Resolver', p: 'index', h: '', k: 'home overview what is resolver android client forge comfyui stable diffusion' },
-        { t: 'What’s new in 3.2', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
+        { t: 'What’s new in 3.3', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },
@@ -87,6 +88,14 @@ window.SITE = {
         { t: 'Forge Couple: BASIC', p: 'extensions', h: 'couple-basic', k: 'side by side stacked direction region boxes background weight hi-res' },
         { t: 'Forge Couple: ADVANCED', p: 'extensions', h: 'couple-advanced', k: 'draw regions drag resize reset weight' },
         { t: 'Tag autocomplete', p: 'extensions', h: 'tagcomplete', k: 'tag autocomplete tagcomplete neo suggestions danbooru tag file' },
+        { t: 'Install Resolver Bridge', p: 'resolver-bridge', h: 'install', k: 'forge neo extension zip setup download' },
+        { t: 'Pair a phone', p: 'resolver-bridge', h: 'pair', k: 'resolver bridge scan qr code login api auth advanced' },
+        { t: 'Browse and download models', p: 'resolver-bridge', h: 'browser', k: 'civitai hugging face token checkpoint lora files folders move rename' },
+        { t: 'Forge controls and permissions', p: 'resolver-bridge', h: 'permissions', k: 'resolver bridge restart extensions update delete recycle' },
+        { t: 'Update Bridge', p: 'resolver-bridge', h: 'updates', k: 'zip manual install' },
+        { t: 'Bridge troubleshooting', p: 'resolver-bridge', h: 'trouble', k: 'pairing code missing connection firewall wifi' },
+        { t: 'Free VRAM before images', p: 'magic-prompt', h: 'memory', k: 'unload eject LM Studio Ollama model memory' },
+        { t: 'Theme and contributors', p: 'config', h: 'modes', k: 'light mode dark heading credits' },
         { t: 'Progress Bridge', p: 'extensions', h: 'progress-bridge', k: 'progress bridge adetailer upscale progress' },
         // Prompting
         { t: 'Prompt playground: colors and weights', p: 'prompting', h: 'playground', k: 'try prompt weight calculator colors test' },
@@ -163,7 +172,7 @@ window.SITE = {
         { t: 'Simple mode and Advanced Control', p: 'config', h: 'modes', k: 'simple advanced control mode selector hidden settings missing essentials' },
         { t: 'Switching on Advanced Control', p: 'config', h: 'switch-on', k: 'advanced control hold cpu mode selector unlock show all settings switch to simple' },
         // Backup
-        { t: 'Making a backup', p: 'backup', h: 'backup', k: 'backup back up export parts documents' },
+        { t: 'Making a backup', p: 'backup', h: 'backup', k: 'backup back up export parts documents keys and logins credentials plain text' },
         { t: 'What a backup file holds', p: 'backup', h: 'files', k: 'backup zip json files manifest' },
         { t: 'Restoring a backup', p: 'backup', h: 'restore', k: 'restore import new phone' },
         { t: 'Clean up model data', p: 'backup', h: 'cleanup', k: 'clean up model data loras checkpoints deleted' },

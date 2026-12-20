@@ -96,6 +96,10 @@
             <div class="glitch-wrapper" style="flex: 1; display: flex; justify-content: center;">
                 <h2 id="appTitle" data-text="RESOLVER">RESOLVER</h2>
             </div>
+            <button type="button" id="themeToggle" aria-label="Light mode" aria-pressed="false" onclick="toggleTheme()">
+                <i data-lucide="sun" width="20" height="20"></i>
+                <i data-lucide="moon" width="20" height="20"></i>
+            </button>
         </div>
 
         <div id="view-gen">
@@ -5711,6 +5715,49 @@
             </div>
         </div>
 
+        <div id="view-civ" class="hidden">
+            <div class="glass-box civ-box">
+                <div id="civPaneSeg" class="row ad-seg civ-seg"><button type="button" class="toggle-opt active" data-p="browse" onclick="CivitaiTab.setPane('browse')">BROWSE</button><button type="button" class="toggle-opt" data-p="pc" onclick="CivitaiTab.setPane('pc')">ON THE PC</button><button type="button" class="toggle-opt" data-p="downloads" onclick="CivitaiTab.setPane('downloads')">DOWNLOADS<span id="civDlCount"></span></button></div>
+                    <div id="civPair"><p class="bridge-status cfg-hint" role="status"></p><div class="bridge-entry row" style="gap:8px">
+                                <input type="text" aria-label="One-time pairing code" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" style="margin:0;flex:1;min-width:0;text-transform:uppercase" onkeydown="if(event.key==='Enter')this.nextElementSibling.click()">
+                                <button type="button" class="btn-small" onclick="ForgeAuth.pair(this)">PAIR</button>
+                                <button type="button" class="btn-small" onclick="ForgeAuth.scan(this)">SCAN QR</button>
+                            </div></div>
+                <div id="civBrowse">
+                    <div id="civSrcSeg" class="row ad-seg civ-seg civ-src"><button type="button" class="toggle-opt active" data-s="civitai" onclick="CivitaiTab.setSrc('civitai')">CIVITAI</button><button type="button" class="toggle-opt" data-s="hf" onclick="CivitaiTab.setSrc('hf')">HUGGING FACE</button></div>
+                    <div class="civ-row">
+                        <div style="position: relative; flex: 1; min-width: 0;">
+                            <input type="text" id="civQ" placeholder="Search Civitai" spellcheck="false" autocomplete="off" enterkeyhint="search" onkeydown="CivitaiTab.onQuery(event)" oninput="CivitaiTab.onQuery()" style="padding-right: 76px; margin: 0;">
+                            <button type="button" id="civQClear" class="hidden civ-q-x" onclick="CivitaiTab.clearQ()" aria-label="Clear search"><i data-lucide="x" width="16" height="16"></i></button>
+                            <button type="button" class="search-in-btn civ-q-go" onclick="CivitaiTab.go()" aria-label="Search"><i data-lucide="search" width="18" height="18"></i></button>
+                        </div>
+                    </div>
+                    <div id="civFilters" class="civ-fl">
+                        <div class="civ-dd-row">
+                            <button type="button" id="civKindChip" class="civ-dd on" onclick="CivitaiTab.kindMenu(this)"><small>TYPE</small><b>LoRA</b><i data-lucide="chevron-down" width="14" height="14"></i></button>
+                            <button type="button" id="civBaseChip" class="civ-dd civ-fl-c" onclick="CivitaiTab.openBase()"><small>BASE MODEL</small><b>Any</b><i data-lucide="chevron-down" width="14" height="14"></i></button>
+                            <button type="button" id="civSortChip" class="civ-dd" onclick="CivitaiTab.sortMenu(this)"><small>SORT</small><b>Downloads</b><i data-lucide="chevron-down" width="14" height="14"></i></button>
+                            <button type="button" id="civFiltBtn" class="civ-fbtn civ-fl-e" onclick="CivitaiTab.openFilters()" aria-label="Filters"><i data-lucide="sliders-horizontal" width="18" height="18"></i><span id="civFiltN" class="civ-fbadge hidden">0</span></button>
+                        </div>
+                        <div class="civ-tg-row civ-fl-c">
+                            <button type="button" id="civHideChip" class="civ-tg" onclick="CivitaiTab.toggle('hideInstalled')">HIDE INSTALLED</button>
+                            <button type="button" id="civUpdChip" class="civ-tg" onclick="CivitaiTab.toggle('updates')">UPDATES</button>
+                            <button type="button" id="civNsfwChip" class="civ-tg" onclick="CivitaiTab.toggle('nsfw')">NSFW</button>
+                        </div>
+                    </div>
+                    <div id="civBridgeNote" class="civ-note hidden"></div>
+                    <div id="civGrid" class="civ-grid"></div>
+                    <div id="civEmpty" class="empty-note civ-empty"></div>
+                    <button type="button" id="civMore" class="btn-small hidden civ-more" onclick="CivitaiTab.more()">MORE</button>
+                </div>
+                <div id="civPc" class="hidden">
+                    <div class="civ-dd-row" style="margin-top: 0;"><button type="button" id="civPcKindChip" class="civ-dd on" onclick="CivitaiTab.pcKindMenu(this)"><small>TYPE</small><b>LoRA</b><i data-lucide="chevron-down" width="14" height="14"></i></button><div id="civPcSide" class="civ-pc-side"></div></div>
+                    <div id="civPcBody"></div>
+                </div>
+                <div id="civDownloads" class="hidden"><div id="civDlList"></div></div>
+            </div>
+        </div>
+
         <div id="view-cfg" class="hidden">
             <div class="col" style="gap: 0;">
                 <!-- Mode selector (advcontrol.js): Simple shows the essentials, Advanced Control every option. The search
@@ -5787,14 +5834,52 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="cfg-field">
-                            <label class="cfg-opt" for="cfgCivitaiKey">Civitai API key</label>
-                            <div class="row" style="gap: 8px;">
-                                <input type="password" id="cfgCivitaiKey" placeholder="Paste API key..." autocomplete="off" spellcheck="false" style="margin: 0; flex: 1; min-width: 0;" oninput="WcImport.saveKey(this.value)">
-                                <button type="button" id="cfgCivitaiKeyShow" class="btn-small" style="flex: 0 0 auto;" onclick="WcImport.showKey()">SHOW</button>
+                        <div id="cfgBridgeAdvanced" class="col cfg-adv" style="gap: 14px;">
+                            <div class="cfg-field">
+                                <label class="cfg-opt" for="cfgApiUser">Forge API username</label>
+                                <input type="text" id="cfgApiUser" placeholder="Username..." autocomplete="off" autocapitalize="off" spellcheck="false" oninput="ForgeAuth.save()">
                             </div>
+                            <div class="cfg-field">
+                                <label class="cfg-opt" for="cfgApiPass">Forge API password</label>
+                                <div class="row" style="gap: 8px;">
+                                    <input type="password" id="cfgApiPass" placeholder="Password..." autocomplete="off" spellcheck="false" style="margin: 0; flex: 1; min-width: 0;" oninput="ForgeAuth.save()">
+                                    <button type="button" id="cfgApiPassShow" class="btn-small" style="flex: 0 0 auto;" onclick="ForgeAuth.show()">SHOW</button>
+                                </div>
+                            </div>
+                            <p class="cfg-hint" style="margin-top: -6px;">Only if Forge runs with --api-auth. In backups only when ticked.</p>
+                            <div class="cfg-field">
+                                <label class="cfg-opt">Resolver Bridge</label>
+                                <p class="cfg-hint bridge-status" role="status"></p>
+                                <div class="bridge-entry row" style="gap:8px">
+                                    <input type="text" aria-label="One-time pairing code" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" style="margin:0;flex:1;min-width:0;text-transform:uppercase" onkeydown="if(event.key==='Enter')this.nextElementSibling.click()">
+                                    <button type="button" class="btn-small" onclick="ForgeAuth.pair(this)">PAIR</button>
+                                    <button type="button" class="btn-small" onclick="ForgeAuth.scan(this)">SCAN QR</button>
+                                </div>
+                                <button type="button" class="btn-small hidden" id="bridgeForget" onclick="ForgeAuth.forget()">FORGET THIS PC</button>
+                                <p class="cfg-hint">Use a trusted network or HTTPS. On the PC, open Forge → Resolver Bridge to generate a code. <a href="#" onclick="openExternalLink(BRIDGE_SETUP_URL); return false;" style="color:var(--text-main);text-decoration:underline">PC setup guide</a></p>
+                            </div>
+                            <div class="cfg-field">
+                                <label class="cfg-opt" for="cfgCivitaiKey">Civitai API key</label>
+                                <div class="row" style="gap: 8px;">
+                                    <input type="password" id="cfgCivitaiKey" placeholder="Paste API key..." autocomplete="off" spellcheck="false" style="margin: 0; flex: 1; min-width: 0;" oninput="WcImport.saveKey(this.value)">
+                                    <button type="button" id="cfgCivitaiKeyShow" class="btn-small" style="flex: 0 0 auto;" onclick="WcImport.showKey()">SHOW</button>
+                                </div>
+                            </div>
+                            <p class="cfg-hint" style="margin-top: -6px;">For Civitai downloads that need a login (Models: Read is enough). In backups only when ticked.</p>
+                            <div class="cfg-field">
+                                <label class="cfg-opt" for="cfgHfToken">Hugging Face token</label>
+                                <div class="row" style="gap: 8px;">
+                                    <input type="password" id="cfgHfToken" placeholder="Paste token..." autocomplete="off" spellcheck="false" style="margin: 0; flex: 1; min-width: 0;" oninput="CivitaiTab.saveHfToken(this.value)">
+                                    <button type="button" id="cfgHfTokenShow" class="btn-small" style="flex: 0 0 auto;" onclick="CivitaiTab.showHfToken()">SHOW</button>
+                                </div>
+                            </div>
+                            <p class="cfg-hint" style="margin-top: -6px;">For gated Hugging Face models (a Read token is enough). In backups only when ticked.</p>
+                            <div class="row" style="justify-content: space-between; align-items: center; padding: 0 5px;">
+                                <label class="cfg-opt" style="margin: 0; color: var(--text-main);">Model folders</label>
+                                <button type="button" class="btn-small wc-manage-btn" onclick="CivitaiTab.openFolders()">MANAGE</button>
+                            </div>
+                            <p class="cfg-hint" style="margin-top: -6px;">Where the Civitai tab saves models on the PC (needs Resolver Bridge).</p>
                         </div>
-                        <p class="cfg-hint" style="margin-top: -6px;">For Civitai downloads that need a login (Models: Read is enough). In backups only when ticked.</p>
                     </div>
                 </div>
                 <div class="glass-box cfg-card cfg-theme-general">
@@ -5808,10 +5893,20 @@
                             <select id="cfgDockStyle" data-key="bojroDockStyle" onchange="setDockStyle(this.value)"><option value="">Floating</option><option value="bar">Bar</option><option value="round">Bar, rounded top</option><option value="inset">Bar, highlight inside</option><option value="fill">Floating, filled under</option></select>
                             <button type="button" class="model-picker-trigger hidden" data-target="cfgDockStyle" data-kind="option" data-custom-order=",bar,round,inset,fill" data-modal-title="Dock Style" onclick="openModelPicker(this)" style="flex: 0 0 170px; width: 170px;"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button>
                         </div>
-                        <div class="row" style="justify-content: space-between; align-items: center; padding: 0 5px;">
-                            <label class="cfg-opt" for="cfgThemeSwitch" style="margin: 0; color: var(--text-main);">Light mode</label>
-                            <input type="checkbox" id="cfgThemeSwitch" class="bojro-switch" onchange="toggleTheme()">
+                        <div class="row cfg-adv" style="justify-content: space-between; align-items: center; padding: 0 5px;">
+                            <label class="cfg-opt" for="cfgShowCivitaiSwitch" style="margin: 0; color: var(--text-main);">Show browser</label>
+                            <input type="checkbox" id="cfgShowCivitaiSwitch" class="bojro-switch" onchange="CivitaiTab.toggleShown(this)">
                         </div>
+                        <div id="cfgCivDelPermRow" class="row hidden cfg-adv" style="justify-content: space-between; align-items: center; padding: 0 5px 0 22px;">
+                            <label class="cfg-opt" for="cfgCivDelPermSwitch" style="margin: 0; color: var(--text-main);">Delete permanently (requires PC permission)</label>
+                            <input type="checkbox" id="cfgCivDelPermSwitch" class="bojro-switch" onchange="CivitaiTab.setDelPerm(this.checked)">
+                        </div>
+                        <div id="cfgCivSaveRow" class="row hidden cfg-adv" style="justify-content: space-between; align-items: center; padding: 0 5px 0 22px;">
+                            <label class="cfg-opt" for="cfgCivSaveAs" style="margin: 0; color: var(--text-main);">Save pictures as</label>
+                            <select id="cfgCivSaveAs" onchange="CivitaiTab.setSaveAs(this.value)"><option value="jpeg">JPEG</option><option value="webp">WebP</option><option value="original">Original</option></select>
+                            <button type="button" class="model-picker-trigger hidden" data-target="cfgCivSaveAs" data-kind="option" data-custom-order="jpeg,webp,original" data-modal-title="Save Pictures As" onclick="openModelPicker(this)" style="flex: 0 0 170px; width: 170px;"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button>
+                        </div>
+                        <p id="cfgCivSaveHint" class="cfg-hint hidden cfg-adv" style="margin-top: -6px; padding-left: 22px;">Browser pictures keep their generation info. JPEG and WebP use less space.</p>
                         <div id="cfgNotifIconRow" class="row hidden cfg-adv" style="justify-content: space-between; align-items: center; padding: 0 5px; gap: 10px;">
                             <label class="cfg-opt" style="margin: 0; color: var(--text-main);">Notification icon</label>
                             <div class="notif-icon-btns">
@@ -5882,7 +5977,7 @@
                     <div id="cfg-prompts" class="col cfg-accordion-content" style="gap: 14px; padding: 0;">
                         <div class="row" style="justify-content: space-between; align-items: center; padding: 0 5px;">
                             <label class="cfg-opt" for="cfgAutoGrowSwitch" style="margin: 0; color: var(--text-main);">Auto-expand prompt boxes</label>
-                            <input type="checkbox" id="cfgAutoGrowSwitch" class="bojro-switch" checked onchange="toggleAutoGrowPromptBoxes(this.checked)">
+                            <input type="checkbox" id="cfgAutoGrowSwitch" class="bojro-switch" onchange="toggleAutoGrowPromptBoxes(this.checked)">
                         </div>
                         <div class="row" style="justify-content: space-between; align-items: center; padding: 0 5px;">
                             <div class="row" style="width: auto; gap: 8px; align-items: center;"><label class="cfg-opt" for="cfgPromptColorsSwitch" style="margin: 0; color: var(--text-main);">Color-coded prompts</label><button type="button" class="pc-help-btn" onclick="openPromptColorsHelp(event)" aria-label="About color-coded prompts">?</button></div>
@@ -5971,9 +6066,10 @@
                             <div class="col mp-scene-model mp-scene-row" style="gap: 6px; padding: 0 5px 0 34px;">
                                 <div class="row" style="justify-content: space-between; align-items: center; gap: 10px;">
                                     <label class="cfg-opt" style="margin: 0; color: var(--text-main); flex: 0 0 auto;">Scene model</label>
-                                    <div class="row" style="flex: 1 1 auto; min-width: 0; max-width: 66%;">
-                                        <select id="sceneModelSelect" onchange="Scene.saveModel()"><option value="">Same as Magic Prompt</option></select>
+                                    <div class="row llm-model-row">
+                                        <select id="sceneModelSelect" onchange="Scene.saveModel()"><option value="">Prompt model</option></select>
                                         <button type="button" class="model-picker-trigger hidden" data-target="sceneModelSelect" data-kind="option" data-pin-first="" data-modal-title="Scene Model" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button>
+                                        <button type="button" class="btn-small llm-eject" data-eject="sceneModelSelect" aria-label="Eject selected scene model" onclick="LlmMemory.eject(this)"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 16h20ZM2 18h20v3H2Z"/></svg>Eject</button>
                                     </div>
                                 </div>
                                 <div class="mp-scene-hint">Best with a 7B+ instruct model, e.g. dolphin3:8b.</div>
@@ -6000,6 +6096,18 @@
                                 <input type="checkbox" id="cfgSceneNeg" class="bojro-switch" onchange="Scene.setNeg(this.checked)">
                             </div>
                             <div class="mp-scene-hint mp-scene-row" style="padding: 0 5px 0 34px; margin-top: -10px;">Wildcard picks only. Your own tags stay.</div>
+                        </div>
+                        <div class="llm-memory">
+                            <label class="cfg-opt">LLM memory</label>
+                            <div class="row">
+                                <label for="cfgLlmUnloadAfter" class="cfg-opt">Unload after each reply</label>
+                                <input type="checkbox" id="cfgLlmUnloadAfter" class="bojro-switch">
+                            </div>
+                            <div class="row">
+                                <label for="cfgLlmUnloadBefore" class="cfg-opt">Unload before images</label>
+                                <input type="checkbox" id="cfgLlmUnloadBefore" class="bojro-switch" checked>
+                            </div>
+                            <div class="cfg-hint">Resolver checks LM Studio or Ollama for selected and recently used models before starting an image. If unloading fails, the job pauses.</div>
                         </div>
                     </div>
                 </div>
@@ -6082,6 +6190,11 @@
                             <label class="cfg-opt" for="cfgAutoDeleteWarningSwitch" style="margin: 0; color: var(--text-main);">Auto-delete warning</label>
                             <input type="checkbox" id="cfgAutoDeleteWarningSwitch" class="bojro-switch" checked onchange="localStorage.setItem('bojroAutoDeleteWarning', this.checked ? 'true' : 'false')">
                         </div>
+                        <div class="row" style="justify-content: space-between; align-items: center; padding: 0 5px;">
+                            <label class="cfg-opt" for="cfgDelOriginalsSwitch" style="margin: 0; color: var(--text-main);">Delete originals on the PC</label>
+                            <input type="checkbox" id="cfgDelOriginalsSwitch" class="bojro-switch" onchange="setDeleteOriginals(this)">
+                        </div>
+                        <p class="cfg-hint" style="margin-top: -6px;">Move matching Forge originals to the PC’s Recycle Bin when deleting from History. Requires pairing.</p>
                         <div class="row" style="justify-content: space-between; align-items: center; padding: 0 5px;">
                             <label class="cfg-opt" style="margin: 0; color: var(--text-main);">Gallery badges</label>
                             <button type="button" class="btn-small wc-manage-btn" onclick="openGalleryBadges()">MANAGE</button>
@@ -6305,9 +6418,13 @@
                                 <input type="checkbox" id="cfgUpdateNoticesSwitch" class="bojro-switch" checked onchange="toggleUpdateNotices()">
                             </div>
                         </div>
-                        <div class="row br-btns">
-                            <button onclick="Backup.openBackup()" class="btn-small br-backup"><i data-lucide="upload" width="20" height="20"></i> BACK UP</button>
-                            <button onclick="Backup.openRestore()" class="btn-small br-restore"><i data-lucide="download" width="20" height="20"></i> RESTORE</button>
+                        <div id="cfgForgeSys" class="col hidden" style="gap: 14px;">
+                            <button onclick="ForgeSys.restart()" class="btn-small fx-cfg-restart" style="width: 100%;">
+                                <i data-lucide="power" width="20" height="20" style="vertical-align: -2px; margin-right: 6px;"></i> RESTART FORGE
+                            </button>
+                            <button onclick="ForgeSys.show()" class="btn-small fx-cfg-ext" style="width: 100%;">
+                                <i data-lucide="puzzle" width="20" height="20" style="vertical-align: -2px; margin-right: 6px;"></i> FORGE &amp; EXTENSIONS
+                            </button>
                         </div>
                         <button onclick="openLoraCleanup()" class="btn-small" style="width: 100%; color: #ff9800; border-color: rgba(255, 152, 0, 0.3); background: rgba(255, 152, 0, 0.05);">
                             <i data-lucide="trash-2" width="20" height="20" style="vertical-align: -2px; margin-right: 6px;"></i> CLEAN UP MODEL DATA
@@ -6315,10 +6432,26 @@
                         <button onclick="resetAppConfig()" class="btn-small" style="width: 100%; color: #f44336; border-color: rgba(244, 67, 54, 0.3); background: rgba(244, 67, 54, 0.05);">
                             <i data-lucide="refresh-cw" width="20" height="20" style="vertical-align: -2px; margin-right: 6px;"></i> RESET APP CONFIGURATION
                         </button>
+                        <div class="row br-btns">
+                            <button onclick="Backup.openBackup()" class="btn-small br-backup"><i data-lucide="upload" width="20" height="20"></i> BACK UP</button>
+                            <button onclick="Backup.openRestore()" class="btn-small br-restore"><i data-lucide="download" width="20" height="20"></i> RESTORE</button>
+                        </div>
                     </div>
                 </div>
 
-                <div class="cfg-badge" style="text-align: center; color: var(--text-muted); font-size: 10px; margin-top: 20px; opacity: 0.6; letter-spacing: 1px; text-transform: uppercase;">Bojrodev Resolver v3.2 • GPLv3 License</div>
+                <div class="glass-box cfg-card cfg-theme-general">
+                    <div class="row cfg-accordion-header" onclick="toggleGeneric('cfg-contributors', 'arr-cfg-contributors', 'bojro_vis_cfg_contributors')" style="justify-content:space-between; cursor:pointer; margin-bottom:10px;">
+                        <label style="cursor:pointer;"><i data-lucide="users" width="20" height="20"></i> CONTRIBUTORS</label>
+                        <i id="arr-cfg-contributors" data-lucide="chevron-down" width="14" height="14" style="transition: transform 0.2s;"></i>
+                    </div>
+                    <div id="cfg-contributors" class="col cfg-accordion-content hidden">
+                        <div><strong>Bojrodev</strong><span>Lead developer</span></div>
+                        <div><strong>Marjuk06</strong><span>Interface design and CSS</span></div>
+                        <div><strong>Bungles</strong><span>Major app features, fixes and the original Resolver Bridge</span></div>
+                    </div>
+                </div>
+
+                <div class="cfg-badge" style="text-align: center; color: var(--text-muted); font-size: 10px; margin-top: 20px; opacity: 0.6; letter-spacing: 1px; text-transform: uppercase;">Bojrodev Resolver <span id="cfgVersion"></span> • GPLv3 License</div>
             </div>
             </div>
     </div>
@@ -6487,9 +6620,10 @@
                 <label style="font-size: 13px; margin: 0;">WILDCARD MODEL</label>
                 <div class="col" style="margin-top: 12px; gap: 8px;">
                     <button type="button" onclick="connectToLlmService()" class="btn-small connection-btn"><i data-lucide="zap" width="16" height="16"></i>LINK</button>
-                    <div class="row">
+                    <div class="row llm-model-row">
                         <select id="wcModelSelect" onchange="Wildcards.saveModel()"><option value="">Connect first...</option></select>
                         <button type="button" class="model-picker-trigger hidden" data-target="wcModelSelect" data-kind="option" data-modal-title="Wildcard Model" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button>
+                        <button type="button" class="btn-small llm-eject" data-eject="wcModelSelect" aria-label="Eject selected wildcard model" onclick="LlmMemory.eject(this)"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 16h20ZM2 18h20v3H2Z"/></svg>Eject</button>
                     </div>
                 </div>
             </div>
@@ -6895,13 +7029,12 @@
                 <h3>ADetailer Model Settings</h3>
                 <button onclick="closeAdetailerLabelsModal()" class="close-btn">×</button>
             </div>
-            <p class="ui-hint" style="color: var(--text-muted); font-size: 13px; margin: 0 0 10px;">Toast text needs Progress Bridge.</p>
-            <div class="row" style="justify-content: space-between; align-items: center; padding: 0 2px; margin: 0 0 12px;">
+            <p class="ui-hint" style="color: var(--text-muted); font-size: 13px; margin: 0 0 10px;">The detection models on the PC, A-Z. Tap one to give it a display name for the menus, and to name its chip and its toast words (toasts need Progress Bridge). Its switch shows or hides it in the Detection Model menus.</p>
+            <div class="row" style="justify-content: space-between; align-items: center; padding: 0 11px 0 2px; margin: 0 0 12px;">
                 <label class="cfg-opt" for="adChipNamesSwitch" style="margin: 0; color: var(--text-main); text-transform: none; font-size: var(--fs-body, 15px); font-weight: 500;">Show chip names</label>
                 <input type="checkbox" id="adChipNamesSwitch" class="bojro-switch" onchange="toggleAdChipNames(this.checked)">
             </div>
             <div id="adetailerLabelsList" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
-            <button onclick="addAdetailerLabelRow()" class="btn-small prompt-tool" style="width: 100%; margin-top: 10px;"><i data-lucide="plus" width="16" height="16"></i>ADD MODEL</button>
         </div>
     </div>
 
@@ -7078,7 +7211,7 @@
                     <span>RESOLVER</span>
                 </div>
             </div>
-            <p id="acInfo" class="ac-info">Simple shows only the essentials: Connection, theme, dock, visible tabs and System Settings. Hold the CPU's bar to activate <b>Advanced Control</b> and show every option. Hidden options keep working as they are set.</p>
+            <p id="acInfo" class="ac-info">Simple shows basic connection settings, dock style, visible tabs, System Settings and Contributors. Hold the CPU's bar to activate <b>Advanced Control</b> and show every option. Hidden options keep working as they are set.</p>
             <button type="button" id="acSimpleBtn" class="btn-small ac-simple-btn hidden" onclick="AdvControl.setSimple()"><i data-lucide="shield-check" width="16" height="16"></i> SWITCH TO SIMPLE</button>
         </div>
     </div>
@@ -7194,6 +7327,7 @@
                     </div>
                     </div>
                 </div>
+                <div id="ckptCfgFile" class="civ-fsec hidden"></div>
                 <div class="pin-foot"><button onclick="saveCheckpointConfig()" class="btn-small btn-save" style="width: 100%;">SAVE</button></div>
             </div>
         </div>
@@ -7226,7 +7360,7 @@
                 <span class="search-in-sep" style="right:74px;"></span>
                 <button id="loraSearchContent" type="button" class="search-in-btn" style="right:38px;" onclick="window.LoraManager.toggleSearchContent()" title="Search prompts and variants too" aria-label="Search prompts and variants too" aria-pressed="false"><i data-lucide="text-search" width="18" height="18"></i></button>
                 <button id="loraTypeBtn" type="button" class="search-in-btn" onclick="openModelPicker(document.getElementById('loraTypeTrigger'), this)" title="Search by type" aria-label="Search by type"><i data-lucide="tag" width="18" height="18"></i></button>
-                <div style="display:none;"><select id="loraTypeSelect" onchange="window.LoraManager.setTypeFilter(this.value)"><option value="">Any type</option><option value="none">None</option><option value="mixed">Mixed (groups)</option><option value="artstyle">Artstyle</option><option value="background">Background</option><option value="character">Character</option><option value="characterpack">Character pack</option><option value="clothing">Clothing</option><option value="concept">Concept</option><option value="other">Other</option><option value="pose">Pose</option><option value="tool">Tool</option></select>
+                <div style="display:none;"><select id="loraTypeSelect" onchange="window.LoraManager.setTypeFilter(this.value)"><option value="">Any type</option><option value="archived">Archived</option><option value="none">None</option><option value="mixed">Mixed (groups)</option><option value="artstyle">Artstyle</option><option value="background">Background</option><option value="character">Character</option><option value="characterpack">Character pack</option><option value="clothing">Clothing</option><option value="concept">Concept</option><option value="other">Other</option><option value="pose">Pose</option><option value="tool">Tool</option></select>
                 <button type="button" id="loraTypeTrigger" class="model-picker-trigger hidden" data-target="loraTypeSelect" data-kind="lora-type" data-custom-order=",none,mixed,artstyle,background,character,clothing,concept,other,pose,tool" data-modal-title="Search By Type"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button></div>
             </div>
             <button id="loraSortBtn" type="button" class="wc-fav-filter sort-btn" data-kind="lora" onclick="ListSort.menu(this, 'lora', () => filterLoras())" title="Sort" aria-label="Sort"><i data-lucide="arrow-down-a-z" width="18" height="18"></i></button>
@@ -7330,20 +7464,22 @@
                     <textarea id="llmOutput" rows="4" placeholder="AI Output will appear here..." readonly style="display: block; margin-top: 5px; background:var(--bg-input); color:var(--text-main); opacity:1;"></textarea>
                 </div>
 
-                <div style="display:none;">
-                    <textarea id="llmSystemPrompt" rows="4"></textarea>
-                </div>
+                <a class="prompt-model-link" href="https://huggingface.co/bojrodev/BojroPromptMaster_uncensored_v3-8B" target="_blank" rel="noopener noreferrer" onclick="openPromptMaster(event)">
+                    <span>Recommended for Resolver <strong>BojroPromptMaster v3 · 8B</strong></span>
+                    <i data-lucide="external-link" width="16" height="16"></i>
+                </a>
 
                 <div id="llmSettingsBox" class="inset-card hidden">
                     <label style="font-size: 13px; margin: 0;">LLM CONNECTION</label>
                     <div class="col" style="margin-top:12px; gap:8px;">
                         <button id="llmLinkBtn" onclick="connectToLlmService()" class="btn-small connection-btn"><i data-lucide="zap-off" width="16" height="16"></i>LINK</button>
                         
-                        <div class="row">
+                        <div class="row llm-model-row">
                             <select id="llmModelSelect" onchange="saveLastLlmModel()">
                                 <option value="">Connect first...</option>
                             </select>
                             <button type="button" class="model-picker-trigger hidden" data-target="llmModelSelect" data-kind="option" data-modal-title="Select Model" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button>
+                            <button type="button" class="btn-small llm-eject" data-eject="llmModelSelect" aria-label="Eject selected prompt model" onclick="LlmMemory.eject(this)"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 16h20ZM2 18h20v3H2Z"/></svg>Eject</button>
                         </div>
                     </div>
                 </div>
@@ -7396,9 +7532,10 @@
                     <label style="font-size: 13px; margin: 0;">DESCRIBE MODEL</label>
                     <div class="col" style="margin-top: 12px; gap: 8px;">
                         <button onclick="connectToLlmService()" class="btn-small connection-btn"><i data-lucide="zap" width="16" height="16"></i>LINK</button>
-                        <div class="row">
+                        <div class="row llm-model-row">
                             <select id="descModelSelect" onchange="Describe.saveModel()"><option value="">Connect first...</option></select>
                             <button type="button" class="model-picker-trigger hidden" data-target="descModelSelect" data-kind="option" data-modal-title="Describe Model" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button>
+                            <button type="button" class="btn-small llm-eject" data-eject="descModelSelect" aria-label="Eject selected description model" onclick="LlmMemory.eject(this)"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 16h20ZM2 18h20v3H2Z"/></svg>Eject</button>
                         </div>
                     </div>
                 </div>
@@ -7433,7 +7570,13 @@
             <img id="fsImageNext" class="lightbox-img">
         </div>
         <div class="lightbox-controls">
-            <button onclick="closeFsModal()" class="btn-icon fs-act fs-close" title="Close" aria-label="Close"><i data-lucide="x"></i></button>
+            <button onclick="closeFsModal()" class="btn-icon fs-act fs-close" title="Close" aria-label="Close"><i data-lucide="x"></i><span class="fs-close-t">CLOSE</span></button>
+            <div class="fs-group fs-civ-only">
+                <button id="fsCivCn" type="button" onclick="CivitaiTab.fsAct('cn', this)" class="btn-icon fs-act fs-send" title="ControlNet" aria-label="Send to ControlNet"><i data-lucide="git-branch"></i></button>
+                <button type="button" onclick="CivitaiTab.fsAct('inp', this)" class="btn-icon fs-act fs-send" title="Inpaint" aria-label="Inpaint"><i data-lucide="brush"></i></button>
+                <button type="button" onclick="CivitaiTab.fsAct('ana', this)" class="btn-icon fs-act fs-send" title="Analyze" aria-label="Analyze"><i data-lucide="scan-line"></i></button>
+                <button type="button" onclick="CivitaiTab.fsAct('dl', this)" class="btn-icon fs-act fs-download" title="Download" aria-label="Download"><i data-lucide="download"></i></button>
+            </div>
             <div class="fs-group">
                 <div class="fs-send-wrap">
                 <button id="fsSendBtn" type="button" onclick="toggleFsSendMenu()" class="btn-icon fs-act fs-send" title="Send" aria-label="Send" aria-haspopup="true"><i data-lucide="send"></i></button>
@@ -7496,6 +7639,7 @@
                 <i data-lucide="workflow"></i>
             </div>
             
+            <div class="dock-item hidden" id="dock-civ" onclick="dockClick('civ')" aria-label="Browser"><i data-lucide="compass"></i></div>
             <div class="dock-item" id="dock-cfg" onclick="dockClick('cfg')" aria-label="Settings"><i data-lucide="settings"></i></div>
         </div>
     </div>
@@ -7594,7 +7738,7 @@
                 <button id="styleCoupleBtn" onclick="window.StyleManager.toggleCoupleOnly()" class="header-btn st-couple-btn hidden" title="Forge Couple styles" aria-label="Forge Couple styles" aria-pressed="false">
                     <i data-lucide="columns-2" width="16" height="16"></i>
                 </button>
-                <button onclick="window.StyleManager.syncWithServer()" class="header-btn" title="Fetch from server" aria-label="Fetch from server">
+                <button onclick="window.StyleManager.syncMenu(this)" class="header-btn" title="Sync styles" aria-label="Sync styles">
                     <i data-lucide="refresh-cw" width="16" height="16"></i>
                 </button>
                 <button onclick="window.closeStyleModal()" class="close-btn">×</button>
@@ -7719,7 +7863,9 @@
 
     <script src="js/showfor.js"></script>
     <script src="js/cfg.js"></script>
+    <script src="js/forgeauth.js"></script>
     <script src="js/network.js"></script>
+    <script src="js/llmmemory.js"></script>
     <script src="js/modelpicker.js"></script>
     <script src="js/debuglog.js"></script>
     <script src="js/datausage.js"></script>
@@ -7748,6 +7894,8 @@
     <script src="js/js-yaml.min.js"></script>
     <script src="js/wcadvanced.js"></script>
     <script src="js/wcimport.js"></script>
+    <script src="js/civitai.js"></script>
+    <script src="js/forgesys.js"></script>
     <script src="js/wcreroll.js"></script>
     <script src="js/wchistory.js"></script>
     <script src="js/scene.js"></script>
@@ -7768,6 +7916,124 @@
     <audio id="keepAliveAudio" loop>
         <source src="silence.mp3" type="audio/mpeg">
     </audio>
+
+    <!-- Forge & Extensions (forgesys.js) -->
+    <div id="fxModal" class="modal hidden">
+        <div class="modal-content fx-box">
+            <div class="modal-header"><h3>Forge &amp; Extensions</h3></div>
+            <div id="fxBan"></div>
+            <button type="button" id="fxAll" class="btn-small fx-all hidden" onclick="ForgeSys.updateAll()">UPDATE ALL</button>
+            <div id="fxList" class="fx-list"></div>
+            <div class="row" style="gap: 10px; margin-top: 12px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="ForgeSys.close()">CLOSE</button><button type="button" id="fxCheck" class="btn-small" style="flex: 1; height: 44px;" onclick="ForgeSys.check()">CHECK AGAIN</button></div>
+        </div>
+    </div>
+    <!-- Civitai tab (civitai.js): base models, a model, its download, model folders -->
+    <div id="civBaseModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header"><h3>Base Model</h3><button type="button" class="close-btn" onclick="CivitaiTab.close('civBaseModal')">×</button></div>
+            <div id="civBaseList" class="civ-filters civ-wrap"></div>
+            <div class="ui-hint civ-hint">Civitai's own list. None picked: any base model.</div>
+            <div class="row" style="gap: 10px; margin-top: 14px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.baseDone(true)">CLEAR</button><button type="button" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.baseDone()">DONE</button></div>
+        </div>
+    </div>
+    <div id="civModelModal" class="modal hidden">
+        <div class="modal-content civ-model">
+            <div class="modal-header"><h3 id="civModelTitle"></h3></div>
+            <div id="civModelBody" class="civ-model-body">
+                <div id="civCover" class="civ-cover"></div>
+                <div id="civModelMeta" class="civ-meta" style="margin-top: 8px;"></div>
+                <div id="civDescWrap"><button type="button" id="civDescHead" class="civ-sec civ-fold" onclick="CivitaiTab.fold('desc')">Description<i data-lucide="chevron-down" width="16" height="16"></i></button><div id="civDesc" class="civ-desc short"></div><button type="button" id="civDescMore" class="civ-more-t hidden" onclick="CivitaiTab.fold('desc')">SHOW MORE</button></div>
+                <div id="civVersH" class="civ-sec">Version</div><div id="civVers" class="civ-filters civ-wrap" style="margin-top: 0;"></div>
+                <div id="civTrigWrap"><div class="civ-sec">Trigger words</div><div id="civTrig" class="civ-trig"></div></div>
+                <div id="civFileWrap"><div class="civ-sec">File</div><div id="civFile" class="civ-file"></div></div>
+                <div id="civExWrap"><button type="button" id="civExHead" class="civ-sec civ-fold" onclick="CivitaiTab.fold('ex')"><span id="civExTitle">Example images</span><i data-lucide="chevron-down" width="16" height="16"></i></button><div id="civExBody" class="hidden"><div id="civEx" class="civ-ex"></div><button type="button" id="civExMore" class="btn-small civ-ex-more hidden" onclick="CivitaiTab.exMore()">LOAD MORE</button></div></div>
+                <div id="civUserWrap"><button type="button" id="civUserHead" class="civ-sec civ-fold" onclick="CivitaiTab.fold('users')"><span>Images from users</span><i data-lucide="chevron-down" width="16" height="16"></i></button><div id="civUserBody" class="hidden"><div id="civUser" class="civ-ex"></div><div id="civUserNote" class="civ-note-small"></div><button type="button" id="civUserMore" class="btn-small civ-ex-more hidden" onclick="CivitaiTab.usersMore()">LOAD MORE</button></div></div>
+                <div id="civModelNote" class="civ-note-small"></div>
+            </div>
+            <div class="row" style="gap: 10px; margin-top: 12px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.closeModel()">CLOSE</button><button type="button" id="civModelGo" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.openSheet()">DOWNLOAD</button></div>
+        </div>
+    </div>
+    <div id="civDlModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header"><h3>Download</h3></div>
+            <div id="civDlWhat" class="civ-file" style="margin-bottom: 4px;"></div>
+            <div id="civDlTypeWrap"><div class="civ-sec">LoRA Type</div><div id="civDlTypes" class="civ-filters civ-wrap" style="margin-top: 0;"></div><div id="civDlWhy" class="ui-hint civ-hint"></div></div>
+            <div class="civ-sec">Saved to</div><div id="civDlPath" class="civ-path"></div><div id="civDlSpace" class="civ-space"></div><div id="civDlZip" class="civ-zip"></div>
+            <div class="row civ-sw"><label class="ad-opt-name" for="civDlTrig">Save trigger words</label><input type="checkbox" id="civDlTrig" class="bojro-switch" checked></div>
+            <div id="civDlVarWrap" class="hidden"><div class="row civ-sw"><label class="ad-opt-name" id="civDlVarLabel" for="civDlVar">Make a variant for each set</label><input type="checkbox" id="civDlVar" class="bojro-switch" checked onchange="CivitaiTab.setMakeVars(this.checked)"></div><div id="civDlVarNames" class="civ-var-names"></div></div>
+            <div class="row civ-sw"><label class="ad-opt-name" for="civDlPreview">Save preview as thumbnail</label><input type="checkbox" id="civDlPreview" class="bojro-switch" checked></div>
+            <div id="civDlQ" class="civ-note-small civ-note-q"></div>
+            <div class="row" style="gap: 10px; margin-top: 14px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.close('civDlModal')">CANCEL</button><button type="button" id="civDlGo" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.startDownload()">DOWNLOAD</button></div>
+        </div>
+    </div>
+    <div id="civLinkModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header"><h3>Link a Model Page</h3></div>
+            <div id="civLinkFile" class="civ-file"></div>
+            <div class="civ-sec">Model page</div>
+            <input type="text" id="civLinkUrl" placeholder="civitai.com/models/... or huggingface.co/..." autocomplete="off" autocapitalize="off" spellcheck="false" oninput="CivitaiTab.linkInput()" style="margin: 0;">
+            <div id="civLinkVerWrap" class="hidden"><div id="civLinkVerH" class="civ-sec">Version</div><div id="civLinkVers" class="civ-filters civ-wrap" style="margin-top: 0;"></div></div>
+            <div id="civLinkNote" class="civ-link-note"></div>
+            <div class="row" style="gap: 10px; margin-top: 14px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.close('civLinkModal')">CANCEL</button><button type="button" id="civLinkGo" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.linkGo()" disabled>LINK</button></div>
+        </div>
+    </div>
+    <div id="civFileModal" class="modal hidden">
+        <div class="modal-content" style="max-height: 85vh; overflow-y: auto;">
+            <div class="modal-header"><h3 id="civFileTitle" style="text-transform: none; overflow-wrap: anywhere;">File</h3><button type="button" class="close-btn" onclick="CivitaiTab.close('civFileModal')"><i data-lucide="x" width="18" height="18"></i></button></div>
+            <div id="civFileBox" class="civ-fsec civ-fsec-win"></div>
+        </div>
+    </div>
+    <div id="civMvModal" class="modal hidden">
+        <div class="modal-content" style="max-height: 85vh; display: flex; flex-direction: column;">
+            <div class="modal-header"><h3 id="civMvTitle" style="text-transform: none;">Move</h3></div>
+            <div id="civMvList" class="civ-mv-list"></div>
+            <div id="civMvNote" class="civ-fsec-src civ-hint"></div>
+            <div id="civMvRefs"></div>
+            <div class="row" style="gap: 10px; margin-top: 14px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.close('civMvModal')">CANCEL</button><button type="button" id="civMvGo" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.moveGo()">MOVE</button></div>
+        </div>
+    </div>
+    <div id="civRnModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header"><h3>Rename</h3></div>
+            <div class="civ-sec" style="margin-top: 0;">File name</div>
+            <div class="row" style="gap: 6px; align-items: center;"><input type="text" id="civRnName" spellcheck="false" autocomplete="off" autocapitalize="off" oninput="CivitaiTab.renameInput()" onkeydown="if(event.key==='Enter'){event.preventDefault(); CivitaiTab.renameGo();}" style="margin: 0; flex: 1; min-width: 0;"><span id="civRnExt" class="civ-rn-ext"></span></div>
+            <div id="civRnErr" class="civ-rn-err"></div>
+            <div id="civRnNote" class="civ-fsec-src civ-hint" style="margin-top: 8px;"></div>
+            <div id="civRnRefs"></div>
+            <div class="row" style="gap: 10px; margin-top: 14px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.close('civRnModal')">CANCEL</button><button type="button" id="civRnGo" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.renameGo()">RENAME</button></div>
+        </div>
+    </div>
+    <div id="civFiltModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header"><h3>Filters</h3><button type="button" class="close-btn" onclick="CivitaiTab.filtDone()"><i data-lucide="x" width="18" height="18"></i></button></div>
+            <div class="civ-sec">Base model</div>
+            <div id="civFiltBases" class="civ-filters civ-wrap" style="margin-top: 0;"></div>
+            <div class="civ-sec">Show</div>
+            <div class="civ-tg-row" style="margin-top: 0;">
+                <button type="button" id="civFiltHide" class="civ-tg" onclick="CivitaiTab.filtToggle('hideInstalled')">HIDE INSTALLED</button>
+                <button type="button" id="civFiltUpd" class="civ-tg" onclick="CivitaiTab.filtToggle('updates')">UPDATES</button>
+                <button type="button" id="civFiltNsfw" class="civ-tg" onclick="CivitaiTab.filtToggle('nsfw')">NSFW</button>
+            </div>
+            <div id="civFiltOverH" class="civ-sec">Over</div>
+            <div id="civFiltOver" class="civ-filters civ-wrap civ-over" style="margin-top: 0;"></div>
+            <div id="civFiltOrderRow" class="row" style="justify-content: space-between; align-items: center; margin-top: 14px;">
+                <label class="cfg-opt" for="civFiltOrder" style="margin: 0; color: var(--text-main);">Any word order</label>
+                <input type="checkbox" id="civFiltOrder" class="bojro-switch" onchange="CivitaiTab.filtOrder(this.checked)">
+            </div>
+            <div class="row" style="gap: 10px; margin-top: 16px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.filtDone(true)">CLEAR</button><button type="button" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.filtDone()">DONE</button></div>
+        </div>
+    </div>
+    <div id="civFoldersModal" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header"><h3>Model Folders</h3><button type="button" class="close-btn" onclick="CivitaiTab.close('civFoldersModal')">×</button></div>
+            <div class="civ-model-body">
+                <div class="civ-sec" style="margin-top: 0;">Base model → folder</div><div id="civFoldBase" class="civ-map"></div>
+                <div class="civ-sec">LoRA Type → folder</div><div id="civFoldType" class="civ-map"></div>
+                <div class="ui-hint civ-hint">A LoRA goes to Lora\&lt;base model&gt;\&lt;Type&gt;, a checkpoint to Stable-diffusion\&lt;base model&gt;; the rest straight into their folders (adetailer, embeddings, VAE, ControlNet, ESRGAN).</div>
+            </div>
+            <div class="row" style="gap: 10px; margin-top: 14px;"><button type="button" class="btn-small btn-cancel" style="flex: 1; height: 44px;" onclick="CivitaiTab.close('civFoldersModal')">CANCEL</button><button type="button" class="btn-small btn-save" style="flex: 1; height: 44px;" onclick="CivitaiTab.saveFolders()">SAVE</button></div>
+        </div>
+    </div>
 
 </body>
 </html>

@@ -26,6 +26,7 @@ window.ShowFor = (() => {
 
     const keyFor = (feature, model) => 'bojroShow_' + feature + '_' + model;
     function on(feature, mode) {
+        if (window.ForgeSys?.extOff(feature)) return false;
         const model = modelOf(mode);
         const supported = features[feature].models.includes(model);
         if (!supported && (feature === 'forgecouple' || !['inp', 'img2img'].includes(mode))) return false;
@@ -52,7 +53,12 @@ window.ShowFor = (() => {
         [...models, 'inp', 'img2img'].forEach(paintMode);
         for (const [key, feature] of Object.entries(features)) {
             const summary = byId('showForCount_' + key);
-            if (summary) summary.textContent = count(key) + ' of ' + feature.models.length;
+            if (summary) {
+                const off = !!window.ForgeSys?.extOff(key);
+                summary.textContent = off ? 'OFF IN FORGE' : count(key) + ' of ' + feature.models.length;
+                const button = summary.parentElement.querySelector('button');
+                if (button) button.disabled = off;
+            }
         }
         window.updateExtraAdetailerPassesToggleState?.();
         window.updateFsControlNetButtons?.();
@@ -61,7 +67,7 @@ window.ShowFor = (() => {
 
     function open(feature) {
         const config = features[feature];
-        if (!config) return;
+        if (!config || window.ForgeSys?.extOff(feature)) return;
         byId('showForTitle').textContent = config.title;
         byId('showForFoot').classList.toggle('hidden', feature === 'forgecouple');
         const rows = byId('showForRows');
@@ -78,6 +84,10 @@ window.ShowFor = (() => {
             toggle.className = 'bojro-switch';
             toggle.checked = on(feature, model);
             toggle.onchange = async () => {
+                if (toggle.checked && feature === 'adetailer' && !any(feature) && window.ForgeSys?.can()) {
+                    const yes = await ForgeSys.askExt(feature, 'Show ADetailer? Requires ADetailer installed on your Forge Neo server.', { title: 'ADetailer', okText: 'SHOW' });
+                    if (!yes) { toggle.checked = false; return; }
+                }
                 if (toggle.checked && feature === 'forgecouple' && !any(feature)) {
                     toggle.disabled = true;
                     try {

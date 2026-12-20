@@ -355,7 +355,7 @@
         return bg;
     }
 
-    // An image's Forge Couple settings for showing (Analyze, item 81): null when it wasn't made with it.
+    // An image's Forge Couple settings for showing (Analyze): null when it wasn't made with it.
     function parseInfo(a) {
         const pos = (a && a.pos) || '', params = (a && a.params) || '';
         const get = k => {
@@ -394,7 +394,7 @@
     }
 
     function confirmShow() {
-        return window.appConfirm('Show Forge Couple? Requires the sd-forge-couple extension installed on your Forge Neo server.',
+        return (window.ForgeSys ? ForgeSys.askExt : (_, text, opts) => window.appConfirm(text, opts))('forgecouple', 'Show Forge Couple? Requires the sd-forge-couple extension installed on your Forge Neo server.',
             { title: 'Forge Couple', okText: 'SHOW', link: { text: 'sd-forge-couple', url: EXT_URL } });
     }
     function repaint() {

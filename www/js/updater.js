@@ -46,10 +46,18 @@ async function checkForAppUpdate(silent = false) {
         // Update source: v2ersion.json on the dev branch (checked on launch and from CHECK FOR UPDATES).
         const UPDATE_URL = 'https://raw.githubusercontent.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/dev/v2ersion.json';
 
-        // IMPORTANT: Update this number manually when you release a new version
-        // (and versionCode / versionName in android/app/build.gradle for an APK release).
-        const currentVersion = APP_VERSION;
-        // ---------------------
+        // The bundled UI may be newer via OTA. Never offer an APK already installed.
+        let currentVersion = APP_VERSION;
+        let apkVersion;
+        if (typeof Updater.current === 'function') {
+            try {
+                const { native } = await Updater.current();
+                if (typeof native === 'string' && native) {
+                    apkVersion = native;
+                    if (isNewer(currentVersion, native)) currentVersion = native;
+                }
+            } catch (e) { console.warn('Could not read APK version', e); }
+        }
 
         const response = await fetch(UPDATE_URL + '?t=' + new Date().getTime());
         if (!response.ok) throw new Error(`Fetch failed: ${response.status}`);
@@ -57,7 +65,9 @@ async function checkForAppUpdate(silent = false) {
         const remoteData = await response.json();
         const skippedVersion = localStorage.getItem('bojro_skip_version');
 
-        if (isNewer(currentVersion, remoteData.version)) {
+        // An OTA bundle cannot satisfy a native requirement, even at the same version.
+        const installed = remoteData.isNativeRequired && apkVersion ? apkVersion : currentVersion;
+        if (isNewer(installed, remoteData.version)) {
             if (silent && skippedVersion === remoteData.version) {
                 console.log(`Skipping update v${remoteData.version}`);
                 return; 
@@ -103,21 +113,22 @@ function showUpdateModal(data, UpdaterPlugin) {
         
         // --- 1. NEW NATIVE POPUP LOGIC ---
         // If the JSON tells us a native update is required, open the browser!
-        if (data.isNativeRequired && data.nativeUrl) {
+        if (data.isNativeRequired) {
+            const releaseUrl = data.nativeUrl || 'https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest';
             setUpdateButton('OPENING...', true);
             
             try {
                 // Try to open the Capacitor Browser Plugin (In-App Popup)
                 if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser) {
-                    await window.Capacitor.Plugins.Browser.open({ url: data.nativeUrl });
+                    await window.Capacitor.Plugins.Browser.open({ url: releaseUrl });
                 } else {
                     // Fallback to standard web opening if plugin is missing
-                    window.open(data.nativeUrl, '_blank');
+                    window.open(releaseUrl, '_blank');
                 }
                 
             } catch (e) {
                 console.error("Browser plugin failed:", e);
-                window.open(data.nativeUrl, '_blank');
+                window.open(releaseUrl, '_blank');
             } finally {
                 setUpdateButton('OPEN GITHUB AGAIN');
             }
@@ -150,19 +161,18 @@ function showUpdateModal(data, UpdaterPlugin) {
     modal.classList.remove('hidden');
 }
 
-// This web bundle needs the 3.0 app (its native parts: haptics, notifications, the Resolver device plugin). An app older
-// than that which received it as an over-the-air update (from its own, older updater) is asked to install the new APK.
-const MIN_NATIVE_VERSION = '3.1';
+// QR pairing and the updated device plugin require the 3.3 APK.
+const MIN_NATIVE_VERSION = '3.3';
 (async function checkNativeVersion() {
     const Updater = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.CapacitorUpdater : null;
     if (!Updater || typeof Updater.current !== 'function') return;
     try {
         const { native } = await Updater.current();
-        if (!native || !isNewer(native, MIN_NATIVE_VERSION)) return;
+        if (!native || isNewer(APP_VERSION, MIN_NATIVE_VERSION) || !isNewer(native, MIN_NATIVE_VERSION)) return;
         const show = () => showUpdateModal({
             version: MIN_NATIVE_VERSION,
             isNativeRequired: true,
-            nativeUrl: 'https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases',
+            nativeUrl: 'https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest',
             note: `This version of Resolver needs the new v${MIN_NATIVE_VERSION} app (you have v${native}).\n\nInstall the new APK over your current app. Your images and settings stay.`
         }, Updater);
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();

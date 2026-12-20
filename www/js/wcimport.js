@@ -345,10 +345,10 @@
     }
     if (window.visualViewport) { window.visualViewport.addEventListener('resize', () => pwClear()); window.visualViewport.addEventListener('scroll', () => pwClear()); }
     // Password Needed: the password typed, or null (CANCEL / back). Never kept.
-    function askPassword(name, page, err) {
+    function askPassword(name, page, err, msg) {
         return new Promise(res => {
             const m = $('wiPwModal'), inp = $('wiPwText'), ok = $('wiPwOk');
-            $('wiPwMsg').textContent = `${name} is password-protected by its author.${page ? " Authors often put the password on the pack's Civitai page." : ''}`;
+            $('wiPwMsg').textContent = msg || `${name} is password-protected by its author.${page ? " Authors often put the password on the pack's Civitai page." : ''}`;
             $('wiPwPage').classList.toggle('hidden', !page);
             $('wiPwPage').onclick = () => window.openExternalLink && window.openExternalLink(page);
             $('wiPwErr').textContent = err || '';
@@ -498,7 +498,7 @@
         motionmodule: 'motion module', vae: 'VAE', poses: 'pose pack', workflows: 'workflow', detection: 'detection (ADetailer) model' };
     const aOr = w => (/^[aeiou]/i.test(w) ? 'an ' : 'a ') + w;
     // Any of Civitai's domains (civitai.com, .green, .red...): only the link's path is used, asked of civitai.com.
-    const isCivitai = u => /^https:\/\/(www\.)?civitai\.[a-z]{2,}\//i.test(u);
+    const isCivitai = u => /^https:\/\/(www\.)?civitai\.(com|red|green)\//i.test(u);
     const said = text => Object.assign(new Error(text), { said: true });
     const b64Bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
     // One request: { status, type, name (from Content-Disposition), data (text, or bytes for 'bytes') }. key: as an
@@ -512,7 +512,7 @@
         const head = (h, n) => { if (!h) return ''; if (typeof h.get === 'function') return h.get(n) || ''; const k = Object.keys(h).find(x => x.toLowerCase() === n); return k ? String(h[k]) : ''; };
         const fileOf = cd => { const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd || ''); return m ? decodeURIComponent(m[1]) : ''; };
         if (http) {
-            const r = await Promise.race([http.get({ url: u, headers, responseType: kind === 'bytes' ? 'arraybuffer' : 'text', readTimeout: TIMEOUT_MS * 3, connectTimeout: TIMEOUT_MS }),
+            const r = await Promise.race([http.get({ url: u, headers, disableRedirects: !!headers.Authorization, responseType: kind === 'bytes' ? 'arraybuffer' : 'text', readTimeout: TIMEOUT_MS * 3, connectTimeout: TIMEOUT_MS }),
                 new Promise((_, no) => setTimeout(() => no(new Error('timed out')), TIMEOUT_MS * 3 + 1000))]);
             let data = r.data;
             if (kind === 'bytes') data = typeof data === 'string' ? b64Bytes(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
@@ -521,7 +521,7 @@
         }
         const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS * 3);
         try {
-            const r = await fetch(u, { headers, signal: ctrl.signal });
+            const r = await fetch(u, { headers, signal: ctrl.signal, redirect: headers.Authorization ? 'error' : 'follow' });
             const data = kind === 'bytes' ? new Uint8Array(await r.arrayBuffer()) : await r.text();
             return { status: r.status, type: r.headers.get('content-type') || '', name: fileOf(r.headers.get('content-disposition')), data };
         } finally { clearTimeout(timer); }
@@ -530,6 +530,7 @@
     // Refused by civitai.com: tried once on civitai.red (mature content since Civitai's split).
     const civWhere = u => { try { const x = new URL(u); return x.host + x.pathname; } catch (e) { return String(u).slice(0, 80); } };
     async function civGet(url, kind, how) {
+        if (!isCivitai(url)) throw new Error('Expected a Civitai HTTPS address.');
         try { return await civGetOn(url, kind, how); } catch (e) {
             const alt = String(url).replace(/^https:\/\/(www\.)?civitai\.com\//i, 'https://civitai.red/');
             if (!e.refused || alt === url) throw e;
@@ -1307,10 +1308,10 @@
 
     // The key's box in Config, filled once the page is there.
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', paintKey); else setTimeout(paintKey, 0);
-    window.WcImport = { unzip, openZip, pwHints, fromZip, slashRefs, open, close, fromFiles, fromUrl, showAdd, addLink, setSame, setHow, closeDetail, check, nameSoon, go, back, links, parse, loadSets, saveKey, showKey, unAll, unGo, pickAll, openAll, setView, DEFAULT_LINKS };
+    window.WcImport = { civGet, civKey, unzip, openZip, pwHints, askPassword, fromZip, slashRefs, open, close, fromFiles, fromUrl, showAdd, addLink, setSame, setHow, closeDetail, check, nameSoon, go, back, links, parse, loadSets, saveKey, showKey, unAll, unGo, pickAll, openAll, setView, DEFAULT_LINKS };
 })();
 
-// Export Wildcards (item 21): picked wildcards (and every wildcard they call, NEEDED) as the app's own .json, which
+// Export Wildcards: picked wildcards (and every wildcard they call, NEEDED) as the app's own .json, which
 // Import reads back. Saved to Documents or sent through the share sheet.
 (function () {
     const $ = id => document.getElementById(id);

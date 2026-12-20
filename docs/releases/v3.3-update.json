@@ -1,0 +1,6 @@
+{
+  "version": "3.3",
+  "isNativeRequired": true,
+  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.3",
+  "note": "Resolver 3.3 adds the Civitai and Hugging Face browser, optional Resolver Bridge pairing, and better Magic Prompt formatting and memory controls.\n\nTap Install Update and install Resolver-v3.3.apk over your current app to keep your images and settings. The optional resolver-bridge.zip is for Forge Neo on your PC."
+}

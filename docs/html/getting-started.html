@@ -32,7 +32,7 @@
 
 <h2 id="install">Install the app</h2>
 <ol class="steps">
-    <li id="s-install"><b>Download the APK</b>Get the APK from the <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest" target="_blank" rel="noopener">latest GitHub release</a>. Version 3.2 ships as a full APK, <code>Resolver-v3.2.apk</code>.</li>
+    <li id="s-install"><b>Download the APK</b>Get the APK from the <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest" target="_blank" rel="noopener">latest GitHub release</a>. Version 3.3 requires the full Android installer, <code>Resolver-v3.3.apk</code>. The optional <a href="resolver-bridge.html">resolver-bridge.zip</a> goes on the Forge PC.</li>
     <li><b>Install it</b>Open the file on your phone. Android may ask you to allow installing apps from your browser or file manager; allow it for that app.</li>
     <li><b>Updating later?</b>Install the new APK <b>over</b> the old one. Don’t uninstall first: uninstalling deletes your History, settings, LoRA data, styles and wildcards.</li>
 </ol>
@@ -64,6 +64,8 @@
 <p>Only needed for the <b>ComfyUI</b> tab. Add these to ComfyUI’s launch command, then restart it:</p>
 <div class="code"><span class="label">ComfyUI launch options</span><pre><span class="tok-s">--listen --enable-cors-header *</span></pre></div>
 <p>ComfyUI uses port <code>8188</code>, which is already the app’s default. The ComfyUI tab is hidden until you turn it on in <span class="ui plain">Config → Interface → Visible tabs</span>.</p>
+
+<p>For model downloads and file management, <a href="resolver-bridge.html">install Resolver Bridge and pair your phone</a>. You can skip this for normal image generation.</p>
 
 <h2 id="ip">Find your PC’s IP address</h2>
 <p>The app needs your PC’s address on your home network: four numbers with dots, usually starting with <code>192.168.</code> or <code>10.</code>.</p>

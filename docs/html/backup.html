@@ -19,9 +19,9 @@
 <h2 id="backup">Making a backup</h2>
 <div class="split">
     <div>
-        <p><span class="ui plain">Config → System Settings → BACK UP</span> lists the parts; tick the ones you want and confirm. The file goes to the phone’s <b>Documents</b> folder. A part you have nothing for yet (no Civitai key, no favorites) is greyed out.</p>
+        <p><span class="ui plain">Config → System Settings → BACK UP</span> lists the parts; tick the ones you want and confirm. The file goes to the phone’s <b>Documents</b> folder. A part you have nothing for yet (no saved logins, no favorites) is greyed out.</p>
         <div class="opts">
-            <dl class="opt"><dt>Civitai API Key</dt><dd>Saved as plain text in the backup, so it starts unticked.</dd></dl>
+            <dl class="opt"><dt>Keys and Logins</dt><dd>Stores the Bridge pairing token, Forge login, Cloudflare credentials, Civitai key and Hugging Face token in plain text. It starts unticked. Keep these backups private.</dd></dl>
             <dl class="opt"><dt>Comfy Templates</dt><dd>Your saved ComfyUI workflows.</dd></dl>
             <dl class="opt"><dt>History Favorites</dt><dd>Your favorite images themselves, with what History keeps about them. Starts unticked, as it can be large.</dd></dl>
             <dl class="opt"><dt>LoRA Data</dt><dd>Settings, names, thumbnails, variants and groups.</dd></dl>
@@ -39,7 +39,7 @@
 <div class="card" data-widget="backup">
     <div class="bk">
         <div class="bk-parts">
-            <label><input type="checkbox" value="civitai"><b>Civitai API Key</b><small>Plain text in the backup</small></label>
+            <label><input type="checkbox" value="keys"><b>Keys and Logins</b><small>Plain text in the backup</small></label>
             <label><input type="checkbox" value="comfy" checked><b>Comfy Templates</b><small>Saved ComfyUI workflows</small></label>
             <label><input type="checkbox" value="favs"><b>History Favorites</b><small>Favorite images</small></label>
             <label><input type="checkbox" value="lora" checked><b>LoRA Data</b><small>Settings, names, thumbnails, variants, groups</small></label>

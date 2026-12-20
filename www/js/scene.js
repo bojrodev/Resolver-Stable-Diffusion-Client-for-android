@@ -584,9 +584,14 @@
     async function request(text, maxTokens, what, n) {
         if (typeof getLlmConfig !== 'function') throw fail('Magic Prompt not linked');
         let { baseUrl, key, model } = getLlmConfig();
-        const own = localStorage.getItem(MODEL_KEY);
-        if (own) model = own;
         if (!baseUrl) throw fail('Magic Prompt not linked');
+        if (!model) {
+            if (!await connectToLlmService({ silent: true })) throw fail('Magic Prompt not linked');
+            ({ baseUrl, key, model } = getLlmConfig());
+        }
+        if (!baseUrl || !model) throw fail('Magic Prompt not linked');
+        const own = $('sceneModelSelect')?.value;
+        if (own) model = own;
         const t0 = Date.now();
         log(`${what}, ${n} image(s), model ${model || 'default'}`);
         const size = SYSTEM.length + text.length;
@@ -596,17 +601,12 @@
         try {
             const headers = { 'Content-Type': 'application/json' };
             if (key) headers['Authorization'] = `Bearer ${key}`;
-            const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-                method: 'POST', headers, signal: ctrl.signal,
-                body: JSON.stringify({ model: model || 'default', temperature: 0.8, max_tokens: maxTokens, stream: false,
-                    // LM Studio: a model it loaded for this goes again after 5 s idle.
-                    ...(unloadAfter() ? { ttl: 5 } : {}),
+            const data = await LlmMemory.chat(baseUrl, model, {
+                headers, signal: ctrl.signal,
+                body: JSON.stringify({ model, temperature: 0.8, max_tokens: maxTokens, stream: false,
                     messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: text }] })
-            });
-            if (!res.ok) throw fail(`Scene model error (HTTP ${res.status})`);
-            const data = await res.json();
-            // Ollama: unloaded now, so Forge has the VRAM for the generation (other servers ignore it).
-            if (unloadAfter()) fetch(`${baseUrl}/api/generate`, { method: 'POST', headers, body: JSON.stringify({ model: model || 'default', keep_alive: 0 }) }).catch(() => {});
+            }, unloadAfter());
+            if (ctrl.signal.aborted) throw fail('Scene request stopped');
             const out = String((data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || data.response || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
             log(`reply in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${out.trim().slice(0, 400)}`);
             let json = null;
@@ -861,35 +861,16 @@
         if (!src || !sel) return;
         const saved = localStorage.getItem(MODEL_KEY) || '';
         sel.innerHTML = '';
-        sel.appendChild(new Option('Same as Magic Prompt', ''));
+        sel.appendChild(new Option('Prompt model', ''));
         Array.from(src.options).forEach(o => { if (o.value) sel.appendChild(new Option(o.value, o.value)); });
-        if (saved && !Array.from(sel.options).some(o => o.value === saved)) sel.appendChild(new Option(saved, saved));
-        sel.value = saved;
+        if (saved && Array.from(sel.options).some(o => o.value === saved)) sel.value = saved;
         if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('sceneModelSelect');
     }
     // Magic Prompt's model list, fetched quietly at launch so the Scene model list is there without a LINK.
-    // A saved model is put in alone as a stand-in (loadLlmSettings(), ui.js) until the server lists them all.
-    let listed = false;
-    async function fetchModels() {
-        const sel = $('llmModelSelect');
-        if (!sel || listed || typeof buildLlmUrl !== 'function') return;
-        if (typeof connectionConfig === 'undefined' || !connectionConfig || !connectionConfig.baseIp) return;
-        try {
-            const url = `${buildLlmUrl()}/v1/models`;
-            const http = typeof CapacitorHttp !== 'undefined' && CapacitorHttp;
-            const res = http ? await http.get({ url, headers: { 'Content-Type': 'application/json' } })
-                : await fetch(url).then(async r => ({ status: r.status, data: await r.json() }));
-            const models = res && res.status < 400 && res.data && Array.isArray(res.data.data) ? res.data.data : null;
-            if (!models || !models.length || listed) return;
-            listed = true;
-            const keep = sel.value;
-            sel.innerHTML = '';
-            models.forEach(m => sel.appendChild(new Option(m.id, m.id)));
-            const last = localStorage.getItem('bojroLastLlmModel') || keep;
-            if (last && models.some(m => m.id === last)) sel.value = last;
-            if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('llmModelSelect');
-            if (typeof updateConnectionStatus === 'function') updateConnectionStatus('llm', 'connected');
-        } catch (e) {}
+    function fetchModels() {
+        if (typeof getLlmConfig !== 'function') return;
+        const { baseUrl, model } = getLlmConfig();
+        if (baseUrl && !model) connectToLlmService({ silent: true });
     }
     // Generate's label from the tap (engine.js): SETTING SCENE... when the model will pick first.
     const wouldSet = () => typeof currentTask !== 'undefined' && currentTask === 'txt' && MODES.includes(currentMode) && active() &&

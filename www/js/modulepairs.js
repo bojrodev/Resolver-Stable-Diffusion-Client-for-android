@@ -272,7 +272,8 @@ window.renderCheckpointManagerList = function() {
     }, { root: list, rootMargin: '300px' });
 
     list.innerHTML = '';
-    if (!items.length) {
+    const anyArch = window.CivitaiTab && CivitaiTab.archived && CivitaiTab.archived('checkpoint').length;
+    if (!items.length && !anyArch) {
         list.innerHTML = `<p class="empty-note" style="padding:20px 0; margin:0;">${query ? 'No checkpoints match your search.' : 'No checkpoints yet. Connect to the server first.'}</p>`;
         return;
     }
@@ -301,6 +302,31 @@ window.renderCheckpointManagerList = function() {
         }
         list.appendChild(row);
     });
+    // Archived ones (civitai.js), as the LoRA list's: not while one of the same file name is on the server.
+    const have = new Set(collectAllKnownCheckpoints().map(c => String(c.filename || c.title).replace(/\\/g, '/').split('/').pop().replace(/\s*\[[0-9a-f]+\]$/i, '').toLowerCase()));
+    const arch = window.CivitaiTab && CivitaiTab.archived ? CivitaiTab.archived('checkpoint').filter(a => !have.has(String(a.rec.filename).toLowerCase()) && (!query || searchMatches(a.name, query))) : [];
+    arch.forEach(a => {
+        const r = a.rec, dl = !!(CivitaiTab.downloading && CivitaiTab.downloading(r.dl));
+        const row = document.createElement('div');
+        row.className = 'lora-item-row lora-archived' + (dl ? ' lora-arch-dl' : '');
+        row.innerHTML = `
+            <img src="${r.thumb || 'icon.png'}" class="lora-item-thumb">
+            <div class="lora-item-info">
+                <div class="lora-item-name">${nameHtmlKeepBrackets(a.name)}</div>
+                <div class="lora-item-meta">${dl ? `<button type="button" class="lora-arch-tag lora-arch-going lora-arch-see" aria-label="Show downloads">DOWNLOADING <span class="arch-pct" data-dl="${escapeHtmlModulePairs(r.dl)}">${CivitaiTab.dlPct(r.dl)}</span><i data-lucide="chevron-right" width="13" height="13"></i></button>` : '<span class="lora-arch-tag">ARCHIVED</span>'}</div>
+            </div>
+            <div class="lora-star-toggle-stack">
+                <button class="lora-btn-action lora-btn-archdel" title="Remove it" aria-label="Remove it"${dl ? ' disabled' : ''}><i data-lucide="trash-2" size="16"></i></button>
+                <button class="lora-btn-action lora-btn-redl" title="Download it again" aria-label="Download it again"${r.url ? '' : ' disabled'}><i data-lucide="download" size="16"></i></button>
+            </div>`;
+        row.onclick = () => { if (typeof Toast !== 'undefined') Toast.show({ text: dl ? 'Downloading on the PC.' : 'Archived. The download button gets it back.', duration: 'short' }); };
+        const see = row.querySelector('.lora-arch-see');
+        if (see) see.onclick = e => { e.stopPropagation(); window.closeCheckpointManager(); CivitaiTab.showDownloads(); };
+        row.querySelector('.lora-btn-redl').onclick = e => { e.stopPropagation(); CivitaiTab.redownload(a.key, 'checkpoint'); };
+        row.querySelector('.lora-btn-archdel').onclick = e => { e.stopPropagation(); CivitaiTab.removeArchived(a.key, 'checkpoint'); };
+        list.appendChild(row);
+    });
+    if (arch.length && window.lucide) lucide.createIcons();
     fitCheckpointListHeight();
 };
 
@@ -425,6 +451,19 @@ window.openCheckpointConfig = function(title) {
     window.updateCheckpointConfigFields();
     document.getElementById('checkpointConfigModal').classList.remove('hidden');
     if (typeof lockBodyScroll === 'function') lockBodyScroll();
+    // FILE ON THE PC (civitai.js; Resolver Bridge).
+    if (window.CivitaiTab && CivitaiTab.fileSection) CivitaiTab.fileSection('checkpoint', checkpointConfigKey(title));
+};
+
+// After a move or a rename from FILE ON THE PC: the open window is for the checkpoint's new title.
+window.checkpointConfigRetitle = function(oldKey, newKey) {
+    if (checkpointConfigKey(checkpointConfigTitle) !== oldKey) return;
+    checkpointConfigTitle = newKey;
+    const { primary, subtitle } = splitCheckpointDisplayName(newKey);
+    document.getElementById('ckptCfgTitle').textContent = primary;
+    const sub = document.getElementById('ckptCfgSubtitle');
+    sub.textContent = subtitle;
+    sub.classList.toggle('hidden', !subtitle);
 };
 
 window.closeCheckpointConfig = function() {

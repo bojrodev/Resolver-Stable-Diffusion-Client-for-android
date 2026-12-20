@@ -157,13 +157,66 @@
     async function findAllStale() {
         const ckpt = window.__ckptCleanup;
         const [loras, checkpoints] = await Promise.all([fetchInstalledNames(), ckpt ? ckpt.fetchInstalledKeys() : null]);
+        // Archived LoRAs: their data is kept for when they're downloaded again.
+        try { Object.values(JSON.parse(localStorage.getItem('bojroLoraArchive')) || {}).forEach(r => { if (r && r.name) { loras.add(String(r.name).toLowerCase()); if (r.alias) loras.add(String(r.alias).toLowerCase()); } }); } catch (e) {}
         clearCachedThumbs(loras);
         const SM = window.StyleManager;
         if (SM && SM.thumbsReady) await SM.thumbsReady;
         const styles = SM ? SM.orphanThumbNames().sort((a, b) => a.localeCompare(b)).map(n => ({ key: n, name: n, kinds: ['thumbnail'] })) : [];
-        return { loras: findStale(loras), checkpoints: ckpt ? ckpt.findStale(checkpoints) : [], styles };
+        return { loras: findStale(loras), checkpoints: ckpt ? ckpt.findStale(checkpoints) : [], styles, adetailer: await staleAdetailer(), wildcards: staleWildcards() };
     }
 
+    // ADetailer models with settings (chip name and toast words, remembered pass settings, hidden) that are no longer on
+    // the PC and not archived.
+    const AD_KEYS = ['bojroCustomAdetailerLabels', 'bojroAdModelSets', 'bojroAdHidden'];
+    async function staleAdetailer() {
+        const on = typeof readAdetailerModelNames === 'function' ? await readAdetailerModelNames() : null;
+        if (!on) return [];
+        const have = new Set(on);
+        try { Object.values(JSON.parse(localStorage.getItem('bojroModelArchive')) || {}).forEach(r => { if (r && r.kind === 'adetailer' && r.filename) have.add(r.filename); }); } catch (e) {}
+        const found = new Map(), add = (m, k) => { if (!m || have.has(m)) return; if (!found.has(m)) found.set(m, new Set()); found.get(m).add(k); };
+        readJson('bojroCustomAdetailerLabels', []).forEach(e => { if (e && e.match && (e.name || e.singular || e.plural)) add(e.match, 'chip name / toast words'); });
+        Object.values(readJson('bojroAdModelSets', {})).forEach(m => Object.keys(m || {}).forEach(k => add(k, 'pass settings')));
+        readJson('bojroAdHidden', []).forEach(m => add(m, 'hidden'));
+        return [...found].sort((x, y) => x[0].localeCompare(y[0])).map(([m, k]) => ({ key: m, name: m, kinds: [...k] }));
+    }
+    function clearAdetailer(models) {
+        if (!models.length) return;
+        const gone = new Set(models);
+        localStorage.setItem('bojroCustomAdetailerLabels', JSON.stringify(readJson('bojroCustomAdetailerLabels', []).filter(e => !(e && gone.has(e.match)))));
+        const sets = readJson('bojroAdModelSets', {});
+        Object.values(sets).forEach(m => { if (m) gone.forEach(k => delete m[k]); });
+        localStorage.setItem('bojroAdModelSets', JSON.stringify(sets));
+        localStorage.setItem('bojroAdHidden', JSON.stringify(readJson('bojroAdHidden', []).filter(m => !gone.has(m))));
+        if (typeof paintAdChipNames === 'function') paintAdChipNames();
+    }
+    // Data kept for wildcards no longer in the library: favorite, recent, import link, Scene optimization's saved answers.
+    const wcKey = n => String(n || '').trim().replace(/\s+/g, '_').toLowerCase();
+    function staleWildcards() {
+        const W = window.Wildcards && Wildcards._parts;
+        if (!W || !W.read) return [];
+        const have = new Set(W.read().map(w => wcKey(w.name))), found = new Map();
+        const add = (name, kind) => { const k = wcKey(name); if (!k || have.has(k)) return; if (!found.has(k)) found.set(k, { name: String(name).replace(/_/g, ' '), kinds: new Set() }); found.get(k).kinds.add(kind); };
+        readJson('bojroWcFavs', []).forEach(n => add(n, 'Favorite'));
+        readJson('bojroWcRecent', []).forEach(n => add(n, 'Recent'));
+        readJson('bojroWcLinks', []).forEach(l => { if (l && l.name) add(l.name, 'Import link'); });
+        readJson('bojroSceneReplay', []).forEach(r => { sceneNames(r).forEach(n => add(n, 'Scene saved answers')); });
+        return [...found].sort((x, y) => x[1].name.localeCompare(y[1].name)).map(([k, v]) => ({ key: k, name: v.name, kinds: [...v.kinds] }));
+    }
+    // The wildcards a saved Scene optimization answer was for (its key's prompt skeleton).
+    function sceneNames(r) {
+        try { const k = JSON.parse(r.k); return [...String(k[2] || '').matchAll(/__([^_][^]*?)__/g)].map(m => m[1].replace(/^[^:]*:/, '').trim()); } catch (e) { return []; }
+    }
+    function clearWildcards(keys) {
+        if (!keys.length) return;
+        const gone = new Set(keys);
+        const keep = n => !gone.has(wcKey(n));
+        localStorage.setItem('bojroWcFavs', JSON.stringify(readJson('bojroWcFavs', []).filter(keep)));
+        localStorage.setItem('bojroWcRecent', JSON.stringify(readJson('bojroWcRecent', []).filter(keep)));
+        localStorage.setItem('bojroWcLinks', JSON.stringify(readJson('bojroWcLinks', []).filter(l => !(l && l.name) || keep(l.name))));
+        localStorage.setItem('bojroSceneReplay', JSON.stringify(readJson('bojroSceneReplay', []).filter(r => sceneNames(r).every(keep))));
+        if (window.Wildcards && Wildcards.render) try { Wildcards.render(); } catch (e) {}
+    }
     function showModal(stale) {
         document.getElementById('loraCleanupModal')?.remove();
         const modal = document.createElement('div');
@@ -179,12 +232,17 @@
             : '';
         const rows = section('LoRAs', stale.loras, s => s.name)
             + section('Checkpoints', stale.checkpoints, s => (typeof splitCheckpointDisplayName === 'function' && splitCheckpointDisplayName(s.name).primary) || s.name)
-            + section('Styles', stale.styles, s => s.name);
-        const counts = [stale.loras.length ? plural(stale.loras.length, 'LoRA') : '', stale.checkpoints.length ? plural(stale.checkpoints.length, 'checkpoint') : ''].filter(Boolean).join(' and ');
-        const models = stale.loras.length + stale.checkpoints.length;
-        const total = models + stale.styles.length;
+            + section('Styles', stale.styles, s => s.name)
+            + section('ADetailer models', stale.adetailer || [], s => s.name)
+            + section('Wildcards', stale.wildcards || [], s => s.name);
+        const ad = (stale.adetailer || []).length;
+        const counts = [stale.loras.length ? plural(stale.loras.length, 'LoRA') : '', stale.checkpoints.length ? plural(stale.checkpoints.length, 'checkpoint') : '', ad ? plural(ad, 'ADetailer model') : ''].filter(Boolean).join(' and ');
+        const models = stale.loras.length + stale.checkpoints.length + ad;
+        const wcs = (stale.wildcards || []).length;
+        const total = models + stale.styles.length + wcs;
         const said = [models ? `${counts} ${models === 1 ? 'is' : 'are'} no longer on the server.` : '',
-            stale.styles.length ? `${plural(stale.styles.length, 'style thumbnail')} ${stale.styles.length === 1 ? 'belongs' : 'belong'} to a style that no longer exists.` : ''].filter(Boolean).join(' ');
+            stale.styles.length ? `${plural(stale.styles.length, 'style thumbnail')} ${stale.styles.length === 1 ? 'belongs' : 'belong'} to a style that no longer exists.` : '',
+            wcs ? `${plural(wcs, 'wildcard')} no longer ${wcs === 1 ? 'exists' : 'exist'}.` : ''].filter(Boolean).join(' ');
         modal.innerHTML = `
             <div class="modal-content" style="max-height:85vh; display:flex; flex-direction:column;">
                 <div class="modal-header">
@@ -194,7 +252,7 @@
                 <div style="font-size:13px; color:var(--text-main); line-height:1.5; margin:0 0 10px;">
                     ${said} Delete ${total === 1 ? 'its' : 'their'} saved data for good?
                 </div>
-                <div id="loraCleanupList" class="col" style="gap:8px; overflow-y:auto; min-height:0; flex:1;">${rows}</div>
+                <div class="scroll-indicator-wrap" style="flex: 1 1 auto; min-height: 0; display: flex;"><div id="loraCleanupList" class="col has-scroll-indicator" style="gap:8px; overflow-y:auto; min-height:0; flex:1;">${rows}</div><div class="scroll-indicator"><div class="scroll-indicator-thumb"></div></div></div>
                 <div class="row" style="gap:10px; margin-top:12px;">
                     <button type="button" class="btn-small" style="flex:1; background:transparent; border:1px solid var(--border-color); color:var(--text-muted);" onclick="closeLoraCleanup()">CANCEL</button>
                     <button type="button" id="loraCleanupDeleteBtn" class="btn-small" style="flex:1; background:#f44336; color:#fff; border:none;" onclick="confirmLoraCleanup()">DELETE DATA</button>
@@ -202,6 +260,8 @@
             </div>`;
         modal._stale = stale;
         document.body.appendChild(modal);
+        // The app's scroll bar, only while the list is longer than the window.
+        if (typeof window.attachScrollIndicator === 'function') window.attachScrollIndicator(document.getElementById('loraCleanupList'));
         if (typeof lockBodyScroll === 'function') lockBodyScroll();
     }
 
@@ -219,7 +279,7 @@
                 await window.appAlert(`${e.message} Nothing was changed.`, { title: 'Cannot compare models' });
                 return;
             }
-            if (stale.loras.length + stale.checkpoints.length + stale.styles.length === 0) {
+            if (stale.loras.length + stale.checkpoints.length + stale.styles.length + (stale.adetailer || []).length + (stale.wildcards || []).length === 0) {
                 if (typeof Toast !== 'undefined') Toast.show({ text: 'Nothing to clean up', duration: 'short' });
                 return;
             }
@@ -253,12 +313,18 @@
             const goneC = fresh.checkpoints.filter(s => shownC.has(s.key));
             const shownS = new Set(modal._stale.styles.map(s => s.key));
             const goneS = fresh.styles.filter(s => shownS.has(s.key));
+            const shownA = new Set((modal._stale.adetailer || []).map(s => s.key));
+            const goneA = (fresh.adetailer || []).filter(s => shownA.has(s.key));
+            clearAdetailer(goneA.map(s => s.key));
+            const shownW = new Set((modal._stale.wildcards || []).map(s => s.key));
+            const goneW = (fresh.wildcards || []).filter(s => shownW.has(s.key));
+            clearWildcards(goneW.map(s => s.key));
             clearData(goneL.map(s => s.key));
             if (window.__ckptCleanup) window.__ckptCleanup.clearData(goneC);
             if (window.StyleManager) await window.StyleManager.removeThumbs(goneS.map(s => s.key));
             closeModal();
             if (typeof Toast !== 'undefined') {
-                const parts = [goneL.length ? plural(goneL.length, 'LoRA') : '', goneC.length ? plural(goneC.length, 'checkpoint') : '', goneS.length ? plural(goneS.length, 'style thumbnail') : ''].filter(Boolean).join(' and ');
+                const parts = [goneL.length ? plural(goneL.length, 'LoRA') : '', goneC.length ? plural(goneC.length, 'checkpoint') : '', goneA.length ? plural(goneA.length, 'ADetailer model') : '', goneW.length ? plural(goneW.length, 'wildcard') : '', goneS.length ? plural(goneS.length, 'style thumbnail') : ''].filter(Boolean).join(' and ');
                 Toast.show({ text: `Cleared custom data for ${parts || 'nothing'}`, duration: 'long' });
             }
         } finally {
@@ -267,5 +333,5 @@
     };
 
     // Exposed for the checks in this repo's test runs; not used by the UI.
-    window.__loraCleanup = { findStale, clearData, collectCustomData, fetchInstalledNames };
+    window.__loraCleanup = { findStale, clearData, collectCustomData, fetchInstalledNames, staleAdetailer, clearAdetailer, staleWildcards, clearWildcards };
 })();

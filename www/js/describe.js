@@ -96,9 +96,8 @@
         const saved = localStorage.getItem('bojroDescribeModel') || sel.value || src.value;
         sel.innerHTML = '';
         Array.from(src.options).forEach(o => { if (o.value) sel.appendChild(new Option(o.value, o.value)); });
-        if (saved && !Array.from(sel.options).some(o => o.value === saved)) sel.appendChild(new Option(saved, saved));
         if (!sel.options.length) sel.appendChild(new Option('Connect first...', ''));
-        sel.value = saved || sel.options[0].value;
+        sel.value = Array.from(sel.options).some(o => o.value === saved) ? saved : src.value;
         if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('descModelSelect');
     }
     function saveModel() {
@@ -134,8 +133,8 @@
         if (!image) { pick(); return; }
         let { baseUrl, key } = getLlmConfig();
         let model = $('descModelSelect').value;
-        if (!model) {
-            if (typeof connectToLlmService === 'function') await connectToLlmService();
+        if (!model || !getLlmConfig().model) {
+            if (!await connectToLlmService()) return;
             syncModels();
             ({ baseUrl, key } = getLlmConfig());
             model = $('descModelSelect').value;
@@ -151,8 +150,7 @@
             if (await canSee(baseUrl, model, headers) === false) { warn(model); return; }
             const pic = await shrink(image, 1024, 0.9);
             const s = style();
-            const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-                method: 'POST',
+            const data = await LlmMemory.chat(baseUrl, model, {
                 headers: { ...headers, 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     model,
@@ -162,12 +160,6 @@
                     stream: false
                 })
             });
-            if (!res.ok) {
-                const body = await res.text().catch(() => '');
-                if (/image|vision|multimodal|modalit/i.test(body)) { warn(model); return; }
-                throw new Error(`HTTP ${res.status}`);
-            }
-            const data = await res.json();
             let text = data.choices?.[0]?.message?.content ?? data.response ?? '';
             text = String(text).replace(/<think>[\s\S]*?<\/think>/g, '').trim();
             if (s === 'tags') text = text.split(/[,\n]+/).map(t => t.trim().replace(/\.$/, '')).filter(Boolean).join(', ');
@@ -175,6 +167,7 @@
             paintClear();
             if (text) await addRecent(text, s);
         } catch (e) {
+            if (/image|vision|multimodal|modalit/i.test(e.detail || '')) { warn(model); return; }
             await window.appAlert('Describe failed: ' + (e.message || e), { title: 'Describe Failed', danger: true });
         } finally {
             btn.disabled = false;
@@ -232,7 +225,7 @@
         if (src) new MutationObserver(syncModels).observe(src, { childList: true });
     }
 
-    window.Describe = { setTab, setStyle, pick, picked, useLast, describe, use, clear, clearRecent, saveModel, toggleSettings: () => $('descSettingsBox').classList.toggle('hidden') };
+    window.Describe = { setTab, setStyle, pick, picked, useLast, describe, use, clear, clearRecent, saveModel, toggleSettings: () => LlmMemory.toggleSettings('descSettingsBox') };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
 })();

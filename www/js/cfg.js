@@ -371,7 +371,13 @@ window.saveConfiguration = function(showToast = false) {
     saveConnectionConfig();
     
     // Update Global HOST
+    const previousHost = HOST;
     HOST = buildWebUIUrl();
+    if (previousHost !== HOST && window.ForgeAuth) {
+        ForgeAuth.update(null);
+        ForgeAuth.paint();
+        window.ForgeSys?._forget();
+    }
     localStorage.setItem('bojroHostIp', HOST);
     
     // Comfy is Local Only now, or empty if remote
@@ -399,7 +405,7 @@ const RESET_KEYS = [
     'bojroAutoDeleteWarning', 'bojroAutoSave', 'bojroGenerationPollingRate', 'bojroBackgroundPollingRate',
     'bojroKeepSourceSeed', 'bojroProgressBridgeEnabled', 'bojroShowBatchGrids', 'bojroLimitBatchGrid',
     'bojroLivePreviewMobileDataAllowed', 'bojroLpMethod', 'bojroLpMethodMobile', 'bojroLpEveryN', 'bojroLpBorder',
-    'bojroVramProfile', 'bojroConfirmClearVram', 'bojroDockStyle', 'bojroOneArtstyle',
+    'bojroVramProfile', 'bojroConfirmClearVram', 'bojroDockStyle', 'bojroOneArtstyle', 'bojroShowCivitai', 'bojroCivPanel', 'bojroCivDelPerm', 'bojroCivSaveAs', 'bojroDelOriginals',
     // Models
     'bojroShowAdetailer', 'bojroShowAdetailerOther', 'bojroShowAdetailerSdxlAnima', 'bojroAdetailerControlNet',
     'bojroShowControlnet', 'bojroShowControlnetOther', 'bojroShowControlnetSdxlAnima', 'bojroShowExtraAdetailerPasses',
@@ -411,6 +417,7 @@ const RESET_KEYS = [
     // View, and prompts shown once (battery optimisation, update notices, a skipped update)
     'bojroLoraViewMode', 'bojroStyleSearchPrompts', 'bojroAnalyzerStickyBar', 'bojroBatteryOpt', 'bojroUpdateNoticesOff', 'bojro_skip_version',
     'bojroMpPrompt', 'bojroMpDescribe', 'bojroMpWcGen', 'bojroMpScene', 'bojroSceneOn', 'bojroSceneModel', 'bojroSceneUnload',
+    'bojroLlmUnloadAfter', 'bojroLlmUnloadBefore', 'bojroLlmPendingUnload',
     'bojroSceneRecolor', 'bojroSceneRecolorBg', 'bojroSceneDrop', 'bojroSceneNeg',
 ];
 // Which Config and tab sections are open.
@@ -600,7 +607,7 @@ document.addEventListener('input', e => {
     });
 })();
 function applyAutoGrowPromptBoxes() {
-    autoGrowOn = localStorage.getItem('bojroAutoGrowPrompt') !== 'false';
+    autoGrowOn = localStorage.getItem('bojroAutoGrowPrompt') === 'true';
     const sw = document.getElementById('cfgAutoGrowSwitch');
     if (sw) sw.checked = autoGrowOn;
     refitPromptBoxes();
@@ -802,69 +809,81 @@ window.backupAppSettings = async function() {
 }
 
 // Test connection functions
-window.connectToLlmService = async function() {
-    if (!connectionConfig.baseIp) {
-        await window.appAlert('Please configure your connection settings first');
-        switchTab('cfg');
-        return;
-    }
-    
-    const btn = document.getElementById('llmLinkBtn');
-    
-    updateConnectionStatus('llm', 'connecting');
-    
-    try {
-        const url = buildLlmUrl();
-        
-        if (!CapacitorHttp) {
-            throw new Error("Native HTTP Plugin not loaded!");
-        }
-        
-        const response = await CapacitorHttp.get({
-            url: `${url}/v1/models`,
-            headers: {
-                'Content-Type': 'application/json'
-            }
-        });
-        
-        if (response.status >= 400) throw new Error(`HTTP ${response.status}`);
-        
-        const data = response.data;
-        if (data.data && Array.isArray(data.data)) {
-            const select = document.getElementById('llmModelSelect');
-            select.innerHTML = "";
-            data.data.forEach(m => {
-                select.appendChild(new Option(m.id, m.id));
-            });
-
-            const lastModel = localStorage.getItem('bojroLastLlmModel');
-            if (lastModel && Array.from(select.options).some(o => o.value === lastModel)) {
-                select.value = lastModel;
-            }
-            if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('llmModelSelect');
-            
-            // Update LLM settings for backward compatibility
-            llmSettings.baseUrl = url;
-            localStorage.setItem('bojroLlmConfig', JSON.stringify(llmSettings));
-            
-            updateConnectionStatus('llm', 'connected');
-            
-            if (Toast) Toast.show({
-                text: `Found ${data.data.length} models`,
-                duration: 'short'
-            });
-        } else {
-            throw new Error("Invalid model format");
-        }
-    } catch (e) {
-        updateConnectionStatus('llm', 'disconnected');
-        await window.appAlert("Link Error: " + (e.message || JSON.stringify(e)), { title: 'Link Error', danger: true });
-    }
+// Prompt, Describe, wildcards and Scene share the same selector. Only publish a list
+// if it still belongs to the current PC, even when discovery finishes out of order.
+let llmDiscovery = null;
+async function discoverLlmModels(request, key) {
+    const baseUrl = request.url;
+    const headers = key ? { Authorization: 'Bearer ' + key } : {};
+    const response = await CapacitorHttp.get({
+        url: baseUrl + '/v1/models', headers, connectTimeout: 6000, readTimeout: 15000, disableRedirects: true
+    });
+    if (response.status < 200 || response.status >= 300) throw new Error('HTTP ' + response.status);
+    const models = response.data?.data;
+    if (!Array.isArray(models)) throw new Error('Invalid model list');
+    const ids = models.filter(m => typeof m?.id === 'string' && m.id.trim() &&
+        !/embed|rerank/i.test(m.type || '') && !/(^|[-_/.])(embed(ding[s]?)?|rerank(er)?)([-_/.]|$)/i.test(m.id)).map(m => m.id);
+    if (!ids.length) throw new Error('No chat models found on this server.');
+    if (buildLlmUrl() !== baseUrl || llmDiscovery !== request) return false;
+    const select = document.getElementById('llmModelSelect');
+    const last = localStorage.getItem('bojroLastLlmModel') || llmSettings.model;
+    select.replaceChildren(...ids.map(id => new Option(id, id)));
+    if (ids.includes(last)) select.value = last;
+    // An automatic scan may select the first available model without user input.
+    if (select.dataset.server !== baseUrl || select.dataset.chosen !== select.value) delete select.dataset.chosen;
+    if (select.value === last && localStorage.getItem('bojroLastLlmServer') === baseUrl) select.dataset.chosen = last;
+    select.dataset.server = baseUrl;
+    if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('llmModelSelect');
+    updateConnectionStatus('llm', 'connected');
+    return true;
 }
+
+window.connectToLlmService = async function({ silent = false } = {}) {
+    const { baseUrl, key } = getLlmConfig();
+    if (!baseUrl) {
+        if (!silent) await window.appAlert('Set a local PC address and LLM port in Connection first.');
+        return false;
+    }
+    if (llmDiscovery?.url !== baseUrl) {
+        updateConnectionStatus('llm', 'connecting');
+        const request = { url: baseUrl };
+        llmDiscovery = request;
+        request.promise = discoverLlmModels(request, key).finally(() => {
+            if (llmDiscovery === request) llmDiscovery = null;
+        });
+    }
+    const request = llmDiscovery;
+    try {
+        const linked = await request.promise;
+        if (linked && !silent) {
+            const select = document.getElementById('llmModelSelect');
+            if (select.dataset.server === baseUrl) select.dataset.chosen = select.value;
+        }
+        if (linked && !silent && !request.notified && Toast) {
+            request.notified = true;
+            Toast.show({ text: 'LLM connected', duration: 'short' });
+        }
+        return linked;
+    } catch (e) {
+        if (baseUrl === buildLlmUrl()) {
+            updateConnectionStatus('llm', 'disconnected');
+            if (!silent && !request.notified) {
+                request.notified = true;
+                await window.appAlert(e.message || 'Connection failed', { title: 'Link Error', danger: true });
+            }
+        }
+        return false;
+    }
+};
 
 window.saveLastLlmModel = function() {
     const select = document.getElementById('llmModelSelect');
-    if (select && select.value) localStorage.setItem('bojroLastLlmModel', select.value);
+    if (select && select.value) {
+        select.dataset.chosen = select.value;
+        localStorage.setItem('bojroLastLlmModel', select.value);
+        localStorage.setItem('bojroLastLlmServer', select.dataset.server || '');
+    }
+    updateLlmButtonState();
 }
 
 // Initialize configuration on page load
@@ -959,8 +978,8 @@ window.toggleProgressBridge = async function() {
     const isChecked = document.getElementById('cfgProgressBridgeSwitch').checked;
     if (isChecked) {
         const confirmed = await window.appConfirm(
-            "Enable real ADetailer/upscale progress? Requires the forge-neo-progress-bridge extension installed on your Forge Neo server.",
-            { title: 'Progress Bridge', okText: 'ENABLE', link: { text: 'forge-neo-progress-bridge', url: 'https://github.com/Bungles/forge-neo-progress-bridge' } }
+            "Enable ADetailer and upscale progress? Works with Resolver Bridge or the original Progress Bridge on Forge Neo.",
+            { title: 'Progress Bridge', okText: 'ENABLE', link: { text: 'Resolver Bridge', url: BRIDGE_SETUP_URL } }
         );
         if (confirmed) {
             localStorage.setItem('bojroProgressBridgeEnabled', 'true');
@@ -1102,7 +1121,7 @@ window.updateExtraAdetailerPassesToggleState = function() {
     const anyAdetailerVisible = ShowFor.any('adetailer');
     if (sw) {
         sw.disabled = !anyAdetailerVisible;
-        if (!anyAdetailerVisible && sw.checked) {
+        if (!anyAdetailerVisible && sw.checked && !window.ForgeSys?.extOff('adetailer')) {
             sw.checked = false;
             if (typeof toggleExtraAdetailerPasses === 'function') toggleExtraAdetailerPasses();
         }
@@ -1137,13 +1156,109 @@ window.toggleAdetailerControlNet = function() {
 function getCustomAdetailerLabels() {
     try {
         const raw = localStorage.getItem('bojroCustomAdetailerLabels');
-        return raw ? JSON.parse(raw) : [];
+        const arr = raw ? JSON.parse(raw) : [];
+        // Toast words are lower case: ones saved before are made so.
+        let changed = false;
+        arr.forEach(e => ['singular', 'plural'].forEach(f => { if (e && typeof e[f] === 'string' && e[f] !== e[f].toLowerCase()) { e[f] = e[f].toLowerCase(); changed = true; } }));
+        if (changed) localStorage.setItem('bojroCustomAdetailerLabels', JSON.stringify(arr));
+        return arr;
     } catch (e) { return []; }
 }
 function setCustomAdetailerLabels(arr) {
     localStorage.setItem('bojroCustomAdetailerLabels', JSON.stringify(arr));
 }
 
+// ---- ADetailer models on the PC ----
+const AD_HIDDEN_KEY = 'bojroAdHidden';
+function adHiddenModels() { try { return new Set(JSON.parse(localStorage.getItem(AD_HIDDEN_KEY)) || []); } catch (e) { return new Set(); } }
+// The models on the PC: as Forge listed them, or (not asked yet) the built-in list the menus start with.
+function adModelsOnPc() {
+    if (Array.isArray(window.adInstalledModels) && window.adInstalledModels.length) return window.adInstalledModels.slice();
+    const s = window.AdLazy ? AdLazy.peek('xl_adetailer_1_model') : document.getElementById('xl_adetailer_1_model');
+    if (!s) return [];
+    if (!s._builtIn) s._builtIn = Array.from(s.options).map(o => o.value).filter(Boolean);
+    return s._builtIn.slice();
+}
+// Every Detection Model menu: the models on the PC less the hidden ones (a pass's own model stays). Returns the count.
+function fillAdetailerModelMenus() {
+    return window.AdLazy ? AdLazy.quiet(fillAdetailerModelMenus0) : fillAdetailerModelMenus0();
+}
+function fillAdetailerModelMenus0() {
+    const all = adModelsOnPc(), hidden = adHiddenModels(), shown = adMenuNames();
+    let n = 0;
+    ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(mode => {
+        [1, 2, 3, 4, 5, 6, 7, 8].forEach(slot => {
+            const el = document.getElementById(`${mode}_adetailer_${slot}_model`);
+            if (!el) return;
+            const on = document.getElementById(`${mode}_adetailer_${slot}_enable`);
+            const saved = localStorage.getItem(`bojro_${mode}_adetailer_${slot}_model`) || (on && on.checked ? el.value : '');
+            el.innerHTML = '';
+            all.filter(m => !hidden.has(m) || m === saved).forEach(name => el.appendChild(new Option(shown.get(name) || name, name)));
+            if (saved && Array.from(el.options).some(o => o.value === saved)) el.value = saved;
+            n++;
+        });
+    });
+    if (typeof paintAdChipNames === 'function') paintAdChipNames();
+    if (typeof refreshAllModelPickerTriggers === 'function') refreshAllModelPickerTriggers();
+    return n;
+}
+window.fillAdetailerModelMenus = fillAdetailerModelMenus;
+window.toggleAdModelShown = function(model, on) {
+    const h = adHiddenModels();
+    if (on) h.delete(model); else h.add(model);
+    localStorage.setItem(AD_HIDDEN_KEY, JSON.stringify([...h]));
+    const row = [...document.querySelectorAll('#adetailerLabelsList .adm-row')].find(r => r.dataset.m === model);
+    if (row) row.classList.toggle('off', !on);
+    fillAdetailerModelMenus();
+};
+const adShownName = m => String(m).replace(/\.(pt|pth|safetensors)$/i, '');
+const adEntryIndex = (entries, model) => entries.findIndex(e => e && e.match === model);
+const adHasSettings = e => !!(e && (e.name || e.singular || e.plural || e.display));
+const adSub = e => (e && (e.name || e.singular || e.plural) ? [String(e.name || '').toUpperCase(), [e.singular, e.plural].filter(Boolean).join(' / ')].filter(Boolean).join(' · ') : 'Default settings');
+// A model's display name (ADetailer Model Settings), for the Detection Model menus; the file name when it has none.
+function adMenuNames() { const m = new Map(); getCustomAdetailerLabels().forEach(e => { if (e && e.match && String(e.display || '').trim()) m.set(e.match, String(e.display).trim()); }); return m; }
+const adListName = (model, e) => (e && String(e.display || '').trim()) || adShownName(model);
+const adListSub = (model, e) => (e && String(e.display || '').trim() ? `${adShownName(model)} · ${adSub(e)}` : adSub(e));
+// A model file renamed or moved on the PC (civitai.js): what the app keeps by its name follows (the pass settings each
+// tab remembers are kept under the name; values elsewhere are swapped by moveNamed()).
+window.moveAdModelData = function(a, b) {
+    let sets = {};
+    try { sets = JSON.parse(localStorage.getItem('bojroAdModelSets')) || {}; } catch (e) { return; }
+    let moved = false;
+    Object.values(sets).forEach(m => { if (m && m[a] && !m[b]) { m[b] = m[a]; delete m[a]; moved = true; } });
+    if (moved) try { localStorage.setItem('bojroAdModelSets', JSON.stringify(sets)); } catch (e) { }
+};
+const adOpenRows = new Set();
+// One field of a model's row (its entry made on first use).
+window.adModelInput = function(model, field, input) {
+    const entries = getCustomAdetailerLabels();
+    let i = adEntryIndex(entries, model);
+    if (i < 0) { entries.push({ match: model, name: '', singular: '', plural: '' }); setCustomAdetailerLabels(entries); i = entries.length - 1; }
+    if (field === 'name') updateAdChipName(i, input);
+    else if (field === 'display') { entries[i].display = input.value.slice(0, 60); setCustomAdetailerLabels(entries); clearTimeout(window.adMenuNamesT); window.adMenuNamesT = setTimeout(fillAdetailerModelMenus, 300); }
+    else { entries[i][field] = input.value.toLowerCase(); setCustomAdetailerLabels(entries); }
+    const e = getCustomAdetailerLabels()[i], row = input.closest('.adm-row');
+    if (row) {
+        row.querySelector('.adm-name b').textContent = adListName(model, e);
+        row.querySelector('.adm-name span').textContent = adListSub(model, e);
+        row.querySelector('.ad-label-preview').textContent = adetailerLabelPreview(e);
+        row.querySelector('.adm-bin').classList.toggle('adm-dim', !adHasSettings(e));
+    }
+};
+window.clearAdModelSettings = async function(model) {
+    const entries = getCustomAdetailerLabels(), i = adEntryIndex(entries, model);
+    let sets = {};
+    try { sets = JSON.parse(localStorage.getItem('bojroAdModelSets')) || {}; } catch (e) { }
+    const inSets = Object.values(sets).some(m => m && m[model]);
+    if (!adHasSettings(entries[i]) && !inSets) return;
+    const ok = await window.appConfirm(`Its display name, chip name, toast words and the pass settings each tab remembers for it go.`, { title: `Clear ${adShownName(model)}'s Settings?`, okText: 'CLEAR', danger: true });
+    if (!ok) return;
+    if (i >= 0) { entries.splice(i, 1); setCustomAdetailerLabels(entries); }
+    Object.values(sets).forEach(m => { if (m) delete m[model]; });
+    localStorage.setItem('bojroAdModelSets', JSON.stringify(sets));
+    renderAdetailerLabelsList();
+    paintAdChipNames();
+};
 window.openAdetailerLabelsModal = function() {
     renderAdetailerLabelsList();
     document.getElementById('adetailerLabelsModal').classList.remove('hidden');
@@ -1152,82 +1267,68 @@ window.closeAdetailerLabelsModal = function() {
     document.getElementById('adetailerLabelsModal').classList.add('hidden');
 }
 
-// Reuses the installed-model list fetchAdetailerModels() (network.js) put on the detection-model selects.
-function getInstalledAdetailerModelNames() {
-    const source = document.getElementById('xl_adetailer_1_model');
-    if (!source) return [];
-    return Array.from(source.options).map(o => o.value).filter(Boolean);
-}
-
 function renderAdetailerLabelsList() {
     const list = document.getElementById('adetailerLabelsList');
     if (!list) return;
-    const entries = getCustomAdetailerLabels();
-    const installedModels = getInstalledAdetailerModelNames();
-    list.innerHTML = '';
-    entries.forEach((entry, i) => {
+    const entries = getCustomAdetailerLabels(), hidden = adHiddenModels();
+    let sets = {};
+    try { sets = JSON.parse(localStorage.getItem('bojroAdModelSets')) || {}; } catch (e) { }
+    const shownAs = m => adListName(m, entries[adEntryIndex(entries, m)]);
+    const models = adModelsOnPc().sort((x, y) => shownAs(x).localeCompare(shownAs(y), undefined, { sensitivity: 'base', numeric: true }));
+    const w = adChipWidth();
+    list.innerHTML = models.length ? '' : '<div class="empty-note">No detection models found on the PC.</div>';
+    models.forEach(model => {
+        const e = entries[adEntryIndex(entries, model)] || { match: model, name: '', singular: '', plural: '' };
+        const open = adOpenRows.has(model), on = !hidden.has(model);
+        const any = adHasSettings(e) || Object.values(sets).some(m => m && m[model]);
         const row = document.createElement('div');
-        row.className = 'ad-label-card';
-        // A saved value missing from the installed list is kept as its own option so opening this never changes it.
-        const options = [...installedModels];
-        if (entry.match && !options.includes(entry.match)) options.unshift(entry.match);
-        // No placeholder option: the styled picker would list it as a real choice.
-        const optionsHtml = options.map(m => `<option value="${escapeHtmlAttr(m)}"${m === entry.match ? ' selected' : ''}>${escapeHtml(m)}</option>`).join('');
-        // A hidden <select> plus a styled trigger button (data-kind="detection-model"), as the Detection Model select. Each row's select id embeds the row index so its trigger's data-target is right; ids are recreated on every re-render.
-        const selectId = `adetailerLabelMatch_${i}`;
+        row.className = `ad-label-card adm-row${on ? '' : ' off'}${open ? ' open' : ''}`;
+        row.dataset.m = model;
+        const q = JSON.stringify(model).replace(/"/g, '&quot;');
         row.innerHTML = `
-            <div class="row" style="gap:6px; align-items:center;">
-                <select id="${selectId}" style="flex:1;" onchange="updateAdetailerLabelField(${i}, 'match', this.value)">${optionsHtml}</select>
-                <button type="button" class="model-picker-trigger hidden" data-target="${selectId}" data-kind="detection-model" data-modal-title="Select Detection Model" onclick="openModelPicker(this)">
-                    <span class="model-picker-trigger-primary"></span>
-                    <span class="model-picker-trigger-subtitle hidden"></span>
-                </button>
-                <button class="card-btn card-btn-delete" title="Remove" onclick="removeAdetailerLabelRow(${i})"><i data-lucide="trash-2" width="16" height="16"></i></button>
+            <div class="adm-head">
+                <i data-lucide="${open ? 'chevron-down' : 'chevron-right'}" width="18" height="18" class="adm-chev"></i>
+                <div class="adm-name"><b></b><span></span></div>
+                <button class="card-btn card-btn-delete adm-bin${any ? '' : ' adm-dim'}" title="Clear its settings" aria-label="Clear its settings" onclick="event.stopPropagation(); clearAdModelSettings(${q})"><i data-lucide="trash-2" width="16" height="16"></i></button>
+                <input type="checkbox" class="bojro-switch" aria-label="Show in the Detection Model menus" ${on ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleAdModelShown(${q}, this.checked)">
             </div>
-            <div class="col"><label>Chip name</label>
-                <div class="row" style="gap:8px; align-items:stretch;">
-                    <input type="text" class="ad-chip-name-input" value="${escapeHtmlAttr(entry.name || '')}" autocomplete="off" spellcheck="false" style="text-transform:uppercase; flex:1; min-width:0;" oninput="updateAdChipName(${i}, this)">
-                    <div class="ad-pass-chip active ad-chip-preview"><span class="ad-pass-num">${i + 1}</span><input type="checkbox" checked tabindex="-1" onclick="return false"><span class="ad-pass-name"></span></div>
+            <div class="adm-body${open ? '' : ' hidden'}">
+                <div class="col"><label>Display name</label>
+                    <input type="text" class="adm-display" value="${escapeHtmlAttr(e.display || '')}" placeholder="${escapeHtmlAttr(adShownName(model))}" maxlength="60" autocomplete="off" spellcheck="false" oninput="adModelInput(${q}, 'display', this)">
                 </div>
-            </div>
-            <div class="row" style="gap:10px;">
-                <div class="col"><label>Singular</label><input type="text" placeholder="face" value="${escapeHtmlAttr(entry.singular || '')}" oninput="updateAdetailerLabelField(${i}, 'singular', this.value)"></div>
-                <div class="col"><label>Plural</label><input type="text" placeholder="faces" value="${escapeHtmlAttr(entry.plural || '')}" oninput="updateAdetailerLabelField(${i}, 'plural', this.value)"></div>
-            </div>
-            <div class="ad-label-preview"></div>
-        `;
-        row.querySelector('.ad-label-preview').textContent = adetailerLabelPreview(entry);
-        row.querySelector('.ad-chip-preview .ad-pass-name').textContent = entry.name || '';
+                <div class="col"><label>Chip name</label>
+                    <div class="row" style="gap:8px; align-items:stretch;">
+                        <input type="text" class="ad-chip-name-input" value="${escapeHtmlAttr(e.name || '')}" autocomplete="off" spellcheck="false" style="text-transform:uppercase; flex:1; min-width:0;" oninput="adModelInput(${q}, 'name', this)">
+                        <div class="ad-pass-chip active ad-chip-preview"><span class="ad-pass-num">1</span><input type="checkbox" checked tabindex="-1" onclick="return false"><span class="ad-pass-name"></span></div>
+                    </div>
+                </div>
+                <div class="row" style="gap:10px;">
+                    <div class="col"><label>Singular</label><input type="text" placeholder="face" value="${escapeHtmlAttr(e.singular || '')}" style="text-transform:lowercase;" autocapitalize="none" oninput="adModelInput(${q}, 'singular', this)"></div>
+                    <div class="col"><label>Plural</label><input type="text" placeholder="faces" value="${escapeHtmlAttr(e.plural || '')}" style="text-transform:lowercase;" autocapitalize="none" oninput="adModelInput(${q}, 'plural', this)"></div>
+                </div>
+                <div class="ad-label-preview"></div>
+            </div>`;
+        row.querySelector('.adm-name b').textContent = adListName(model, e);
+        row.querySelector('.adm-name span').textContent = adListSub(model, e);
+        row.querySelector('.ad-label-preview').textContent = adetailerLabelPreview(e);
+        row.querySelector('.ad-chip-preview .ad-pass-name').textContent = e.name || '';
+        row.querySelector('.ad-chip-preview').style.width = `${w}px`;
+        row.querySelector('.adm-head').onclick = () => {
+            if (adOpenRows.has(model)) adOpenRows.delete(model); else adOpenRows.add(model);
+            const o = adOpenRows.has(model);
+            row.classList.toggle('open', o);
+            row.querySelector('.adm-body').classList.toggle('hidden', !o);
+            row.querySelector('.adm-chev').outerHTML = `<i data-lucide="${o ? 'chevron-down' : 'chevron-right'}" width="18" height="18" class="adm-chev"></i>`;
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        };
         list.appendChild(row);
     });
     const sw = document.getElementById('adChipNamesSwitch');
     if (sw) sw.checked = adChipNamesOn();
-    const w = adChipWidth();
-    list.querySelectorAll('.ad-chip-preview').forEach(c => { c.style.width = `${w}px`; });
     if (typeof lucide !== 'undefined') lucide.createIcons();
-    // Re-runs initModelPickers() (safe to repeat) for the triggers just created.
-    if (typeof initModelPickers === 'function') initModelPickers();
 }
 
-window.addAdetailerLabelRow = function() {
-    const entries = getCustomAdetailerLabels();
-    entries.push({ match: '', singular: '', plural: '' });
-    setCustomAdetailerLabels(entries);
-    renderAdetailerLabelsList();
-    // The new row, at the bottom, scrolled into view.
-    const list = document.getElementById('adetailerLabelsList');
-    if (list) list.scrollTop = list.scrollHeight;
-}
-
-window.removeAdetailerLabelRow = function(index) {
-    const entries = getCustomAdetailerLabels();
-    entries.splice(index, 1);
-    setCustomAdetailerLabels(entries);
-    renderAdetailerLabelsList();
-    paintAdChipNames();
-}
-
-// ---- Chip names (item 9) ----
+// ---- Chip names ----
 const AD_CHIP_NAMES_KEY = 'bojroAdChipNames';
 function adChipNamesOn() { return localStorage.getItem(AD_CHIP_NAMES_KEY) !== 'false'; }
 window.toggleAdChipNames = function(on) {
@@ -1503,3 +1604,6 @@ function checkGalleryColumns() {
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 })();
+
+// Config > History & Results > Delete originals on the PC.
+document.addEventListener('DOMContentLoaded', () => { const sw = document.getElementById('cfgDelOriginalsSwitch'); if (sw) sw.checked = localStorage.getItem('bojroDelOriginals') === 'true'; });

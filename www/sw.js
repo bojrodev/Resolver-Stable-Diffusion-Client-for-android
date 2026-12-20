@@ -1,4 +1,4 @@
-const CACHE_NAME = 'resolver-v2.0'; // Updated version to force a refresh
+const CACHE_NAME = 'resolver-v3.3'; // Updated version to force a refresh
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   
   // Exclude API calls or data URIs
-  if (url.pathname.includes('/sdapi/') || url.protocol === 'data:') {
+  if (['/sdapi/', '/resolver-bridge/', '/forge-neo-progress-bridge/'].some(path => url.pathname.includes(path)) || url.protocol === 'data:') {
     return; 
   }
 

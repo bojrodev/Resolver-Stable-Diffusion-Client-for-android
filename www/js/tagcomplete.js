@@ -28,7 +28,8 @@
     let bar = null, box = null, term = null, timer = 0;
 
     const installed = () => localStorage.getItem('bojroTacInstalled') === 'true';
-    const enabled = () => installed() && localStorage.getItem('bojroTagComplete') === 'true';
+    const offInForge = () => !!(window.ForgeSys && ForgeSys.extOff && ForgeSys.extOff('tagcomplete'));
+    const enabled = () => installed() && !offInForge() && localStorage.getItem('bojroTagComplete') === 'true';
     const EXT_URL = 'https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo';
     // Off by default; users the extension was already found for (when it was on by default) keep it on.
     if (localStorage.getItem('bojroTagComplete') === null) localStorage.setItem('bojroTagComplete', installed() ? 'true' : 'false');
@@ -431,7 +432,7 @@
     async function toggle() {
         const sw = document.getElementById('cfgTagCompleteSwitch');
         if (sw.checked) {
-            const ok = await window.appConfirm(
+            const ok = await (window.ForgeSys ? ForgeSys.askExt : (k, t, o) => window.appConfirm(t, o))('tagcomplete',
                 "Enable tag autocomplete? Requires the TagComplete Neo extension installed on your Forge Neo server.",
                 { title: 'Tag Autocomplete', okText: 'ENABLE', link: { text: 'sd-webui-tagcomplete-neo', url: EXT_URL } }
             );

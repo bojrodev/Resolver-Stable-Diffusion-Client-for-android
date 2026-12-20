@@ -1705,7 +1705,8 @@ window.clearMask = function() {
     }
 };
 
-// Horizontal swipe steps through the Inpaint modes and the Generate model tabs, like tapping the next chip.
+// Horizontal swipe steps through the Inpaint modes and the Generate model tabs, like tapping the next chip; in the Civitai
+// tab, Civitai > Hugging Face > ON THE PC > DOWNLOADS (civitai.js swipeTarget).
 (function () {
     const INP_ORDER = ['inpaint', 'img2img', 'upscale'];
     const GEN_ORDER = ['xl', 'anima', 'qwen', 'flux', 'krea'];
@@ -1717,8 +1718,12 @@ window.clearMask = function() {
     // Sliders, tab headers, the painting canvas and scrollable areas keep their touches.
     function ignoresSwipe(el, view) {
         if (view.id === 'view-inp' && typeof isComfyMaskingMode !== 'undefined' && isComfyMaskingMode) return true;
-        if (bodyScrollLockCount > 0 || [...document.querySelectorAll('.modal:not(.hidden)')].some(m => m.getClientRects().length)) return true;
-        if (el.closest(IGNORED)) return true;
+        // A window that swipes (Magic Prompt): only another window over it stops it.
+        const win = view.classList.contains('modal');
+        if (win ? [...document.querySelectorAll('.modal:not(.hidden)')].some(m => m !== view && m.getClientRects().length && (Number(getComputedStyle(m).zIndex) || 0) >= (Number(getComputedStyle(view).zIndex) || 0))
+            : bodyScrollLockCount > 0 || [...document.querySelectorAll('.modal:not(.hidden)')].some(m => m.getClientRects().length)) return true;
+        const out = el.closest(IGNORED);
+        if (out && !(win && out === view)) return true;
         const sel = window.getSelection && window.getSelection();
         if (sel && !sel.isCollapsed && sel.toString()) return true;
         const paintStage = document.getElementById('paintCanvas')?.parentElement;
@@ -1735,6 +1740,19 @@ window.clearMask = function() {
     // Next mode in the swipe direction, or null at either end.
     function nextTarget(view, dx) {
         const step = dx < 0 ? 1 : -1;
+        if (view.id === 'llmModal') {
+            const want = step > 0 ? 'describe' : 'prompt', btn = document.querySelector(`#llmTabs .toggle-opt[data-tab="${want}"]`);
+            if (!btn || btn.classList.contains('active') || btn.classList.contains('hidden') || btn.offsetParent === null) return null;
+            return () => window.Describe && Describe.setTab(want);
+        }
+        // Wildcard editor: swipe left for TEXT, right for LIST (only while the LIST / TEXT switch shows).
+        if (view.id === 'wcEditorModal') {
+            const seg = document.getElementById('wcViewSeg'), want = step > 0 ? 'text' : 'list';
+            const btn = seg && seg.querySelector(`button[data-v="${want}"]`);
+            if (!btn || seg.classList.contains('hidden') || seg.offsetParent === null || btn.classList.contains('on')) return null;
+            return () => window.WcList && WcList.setView(want);
+        }
+        if (view.id === 'view-civ') return window.CivitaiTab && CivitaiTab.swipeTarget ? CivitaiTab.swipeTarget(step) : null;
         if (view.id === 'view-inp') {
             if (document.getElementById('inpTopModeSwitcher').classList.contains('hidden')) return null;
             const next = INP_ORDER[INP_ORDER.indexOf(currentInpaintTopMode) + step];
@@ -1770,12 +1788,14 @@ window.clearMask = function() {
 
     function attach(view) {
         if (!view) return;
-        view.addEventListener('touchstart', (e) => {
+        // el: the touch's element (outside the view: the view itself).
+        const start = (e, el) => {
             release();
             g = null;
             guardUntil = 0;
-            if (e.touches.length !== 1 || ignoresSwipe(e.target, view)) return;
-            g = { x0: e.touches[0].clientX, y0: e.touches[0].clientY, sy: window.scrollY, t: Date.now(), locked: false, field: e.target.closest('input,textarea,select,[contenteditable]') };
+            el = el || e.target;
+            if (e.touches.length !== 1 || ignoresSwipe(el, view)) return;
+            g = { x0: e.touches[0].clientX, y0: e.touches[0].clientY, sy: window.scrollY, t: Date.now(), locked: false, field: el.closest('input,textarea,select,[contenteditable]') };
             if (!g.field) return;
             // A field not being typed in is read-only during the touch, so a drag can't focus it or move its caret.
             const f = g.field;
@@ -1788,8 +1808,8 @@ window.clearMask = function() {
             // A held touch on a field is a text selection, not a swipe.
             const s = g;
             holdTimer = setTimeout(() => { if (g === s && !s.locked) { release(); g = null; } }, HOLD_MS);
-        }, { passive: true });
-        view.addEventListener('touchmove', (e) => {
+        };
+        const move = (e) => {
             if (!g) return;
             if (e.touches.length > 1) { g = null; return; }
             const dx = e.touches[0].clientX - g.x0;
@@ -1805,7 +1825,7 @@ window.clearMask = function() {
             if (Math.abs(dy) > Math.max(40, Math.abs(dx))) { g = null; return; }
             g.dx = dx;
             g.dy = dy;
-        }, { passive: true });
+        };
         const end = (e) => {
             const s = g;
             g = null;
@@ -1823,9 +1843,27 @@ window.clearMask = function() {
             const go = nextTarget(view, s.dx);
             if (go) go();
         };
+        view.addEventListener('touchstart', e => start(e), { passive: true });
+        view.addEventListener('touchmove', move, { passive: true });
         view.addEventListener('touchend', end, { passive: false });
         view.addEventListener('touchcancel', () => { g = null; }, { passive: true });
+        return { start, move, end };
     }
-    attach(document.getElementById('view-inp'));
-    attach(document.getElementById('view-gen'));
+    const views = ['view-inp', 'view-gen', 'view-civ'].map(id => document.getElementById(id)).filter(Boolean);
+    const hands = new Map(views.map(v => [v, attach(v)]));
+    attach(document.getElementById('llmModal'));
+    attach(document.getElementById('wcEditorModal'));
+    // The space below a short tab (DOWNLOADS with a few rows) is the page around the view, not the view: a touch
+    // there, below the view, on what holds it, counts for that view.
+    let around = null;
+    document.addEventListener('touchstart', e => {
+        around = null;
+        const t = e.target, y = e.touches && e.touches[0] ? e.touches[0].clientY : -1;
+        // Only below the view's end (what's beside or over it keeps its own rules).
+        const v = t && t.contains ? views.find(x => x !== t && t.contains(x) && !x.classList.contains('hidden') && x.offsetParent !== null && y > x.getBoundingClientRect().bottom) : null;
+        if (v) { around = hands.get(v); around.start(e, v); }
+    }, { passive: true });
+    document.addEventListener('touchmove', e => { if (around) around.move(e); }, { passive: true });
+    document.addEventListener('touchend', e => { if (around) { const h = around; around = null; h.end(e); } }, { passive: false });
+    document.addEventListener('touchcancel', () => { if (around) { around = null; g = null; } }, { passive: true });
 })();

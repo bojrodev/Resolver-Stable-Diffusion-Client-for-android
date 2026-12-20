@@ -38,6 +38,15 @@ Install the APK from the latest release on Android 10 or newer. On your PC, star
 
 Enter your PC’s LAN address in **Config → Connection**, then initialize Forge or tap **Connect** on the ComfyUI tab. [Setup and troubleshooting](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html)
 
+## Resolver Bridge · optional for Forge Neo
+
+Browse Civitai and Hugging Face in **Config → Advanced Control → Interface → Show browser**. Pair your PC to download and manage models. You can also grant permission to manage Forge extensions and restart Forge.
+
+1. Stop Forge and [download Resolver Bridge](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest/download/resolver-bridge.zip) from the latest release. Extract the ZIP into Forge’s `extensions` folder and restart Forge.
+2. On the PC, open **Resolver Bridge → Pair a phone**. In Resolver 3.3+, enable **Advanced Control** and open **Connection → Scan QR**.
+
+[Setup, permissions and updates](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/resolver-bridge.html) · [Bridge source and MIT license](extensions/resolver-bridge/)
+
 ## What you can do
 
 - **Generate and queue** with SDXL, Anima, Qwen/Z-Image, Flux, or Krea on Forge Neo. Import ComfyUI API workflows and adjust their inputs on your phone.
@@ -50,7 +59,7 @@ Enter your PC’s LAN address in **Config → Connection**, then initialize Forg
 
 **[Bojro PromptMaster v3](https://huggingface.co/bojrodev/BojroPromptMaster_uncensored_v3-8B)** is an optional 8B text model based on Dolphin 3.0 Llama 3.1. It expands ideas into prompts for SDXL/Pony, Flux.1, and Z-Image Turbo.
 
-Load a GGUF in LM Studio or Ollama, set the LLM port in **Config → Connection**, then open **Magic Prompt → Settings → Link** and select the model. **Describe** uses a separate vision model. [Magic Prompt guide](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/magic-prompt.html)
+Load a GGUF in LM Studio or Ollama, set the LLM port in **Config → Connection**, then open **Magic Prompt → Settings → Link** and select the model. **Describe** uses a separate vision model. Enable **Unload before images** to free VRAM for image generation. [Magic Prompt guide](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/magic-prompt.html)
 
 ## Development
 

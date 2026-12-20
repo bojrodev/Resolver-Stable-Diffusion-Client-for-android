@@ -23,9 +23,16 @@
     <li><b>Set the LLM port</b><span class="muted"><span class="ui plain">Config → Connection → Local ports → LLM</span>. It uses the same IP address as Forge.</span></li>
     <li><b>Link</b><span class="muted">In the Magic Prompt window, open <i data-lucide="settings" style="width:16px;height:16px;vertical-align:-3px"></i> and tap <span class="ui">LINK</span>: the list fills with your server’s models. Pick one.</span></li>
 </ol>
-<div class="callout warn"><i data-lucide="cpu"></i><div><b>One graphics card for both</b><p>A language model uses VRAM too. If Forge runs out of memory, use a smaller model, or keep <span class="ui plain">Unload after picking</span> on for Scene optimization.</p></div></div>
+<h2 id="memory">Free VRAM before images</h2>
+<p>If the LLM and the image model share a GPU, open <b>Config → Magic Prompt</b> in Advanced Control. LM Studio and Ollama support the following options.</p>
+<ul>
+    <li><b>Unload before images</b> starts on. Resolver checks for selected or recently used language models before submitting an image job. If unloading fails, check the LLM server and retry, or switch this off to run without unloading.</li>
+    <li><b>Unload after each reply</b> starts off. Turn it on to release memory sooner. The next request may need to reload the model.</li>
+    <li>Use the eject button beside a model selector to unload just that model. Scene optimization also has its own <b>Unload after picking</b> switch.</li>
+</ul>
 
-<h2 id="prompt">PROMPT: from an idea to a prompt</h2>
+<h2 id="prompt">Turn an idea into a prompt</h2>
+<p>SDXL and Anima use the selected category. Flux and Krea ask for photographic prose, while Qwen asks for a textured narrative. If a prose tab receives an obvious tag list, Resolver retries once. If the second answer is also a tag list, it reports the mismatch. Check your model and custom system prompt if this keeps happening.</p>
 <div class="split">
     <div>
         <p>Tap <span class="ui">PROMPT</span> on a tab’s Prompt box.</p>

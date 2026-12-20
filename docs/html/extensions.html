@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Extensions · Resolver Docs</title>
-<meta name="description" content="ADetailer, ControlNet, Forge Couple, Tag autocomplete and Progress Bridge in Resolver.">
+<meta name="description" content="ADetailer, ControlNet, Forge Couple, Tag autocomplete and Resolver Bridge in Resolver.">
 <link rel="icon" href="assets/img/favicon.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
@@ -24,7 +24,7 @@
         <tr><td><a href="#controlnet"><b>ControlNet</b></a></td><td>Follows a pose, outline or depth from a reference image</td><td>ControlNet (built into Forge)</td><td>Show ControlNet → Manage</td></tr>
         <tr><td><a href="#forge-couple"><b>Forge Couple</b></a></td><td>Different prompts for different parts of the picture</td><td><a href="https://github.com/Haoming02/sd-forge-couple" target="_blank" rel="noopener">sd-forge-couple</a></td><td>Show Forge Couple → Manage</td></tr>
         <tr><td><a href="#tagcomplete"><b>Tag autocomplete</b></a></td><td>Suggests tags as you type</td><td><a href="https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo" target="_blank" rel="noopener">TagComplete Neo</a></td><td>Tag autocomplete</td></tr>
-        <tr><td><a href="#progress-bridge"><b>Progress Bridge</b></a></td><td>Real progress for ADetailer and upscaling</td><td><a href="https://github.com/Bungles/forge-neo-progress-bridge" target="_blank" rel="noopener">forge-neo-progress-bridge</a></td><td>Progress Bridge</td></tr>
+        <tr><td><a href="#progress-bridge"><b>Progress Bridge</b></a></td><td>Real progress for ADetailer and upscaling</td><td><a href="resolver-bridge.html">Resolver Bridge</a></td><td>Progress Bridge</td></tr>
     </tbody>
 </table></div>
 <div class="split">
@@ -160,7 +160,9 @@
 <p>With the TagComplete Neo extension on your Forge, Resolver suggests tags as you type in a prompt box (Danbooru-style tags, your LoRAs and embeddings). Turn it on with <span class="ui plain">Config → Extensions → Tag autocomplete</span>; <b>Tag file</b> and <b>Extra file</b> choose which tag lists to use (“Same as server” follows the extension’s own setting). Off by default.</p>
 
 <h2 id="progress-bridge">Progress Bridge</h2>
-<p>Normally Forge reports progress for the main steps only, so ADetailer and upscaling look stuck at the end. The <b>forge-neo-progress-bridge</b> extension reports them too, and with <span class="ui plain">Config → Extensions → Progress Bridge</span> on, Resolver shows that real progress (and your ADetailer toast texts).</p>
+<p>Normally Forge reports progress for the main steps only, so ADetailer and upscaling look stuck at the end. <a href="resolver-bridge.html">Resolver Bridge</a> reports those steps. With <span class="ui plain">Config → Extensions → Progress Bridge</span> on, Resolver shows that real progress (and your ADetailer toast texts).</p>
+
+<p>The original progress extension still works for progress alone. Keep only one installed. For the browser, model files and Forge controls, follow the <a href="resolver-bridge.html">Resolver Bridge guide</a>.</p>
 
 </main>
 <script src="assets/js/lucide.js"></script>

@@ -59,36 +59,25 @@ window.updateNegPromptDimming = function(mode) {
 }
 
 window.toggleTheme = function() {
-    const root = document.documentElement;
-    const switchEl = document.getElementById('cfgThemeSwitch');
-    
-    if (switchEl && switchEl.checked) {
-        root.setAttribute('data-theme', 'light');
-        localStorage.setItem('bojroTheme', 'light');
-    } else {
-        root.removeAttribute('data-theme');
-        localStorage.setItem('bojroTheme', 'dark');
-    }
-    if (typeof lucide !== 'undefined') lucide.createIcons();
-}
+    const light = document.documentElement.getAttribute('data-theme') !== 'light';
+    localStorage.setItem('bojroTheme', light ? 'light' : 'dark');
+    loadSavedTheme();
+};
 
 window.loadSavedTheme = function() {
-    const saved = localStorage.getItem('bojroTheme');
-    const switchEl = document.getElementById('cfgThemeSwitch');
-    const root = document.documentElement;
-
-    if (saved === 'light') {
-        root.setAttribute('data-theme', 'light');
-        if (switchEl) switchEl.checked = true;
-    } else {
-        root.removeAttribute('data-theme');
-        if (switchEl) switchEl.checked = false;
-    }
-}
+    const light = localStorage.getItem('bojroTheme') === 'light';
+    if (light) document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+    document.getElementById('themeToggle').setAttribute('aria-pressed', String(light));
+};
 
 // switchTab() is defined only in boot.js (it replaces window.switchTab).
 window.setMode = function(mode) {
     currentMode = mode;
+    // Restore Magic Prompt with the generation tab, without retargeting an open conversation.
+    if (llmState[mode] && document.getElementById('llmModal')?.classList.contains('hidden')) {
+        activeLlmMode = mode;
+    }
     // The Low Bits row under the checkpoint box shows the value of the tab now in front.
     if (typeof refreshLowBitsControls === 'function') refreshLowBitsControls();
 
@@ -1177,6 +1166,7 @@ function injectConfigModal() {
                     </div>
                     </div>
                 </div>
+                <div id="cfgLoraFile" class="civ-fsec hidden"></div>
                 <div class="row pin-foot" style="gap:10px; margin-top:4px;">
                     <button type="button" class="btn-small btn-cancel" style="flex:1;" onclick="closeConfigModal()">CANCEL</button>
                     <button id="cfgSaveBtn" class="btn-small btn-save" style="flex:1;">SAVE</button>
@@ -1282,6 +1272,8 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
     // Always reset to display mode (not mid-edit) when opening for any LoRA
     window.currentConfigLoraName = loraName;
     window.currentConfigLoraPath = loraPath;
+    // FILE ON THE PC (civitai.js; Resolver Bridge).
+    if (window.CivitaiTab && CivitaiTab.fileSection) CivitaiTab.fileSection('lora', loraPath, loraName);
     const titleEl = document.getElementById('cfgLoraTitle');
     const editEl = document.getElementById('cfgLoraTitleEdit');
     titleEl.classList.remove('hidden');
@@ -1520,6 +1512,16 @@ window.updateWeightDisplay = (val) => document.getElementById('cfgWeightDisplay'
 
 // --- LLM MODALS ---
 
+window.openPromptMaster = async function(event) {
+    if (!window.Capacitor?.isNativePlatform?.()) return; // Ordinary external link on the web.
+    event.preventDefault();
+    try {
+        await window.Capacitor.Plugins.ResolverDevice.openPromptMaster();
+    } catch {
+        await window.appAlert("Could not open the model page. Check that a browser is installed.");
+    }
+};
+
 window.openLlmModal = (mode) => {
     activeLlmMode = mode;
     const llmModalEl = document.getElementById('llmModal');
@@ -1531,29 +1533,16 @@ window.openLlmModal = (mode) => {
     const inputEl = document.getElementById('llmInput');
     const outputEl = document.getElementById('llmOutput');
     const persistentCheck = document.getElementById('llmPersistentCheck');
-    const resetBtn = document.getElementById('llmResetBtn');
 
     inputEl.value = llmState[mode].input;
     outputEl.value = llmState[mode].output;
     persistentCheck.checked = llmState[mode].persistent;
     
-    resetBtn.disabled = !llmState[mode].persistent;
-
-    let savedSys = llmSettings.system_xl;
-    if (activeLlmMode === 'flux') savedSys = llmSettings.system_flux;
-    else if (activeLlmMode === 'qwen') savedSys = llmSettings.system_qwen;
-    else if (activeLlmMode === 'anima') savedSys = llmSettings.system_anima;
-    else if (activeLlmMode === 'krea') savedSys = llmSettings.system_krea;
-    document.getElementById('llmSystemPrompt').value = savedSys || "";
-    
     updateLlmButtonState();
     
     if (typeof lucide !== 'undefined') lucide.createIcons();
 
-    const modelSelect = document.getElementById('llmModelSelect');
-    if ((!modelSelect || !modelSelect.value) && typeof connectToLlmService === 'function') {
-        connectToLlmService();
-    }
+    if (!getLlmConfig().model) connectToLlmService();
 }
 
 window.closeLlmModal = () => {
@@ -1561,7 +1550,7 @@ window.closeLlmModal = () => {
     if (!llmModalEl.classList.contains('hidden') && typeof unlockBodyScroll === 'function') unlockBodyScroll();
     llmModalEl.classList.add('hidden');
 };
-window.toggleLlmSettings = () => document.getElementById('llmSettingsBox').classList.toggle('hidden');
+window.toggleLlmSettings = () => LlmMemory.toggleSettings('llmSettingsBox');
 window.updateLlmState = function() {
     llmState[activeLlmMode].input = document.getElementById('llmInput').value;
 }
@@ -1570,44 +1559,37 @@ window.toggleLlmPersistent = function() {
     const isChecked = document.getElementById('llmPersistentCheck').checked;
     llmState[activeLlmMode].persistent = isChecked;
     
-    document.getElementById('llmResetBtn').disabled = !isChecked;
     if (!isChecked) llmState[activeLlmMode].history = [];
-}
+    updateLlmButtonState();
+};
 
 window.resetLlmHistory = async function() {
-    if (await window.appConfirm("Reset current chat history? All previous context for this mode will be deleted.", { title: 'Reset Chat History', okText: 'RESET', danger: true })) {
-        llmState[activeLlmMode].history = [];
-        if (Toast) Toast.show({ text: 'Context Reset', duration: 'short' });
+    const state = llmState[activeLlmMode];
+    if (await window.appConfirm("Clear chat history for this mode?", { title: 'Reset Chat History', okText: 'RESET', danger: true })) {
+        state.history = [];
+        updateLlmButtonState();
+        if (Toast) Toast.show({ text: 'Context reset', duration: 'short' });
     }
-}
+};
 
 function updateLlmButtonState() {
-    const hasOutput = llmState[activeLlmMode].output.trim().length > 0;
-    const isPersistent = llmState[activeLlmMode].persistent;
-    document.getElementById('llmGenerateBtn').innerText = (isPersistent && hasOutput) ? "ITERATE" : "GENERATE PROMPT";
+    const state = llmState[activeLlmMode];
+    const btn = document.getElementById('llmGenerateBtn');
+    const { baseUrl, model } = getLlmConfig();
+    const iterate = state.persistent && state.history.length > 0 && state.server === baseUrl && state.model === model;
+    btn.disabled = !!state.busy;
+    btn.innerText = state.busy ? 'GENERATING...' : iterate ? 'ITERATE' : 'GENERATE PROMPT';
+    document.getElementById('llmResetBtn').disabled = !state.history.length;
+    document.getElementById('llmUseBtn').disabled = !!state.busy || !state.output;
 }
 
 function loadLlmSettings() {
-    const s = localStorage.getItem('bojroLlmConfig');
-    if (s) {
-        const loaded = JSON.parse(s);
-        llmSettings = { ...llmSettings, ...loaded };
-
-        const elBase = document.getElementById('llmApiBase');
-        if (elBase) elBase.value = llmSettings.baseUrl || '';
-        
-        const elKey = document.getElementById('llmApiKey');
-        if (elKey) elKey.value = llmSettings.key || '';
-
-        if (llmSettings.model) {
-            const sel = document.getElementById('llmModelSelect');
-            if (sel) {
-                sel.innerHTML = `<option value="${escapeHtmlAttr(llmSettings.model)}">${escapeHtmlAttr(llmSettings.model)}</option>`;
-                sel.value = llmSettings.model;
-                if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('llmModelSelect');
-            }
+    try {
+        const saved = JSON.parse(localStorage.getItem('bojroLlmConfig') || '{}');
+        for (const field of ['baseUrl', 'key', 'model']) {
+            if (typeof saved?.[field] === 'string') llmSettings[field] = saved[field];
         }
-    }
+    } catch { /* Invalid saved settings should not interrupt startup. */ }
 }
 
 window.useLlmPrompt = async function() {
@@ -1689,6 +1671,8 @@ window.setAdetailerMaskMerge = function(mode, n, value) {
 }
 
 window.saveAdetailer = function(mode) {
+    if (window.AdLazy && AdLazy.isQuiet() && !AdLazy.isBuilt(mode)) return;
+    if (window.AdModelSets) AdModelSets.track(mode);
     let anyEnabled = false;
     for (let n = 1; n <= 8; n++) {
         const enableEl = document.getElementById(`${mode}_adetailer_${n}_enable`);
@@ -1710,6 +1694,65 @@ window.saveAdetailer = function(mode) {
     const masterEl = document.getElementById(`${mode}_adetailer_master`);
     if (masterEl) masterEl.checked = anyEnabled;
 }
+
+// Each detection model's pass settings per tab: bojroAdModelSets { mode: { model: { field: value } } }.
+// saveAdetailer() runs on every pass change: a pass whose model changed gets that model's settings for this tab (none
+// yet: it keeps what it has, which become the model's); a pass whose fields changed saves them as its model's. Passes
+// nobody touched don't write, so two passes with one model don't overwrite each other. (Leading ; : the function
+// expression above has none.)
+;(function () {
+    const KEY = 'bojroAdModelSets';
+    const FIELDS = ['confidence', 'denoise', 'mask_blur', 'padding', 'prompt', 'neg', 'max_masks', 'mask_merge', 'filter_method', 'cn_model', 'cn_module', 'cn_weight', 'cn_guidance_start', 'cn_guidance_end'];
+    const CHECKS = ['inpaint_only_masked', 'lora_link'];
+    const MODES = ['xl', 'img2img', 'inp', 'qwen', 'flux', 'anima', 'krea'];
+    const el = (mode, n, f) => document.getElementById(`${mode}_adetailer_${n}_${f}`);
+    const last = {};
+    // Passes whose model was just picked in its menu (by hand): only these get the model's settings.
+    const picked = new Set();
+    document.addEventListener('change', e => {
+        const m = e.target && e.target.id && /^(\w+)_adetailer_(\d+)_model$/.exec(e.target.id);
+        if (m) picked.add(`${m[1]}_${m[2]}`);
+    }, true);
+    const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
+    function snap(mode, n) {
+        const o = {};
+        FIELDS.forEach(f => { const e = el(mode, n, f); if (e) o[f] = e.value; });
+        CHECKS.forEach(f => { const e = el(mode, n, f); if (e) o[f] = e.checked; });
+        return o;
+    }
+    function apply(mode, n, s) {
+        FIELDS.forEach(f => {
+            const e = el(mode, n, f);
+            if (!e || !(f in s)) return;
+            e.value = s[f];
+            if (f === 'prompt' || f === 'neg') e.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        CHECKS.forEach(f => { const e = el(mode, n, f); if (e && f in s) e.checked = !!s[f]; });
+        if (typeof syncAdetailerFilterMethodButtons === 'function') syncAdetailerFilterMethodButtons(mode, n);
+        if (typeof syncAdetailerMaskMergeButtons === 'function') syncAdetailerMaskMergeButtons(mode, n);
+        if (typeof updateModelPickerTriggerText === 'function') ['cn_model', 'cn_module'].forEach(f => { if (el(mode, n, f)) updateModelPickerTriggerText(`${mode}_adetailer_${n}_${f}`); });
+    }
+    // What each pass holds now, without saving (start, and after a restore).
+    function mark(mode) {
+        for (let n = 1; n <= 8; n++) { const m = el(mode, n, 'model'); if (m) last[`${mode}_${n}`] = { model: m.value, js: JSON.stringify(snap(mode, n)) }; }
+    }
+    function track(mode) {
+        const all = load(), sets = all[mode] = all[mode] || {};
+        let wrote = false;
+        for (let n = 1; n <= 8; n++) {
+            const m = el(mode, n, 'model');
+            if (!m) continue;
+            const k = `${mode}_${n}`, prev = last[k], model = m.value, hand = picked.delete(k);
+            if (prev && prev.model !== model && model && sets[model] && hand) apply(mode, n, sets[model]);
+            const js = JSON.stringify(snap(mode, n));
+            // A model changed without a pick: the pass's own settings stay, and aren't saved as that model's either.
+            if (prev && model && model !== 'None' && (prev.model !== model ? hand : prev.js !== js)) { sets[model] = JSON.parse(js); wrote = true; }
+            last[k] = { model, js };
+        }
+        if (wrote) try { localStorage.setItem(KEY, JSON.stringify(all)); } catch (e) {}
+    }
+    window.AdModelSets = { track, mark, MODES };
+})();
 
 // --- NEVER OOM (Forge's built-in tiled-VAE / UNet-offload script) ---
 window.saveNeverOom = function(mode) {
@@ -1779,6 +1822,7 @@ window.initAdetailer = function() {
         const masterEl = document.getElementById(`${mode}_adetailer_master`);
         if (masterEl) masterEl.checked = anyEnabled;
 
+        if (window.AdModelSets) AdModelSets.mark(mode);
         initGenericSectionClosed(`grp-${mode}-adetailer`, `arr-${mode}-adetailer`, `bojro_vis_${mode}_adetailer`);
         for (let n = 1; n <= 8; n++) {
             initGenericSectionClosed(`grp-${mode}-adetailer-${n}-more`, `arr-${mode}-adetailer-${n}-more`, `bojro_vis_${mode}_adetailer_${n}_more`);
@@ -1857,6 +1901,7 @@ window.initGlobalUiState = function() {
     initGenericSectionClosed('grp-inp-neveroom', 'arr-inp-neveroom', 'bojro_vis_inp_neveroom');
     initGenericSectionClosed('grp-img2img-neveroom', 'arr-img2img-neveroom', 'bojro_vis_img2img_neveroom');
     
+    document.getElementById('cfgVersion').textContent = 'v' + APP_VERSION;
     // Config sections start closed, one open at most (toggleGeneric()).
     let cfgOpen = false;
     document.querySelectorAll('#view-cfg .cfg-accordion-content').forEach(section => {

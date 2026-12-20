@@ -185,6 +185,7 @@ window.onload = function() {
         // MORE SETTINGS cards on the generation tabs (moresettings.js), before the number boxes are set up.
         if (window.MoreSettings) window.MoreSettings.start();
         if (window.ForgeCouple) window.ForgeCouple.start();
+        LlmMemory.init();
         if (window.Scene) window.Scene.start();
         // Number boxes that put right what's typed (numberboxes.js), once the slider boxes above are marked.
         if (window.NumberBoxes) window.NumberBoxes.start();
@@ -300,10 +301,11 @@ window.onload = function() {
             if (leavingCfg && typeof enforceBackgroundPollingRateDefault === 'function') enforceBackgroundPollingRateDefault();
 
             // List of all valid view IDs
-            const views = ['gen', 'inp', 'que', 'gal', 'ana', 'cfg', 'comfy'];
+            const views = ['gen', 'inp', 'que', 'gal', 'ana', 'civ', 'cfg', 'comfy'];
             // Each tab keeps its scroll position (the page is one scroll shared by every tab).
             const leaving = views.find(v => { const el = document.getElementById('view-' + v); return el && !el.classList.contains('hidden'); });
             if (leaving && leaving !== view && TAB_SCROLL_KEPT.includes(leaving)) tabScrollY[leaving] = window.scrollY;
+            if (leaving !== view && window.CivitaiTab && CivitaiTab.tabChange) CivitaiTab.tabChange(leaving, view);
             if (leaving === 'gal' && view !== 'gal' && typeof isSelectionMode !== 'undefined' && isSelectionMode && typeof toggleGallerySelectionMode === 'function') toggleGallerySelectionMode();
             
             // 1. Hide all views and deactivate all dock items
@@ -318,6 +320,7 @@ window.onload = function() {
             // 2. Show the selected view
             const target = document.getElementById('view-' + view);
             if (target) target.classList.remove('hidden');
+            if (view === 'civ' && window.CivitaiTab) CivitaiTab.opened();
             
             const targetDock = document.getElementById('dock-' + view);
             if (targetDock) targetDock.classList.add('active');
@@ -531,7 +534,7 @@ window.onload = function() {
 
         // --- 15. HANDLE HASH NAVIGATION (Fallback) ---
         const hash = window.location.hash.replace('#', '');
-        if (hash && ['gen','inp','que','gal','ana','cfg','comfy'].includes(hash)) {
+        if (hash && ['gen','inp','que','gal','ana','civ','cfg','comfy'].includes(hash) && !document.getElementById('dock-' + hash)?.classList.contains('hidden')) {
             setTimeout(() => switchTab(hash), 150);
         }
 
@@ -688,6 +691,8 @@ const BACK_CLOSERS = {
     thumbMenu: () => window.LoraVariants.closeThumbMenu(),
     // A nested wildcard: back a level; else closed, as CANCEL.
     wcEditorModal: () => window.Wildcards.closeX({ isTrusted: false }),
+    // A model opened from a link in another: back to that one; else closed (civitai.js).
+    civModelModal: () => window.CivitaiTab.back(),
 };
 
 // Tapping outside these windows closes them, as their × does. The tap must start and end outside, so a drag that ends
@@ -703,20 +708,24 @@ const BACKDROP_CLOSERS = {
 };
 // Other windows close as back closes them (closeOverlay()); not Crop & Edit, the viewers or the Auto-Delete Warning.
 const BACKDROP_SKIP = ['editorModal', 'fullScreenModal', 'lpFullscreen', 'autoDeleteModal'];
-document.querySelectorAll('.modal').forEach(el => {
-    if (!el.id || BACKDROP_SKIP.includes(el.id) || BACKDROP_CLOSERS[el.id]) return;
-    BACKDROP_CLOSERS[el.id] = () => window.closeOverlay(el);
-});
-Object.entries(BACKDROP_CLOSERS).forEach(([id, close]) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    let downOnBackdrop = false;
-    el.addEventListener('pointerdown', e => { downOnBackdrop = e.target === el; });
-    el.addEventListener('click', e => {
-        if (downOnBackdrop && e.target === el) close();
-        downOnBackdrop = false;
+// Wired now, and again once the page has loaded: windows written after this script's tag in index.html (Forge &
+// Extensions, the Civitai tab's windows) weren't in the page yet.
+function wireBackdrops() {
+    document.querySelectorAll('.modal').forEach(el => {
+        if (!el.id || el._backdrop || BACKDROP_SKIP.includes(el.id)) return;
+        if (!BACKDROP_CLOSERS[el.id]) BACKDROP_CLOSERS[el.id] = () => window.closeOverlay(el);
+        const close = BACKDROP_CLOSERS[el.id];
+        el._backdrop = true;
+        let downOnBackdrop = false;
+        el.addEventListener('pointerdown', e => { downOnBackdrop = e.target === el; });
+        el.addEventListener('click', e => {
+            if (downOnBackdrop && e.target === el && el.dataset.stay !== 'true') close();
+            downOnBackdrop = false;
+        });
     });
-});
+}
+wireBackdrops();
+document.addEventListener('DOMContentLoaded', wireBackdrops);
 
 // A touch held past Android's long-press time (about half a second) doesn't produce a click in the WebView, so a button
 // held and then let go did nothing. As a native button does, it now fires on release if the finger is still on it and
@@ -840,6 +849,11 @@ window.handleBackPress = function() {
     }
     if (typeof isComfyMaskingMode !== 'undefined' && isComfyMaskingMode && typeof cancelComfyMasking === 'function') {
         cancelComfyMasking();
+        exitArmedUntil = 0;
+        return 'handled';
+    }
+    // On Analyze after ANALYZE from a Civitai model window: back to that window.
+    if (window.CivitaiTab && CivitaiTab.backFromAna && CivitaiTab.backFromAna()) {
         exitArmedUntil = 0;
         return 'handled';
     }

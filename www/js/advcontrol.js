@@ -1,6 +1,6 @@
 // www/js/advcontrol.js
-// Config's Mode selector. Simple (the default, for everyone) shows the essentials: Connection, Dock style, Light mode,
-// Visible tabs and System Settings. Advanced Control shows every option as well. The Config parts it adds are marked
+// Config's Mode selector. Simple (the default, for everyone) shows the essentials: Connection, Dock style,
+// Visible tabs, System Settings and Contributors. Advanced Control shows every option as well. The Config parts it adds are marked
 // .cfg-adv in index.html and hidden by body:not(.adv-control) (style.css); hidden options keep working as they are set.
 // Holding the CPU in the Mode Selector window until its bar fills switches Advanced Control on; the choice is remembered.
 window.AdvControl = (function () {

@@ -917,8 +917,8 @@
         if (typeof getLlmConfig !== 'function') return;
         let { baseUrl, key } = getLlmConfig();
         let model = document.getElementById('wcModelSelect').value;
-        if (!model) {
-            if (typeof connectToLlmService === 'function') await connectToLlmService();
+        if (!model || !getLlmConfig().model) {
+            if (!await connectToLlmService()) return;
             syncModels();
             ({ baseUrl, key } = getLlmConfig());
             model = document.getElementById('wcModelSelect').value;
@@ -947,12 +947,10 @@
         try {
             const headers = { 'Content-Type': 'application/json' };
             if (key) headers['Authorization'] = `Bearer ${key}`;
-            const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-                method: 'POST', headers,
+            const data = await LlmMemory.chat(baseUrl, model, {
+                headers,
                 body: JSON.stringify({ model: model || 'default', temperature: scenes ? 0.8 : 0.7, max_tokens: scenes ? 900 : 300, stream: false, messages: shots.concat({ role: 'user', content: user }) })
             });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
             const out = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || data.response || '';
             const seen = new Set(have.map(l => l.toLowerCase()));
             const added = [];
@@ -996,9 +994,8 @@
         const saved = localStorage.getItem(MODEL_KEY) || sel.value || src.value;
         sel.innerHTML = '';
         Array.from(src.options).forEach(o => { if (o.value) sel.appendChild(new Option(o.value, o.value)); });
-        if (saved && !Array.from(sel.options).some(o => o.value === saved)) sel.appendChild(new Option(saved, saved));
         if (!sel.options.length) sel.appendChild(new Option('Connect first...', ''));
-        sel.value = saved || sel.options[0].value;
+        sel.value = Array.from(sel.options).some(o => o.value === saved) ? saved : src.value;
         if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('wcModelSelect');
     }
     function saveModel() {
@@ -1176,7 +1173,7 @@
         groupsOf, groupsOn: () => groupsOn(), favKeys: () => [...favSet()],
         defaults: () => DEFAULTS.map(d => ({ name: d.name, lines: d.lines.slice(), ...(d.inOrder ? { inOrder: true } : {}) })),
         parts, explain, suggest, noteUsed, send, toggleFav, paintBoxButtons, problemText: p => (PROBLEM[p.type] || (n => n))(p.name), restoreDefaults, resolveText: (t, memo = new Map()) => resolveText(t, library(), memo), enabled, setEnabled,
-        open: from => { open(from); if (window.WcAdvanced) WcAdvanced.paint(); }, close, render, clearSearch, toggleSearchOptions, toggleFavOnly, toggleGroups, edit, closeEditor, save, remove, generate, setOrder, saveModel, toggleSettings: () => document.getElementById('wcSettingsBox').classList.toggle('hidden'),
+        open: from => { open(from); if (window.WcAdvanced) WcAdvanced.paint(); }, close, render, clearSearch, toggleSearchOptions, toggleFavOnly, toggleGroups, edit, closeEditor, save, remove, generate, setOrder, saveModel, toggleSettings: () => LlmMemory.toggleSettings('wcSettingsBox'),
         // Scene optimization (scene.js)
         _parts: { lib: () => library(), read, nameKey, exclusions, dropConflicts, byName, weighted, weightedPick, resolveText, MAX_DEPTH, tokenRe: () => new RegExp(TOKEN.source, 'g'), hasToken: t => new RegExp(TOKEN.source).test(t) },
         // Backup & Restore (backup.js)

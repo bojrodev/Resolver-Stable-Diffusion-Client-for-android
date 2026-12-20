@@ -95,6 +95,9 @@ export const SHOTS = [
     { name: 'mode-charging', wait: 600, setup: tab('cfg') + cfgClosed + "AdvControl.open(); document.getElementById('acBoard').classList.add('charging'); document.getElementById('acCpuFill').style.width = '60%'; document.getElementById('acCpuHint').textContent = 'CHARGING...';" },
     { name: 'mode-active', wait: 900, setup: tab('cfg') + adv + cfgClosed + 'AdvControl.open();' },
     { name: 'tab-comfy', setup: `document.getElementById('dock-comfy').classList.remove('hidden'); ${tab('comfy')}` },
+    { name: 'cfg-bridge', setup: adv + cfgOpen('cfg-connection') + `document.getElementById('cfgBridgeAdvanced').scrollIntoView({block: 'start'}); window.scrollBy(0, -18);` },
+    // Open the PC pane directly without fetching live marketplace results.
+    { name: 'tab-browser', setup: adv + on('cfgShowCivitaiSwitch') + `CivitaiTab.opened = () => CivitaiTab.setPane('pc'); ${tab('civ')}` },
     { name: 'cfg-connection', setup: cfgOpen('cfg-connection') },
     { name: 'gen-offline', setup: mode('xl') },
 

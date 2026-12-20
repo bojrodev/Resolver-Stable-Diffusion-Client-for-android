@@ -13,6 +13,7 @@ function runDiag(reason) {
     if (localStorage.getItem('bojroDebugLogEnabled') !== 'true' || !d?.diag || Date.now() - diagLast < 30000) return;
     diagLast = Date.now();
     const headers = { ...getHeaders() };
+    if (window.ForgeAuth?.header()) headers.Authorization = ForgeAuth.header();
     if (connectionConfig?.isRemote && connectionConfig.isCloudflare) {
         if (connectionConfig.cfClientId) headers['CF-Access-Client-Id'] = connectionConfig.cfClientId;
         if (connectionConfig.cfClientSecret) headers['CF-Access-Client-Secret'] = connectionConfig.cfClientSecret;
@@ -1560,7 +1561,10 @@ window.generate = async function() {
         if (e.name === 'AbortError') return;
         console.error("Generation Error:", e);
         // This native alert (the "Error: Failed to fetch" popup) is shared by every mode, so use the in-app dialog.
-        await window.appAlert("Error: " + e.message, { title: 'Generation Failed', danger: true });
+        if (window.ForgeSys?.can() && /out of memory|server error 500/i.test(e.message)) {
+            const yes = await window.appConfirm(e.message, { title: 'Generation Failed', okText: 'RESTART FORGE', cancelText: 'CLOSE' });
+            if (yes) await ForgeSys.restart(true);
+        } else await window.appAlert("Error: " + e.message, { title: 'Generation Failed', danger: true });
     } finally {
         if (window.JobAbort) JobAbort.ended(connectionLost);
         if (usage) DataUsage.end(usage, usageStatus);
@@ -2109,6 +2113,8 @@ async function runJob(job, isBatch = false) {
         // Start the background service while the app is in front; Android 12+ blocks it from the background.
         if (!isBatch) updateBatchNotification("Settling...", true, "");
         dlog(`job start: ${describeJob(job)}`);
+        await LlmMemory.beforeImage();
+        if (sig.aborted) throw makeAbortError();
 
         // Unload before an SDXL job that follows a diffusers-based one (Flux/Qwen/Anima/Krea), to avoid a stuck "patch LoRAs on-the-fly" state.
         if (job.mode === 'xl' && lastGeneratedMode && ['flux', 'qwen', 'anima', 'krea'].includes(lastGeneratedMode)) {
@@ -3418,11 +3424,46 @@ window.downloadSelectedImages = async function() {
     toggleGallerySelectionMode();
 };
 
+// Config > History & Results > Delete originals on the PC (bridge 1.6.0): the images Forge saved with the same
+// generation info, recycled when they're deleted here (the viewer's trash, selection's DELETE).
+const originalsOn = () => localStorage.getItem('bojroDelOriginals') === 'true';
+// Each image's generation info (and seed), read before it leaves History.
+async function originalsOf(ids) {
+    if (!originalsOn() || !(window.ForgeSys && ForgeSys.has && ForgeSys.has('1.6.0')) || !db) return null;
+    const recs = await Promise.all(ids.map(id => new Promise(res => {
+        try { const r = db.transaction(['images'], 'readonly').objectStore('images').get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }
+        catch (e) { res(null); }
+    })));
+    const out = [];
+    for (const rec of recs) {
+        if (!rec || !rec.data) continue;
+        try {
+            const params = await readPngMetadata(await (await fetch(rec.data)).blob());
+            if (params) out.push({ params, seed: (params.match(/Seed:\s*(-?\d+)/) || [])[1] || '' });
+        } catch (e) {}
+    }
+    return out;
+}
+function deleteOriginals(items) {
+    if (!items || !items.length) return;
+    ForgeSys.call('outputs/delete', { items }, 60000)
+        .then(r => { if (typeof dlog === 'function') dlog(`originals on the PC deleted: ${(r && r.deleted) || 0} of ${items.length}${r && r.files && r.files.length ? ` (${r.files.join(', ')})` : ''}`); })
+        .catch(e => { if (typeof Toast !== 'undefined') Toast.show({ text: `Couldn't delete the original on the PC: ${e.message || e}`, duration: 'long' }); });
+}
+window.setDeleteOriginals = async function(sw) {
+    if (sw.checked && !(window.ForgeSys && ForgeSys.has && ForgeSys.has('1.6.0'))) {
+        sw.checked = false;
+        await window.appAlert('Pair with Resolver Bridge in Config > Connection first.', { title: 'Delete Originals' });
+        return;
+    }
+    localStorage.setItem('bojroDelOriginals', sw.checked ? 'true' : 'false');
+};
+
 window.deleteSelectedImages = async function() {
     if (selectedImageIds.size === 0) return;
     // The dialog stays up until the grid without them is ready, then goes as it's swapped in.
     const sel = [...selectedImageIds], n = sel.length;
-    // Favourites only with Include N favourites ticked (item 58); the title counts what would go.
+    // Favourites only with Include N favourites ticked; the title counts what would go.
     const favs = window.GalleryFavs ? GalleryFavs.ids() : new Set(), k = sel.filter(id => favs.has(id)).length;
     const titleOf = withFavs => { const m = withFavs ? n : n - k; return `Delete ${m} image${m === 1 ? '' : 's'}?`; };
     const pending = window.appConfirm('', { title: titleOf(false), okText: 'DELETE', danger: true, keepOpenOnOk: true, checkbox: k ? `Include ${k} favorite${k === 1 ? '' : 's'}` : undefined });
@@ -3437,6 +3478,7 @@ window.deleteSelectedImages = async function() {
     if (box) box.onchange = null;
     if (!confirmed) { if (okBtn) okBtn.disabled = false; return; }
     const gone = withFavs ? sel : sel.filter(id => !favs.has(id));
+    const originals = await originalsOf(gone);
     if (k && withFavs && window.GalleryFavs) { const left = GalleryFavs.ids(); gone.forEach(id => left.delete(id)); GalleryFavs.save(left); }
     let closed = false;
     const close = () => { if (!closed) { closed = true; window.closeAppConfirm(); } };
@@ -3446,6 +3488,7 @@ window.deleteSelectedImages = async function() {
     gone.forEach(id => store.delete(id));
     tx.onerror = tx.onabort = close;
     tx.oncomplete = () => {
+        deleteOriginals(originals);
         gone.forEach(id => window.removeFromGenResultsById(id));
         loadGallery(() => {
             close();
@@ -3735,9 +3778,10 @@ window.runUpscaleJob = async function() {
         } catch (e) {}
         if (!upscaleJobDone && !upSig.aborted) upscaleStartPoll = BgTimer.set(pollUpscaleStart, document.hidden ? getBackgroundPollingRate() : Math.max(250, getGenerationPollingRate()));
     }
-    upscaleStartPoll = BgTimer.set(pollUpscaleStart, Math.max(250, getGenerationPollingRate()));
-
     try {
+        await LlmMemory.beforeImage();
+        if (upSig.aborted) throw makeAbortError();
+        upscaleStartPoll = BgTimer.set(pollUpscaleStart, Math.max(250, getGenerationPollingRate()));
         const isFactorMode = document.getElementById('upscale_resize_mode').value === '0';
         const upscaler1 = document.getElementById('upscale_upscaler_1').value;
         const upscaler2 = document.getElementById('upscale_upscaler_2').value;
@@ -4075,8 +4119,35 @@ window.updateLightboxImage = function() {
         const near = d => currentGalleryImages[((currentGalleryIndex + d) % len + len) % len].data;
         if (prevImg && len > 1 && prevImg.getAttribute('src') !== near(-1)) prevImg.src = near(-1);
         if (nextImg && len > 1 && nextImg.getAttribute('src') !== near(1)) nextImg.src = near(1);
+        // Browser pictures: each hidden until its own picture has arrived, two more each way fetched.
+        if (document.getElementById('fullScreenModal').classList.contains('fs-civ')) {
+            [img, prevImg, nextImg].forEach(fsHoldUntilLoaded);
+            if (len > 3) [2, -2].forEach(d => { const p = new Image(); p.src = near(d); });
+        }
+        // A set that can load more (browser images from users): near its end, the next ones are added.
+        if (typeof window.fsMore === 'function' && !window.fsMoreBusy && len - currentGalleryIndex <= 3) {
+            const list = currentGalleryImages, more = window.fsMore;
+            window.fsMoreBusy = true;
+            Promise.resolve().then(more).then(add => {
+                if (!add || !add.length || list !== currentGalleryImages || window.fsMore !== more) return;
+                list.push(...add);
+                const n = document.getElementById('fsImageNext'), l = list.length;
+                if (n && l > 1) n.src = list[(currentGalleryIndex + 1) % l].data;
+            }).catch(() => {}).finally(() => { window.fsMoreBusy = false; });
+        }
     }
     if (typeof updateFsControlNetButtons === 'function') updateFsControlNetButtons();
+}
+
+// An <img> keeps showing its old picture until the new one arrives: hidden (fs-wait) until then.
+function fsHoldUntilLoaded(el) {
+    if (!el || !el.getAttribute('src')) return;
+    const want = el.getAttribute('src');
+    if (el.complete && el.naturalWidth) { el.classList.remove('fs-wait'); return; }
+    el.classList.add('fs-wait');
+    const done = () => { if (el.getAttribute('src') === want) el.classList.remove('fs-wait'); };
+    el.addEventListener('load', done, { once: true });
+    el.addEventListener('error', done, { once: true });
 }
 
 window.slideImage = function(dir) {
@@ -4511,6 +4582,7 @@ window.deleteCurrentFsImage = async function() {
     fsDelDisarm(false);
     fsDelLater();
     if (currentItem.id) {
+        const originals = await originalsOf([currentItem.id]);
         const ok = await new Promise(resolve => {
             try {
                 const tx = db.transaction(["images"], "readwrite");
@@ -4520,6 +4592,7 @@ window.deleteCurrentFsImage = async function() {
             } catch (e) { resolve(false); }
         });
         if (!ok) { if (typeof Toast !== 'undefined') Toast.show({ text: "Couldn't delete the image", duration: 'short' }); return; }
+        deleteOriginals(originals);
         window.removeFromGenResultsById(currentItem.id);
     }
     currentGalleryImages.splice(currentGalleryIndex, 1);

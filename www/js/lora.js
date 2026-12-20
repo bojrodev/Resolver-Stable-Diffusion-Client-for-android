@@ -628,6 +628,15 @@ window.LoraManager = {
         } catch (e) {
             this.metaCache = {};
         }
+        // Once: ones marked as having no thumbnail before .preview.jpeg / .jpg / .webp were tried.
+        try {
+            if (!localStorage.getItem('bojroThumbExtFix1')) {
+                const none = Object.keys(this.metaCache).filter(n => this.metaCache[n] === false);
+                none.forEach(n => delete this.metaCache[n]);
+                if (none.length) this.saveMetaCache();
+                localStorage.setItem('bojroThumbExtFix1', '1');
+            }
+        } catch (e) {}
     },
 
     // Many misses can come at once while scrolling, so they're written together.
@@ -1013,8 +1022,29 @@ window.LoraManager = {
 
 
     // --- FOLDER PARSING ---
+    // Archived LoRAs (2.1, civitai.js): { name: record }. One the list has again is no longer archived.
+    archived: function() { try { return JSON.parse(localStorage.getItem('bojroLoraArchive')) || {}; } catch (e) { return {}; } },
+    archivedEntries: function() {
+        const a = this.archived(), have = new Set((this.allLoras || []).map(l => l.name));
+        return Object.values(a).filter(r => r && r.name && !have.has(r.name)).map(r => ({ name: r.name, alias: r.alias || r.name, path: r.fpath || r.filename || r.name, metadata: {}, _archived: r }));
+    },
+    pruneArchived: function() {
+        const a = this.archived(), have = new Set((this.allLoras || []).map(l => l.name));
+        const back = Object.keys(a).filter(n => have.has(n));
+        if (!back.length) return;
+        back.forEach(n => {
+            delete a[n];
+            // Looked at again (an archived row may have found no thumbnail while its file was away).
+            if (this.metaCache && this.metaCache[n] === false) { delete this.metaCache[n]; if (this.queueMetaCacheSave) this.queueMetaCacheSave(); }
+            if (this.thumbChecked) this.thumbChecked.delete(n);
+        });
+        try { localStorage.setItem('bojroLoraArchive', JSON.stringify(a)); } catch (e) {}
+        if (window.dbg) window.dbg(`LoRA list: no longer archived (downloaded again): ${back.join(', ')}`);
+    },
+
     processFolders: function() {
         this.folders = { 'All': [] };
+        if (this.allLoras && this.allLoras.length) this.pruneArchived();
 
         this.allLoras.forEach(lora => {
             const path = lora.path.replace(/\\/g, '/');
@@ -1081,7 +1111,7 @@ window.LoraManager = {
         // LoRA (reading ALL); tapped again it filters again.
         if (effectiveArch) {
             const showingAll = this.viewMode === 'all';
-            addChip(showingAll ? 'All' : modeLabel, showingAll ? allList.length : archList.length, {
+            addChip(showingAll ? 'All' : modeLabel, showingAll ? allList.length + this.archivedEntries().length : archList.length, {
                 icon: showingAll ? 'funnel-x' : 'funnel',
                 isActive: this.viewMode === 'arch' || showingAll,
                 onClick: () => this.setArchView(this.viewMode === 'arch' ? 'all' : 'arch')
@@ -1161,6 +1191,7 @@ window.LoraManager = {
         // The type as set, Slider included (RandomTokens.typeOf() counts a slider as none, for random::).
         const t = this.typeFilter, typeOf = n => ((typeof loraConfigs !== 'undefined' && loraConfigs[n] && loraConfigs[n].type) || '');
         if (!t) return true;
+        if (t === 'archived') return !!l._archived;
         if (t === 'mixed') {
             const g = window.LoraGroups && LoraGroups.groupOf ? LoraGroups.groupOf(l.name) : null;
             return !!g && new Set(g.members.map(typeOf)).size > 1;
@@ -1209,8 +1240,9 @@ window.LoraManager = {
         const query = searchQuery(qEl ? qEl.value : "");
         this.paintSearchContent();
 
-        // Get base list
+        // Get base list: ALL (and Search by Type > Archived) has the archived LoRAs too.
         let list = this.folders[folderName] || [];
+        if (folderName === 'All' && (this.viewMode === 'all' || (this.typeFilter === 'archived' && this.viewMode === 'arch'))) list = list.concat(this.archivedEntries());
 
         // Search matches only the displayed name, not the raw filename (or a variant's name, loravariants.js).
         const lv = window.LoraVariants || null;
@@ -1357,9 +1389,46 @@ window.LoraManager = {
         row.dataset.key = this.rowKeys(lora).join('\n');
         return row;
     },
+    // An archived LoRA: greyed, ARCHIVED under its name, the download button in place of its settings.
+    archivedRow: function(lora) {
+        const row = document.createElement('div');
+        row.className = 'lora-item-row lora-archived';
+        // Never asked of the server (the file is away): its picked thumbnail, the copy kept when archived, the saved one.
+        const thumb = this.thumbFor(lora.name) || lora._archived.thumb || null;
+        // Being downloaded again (REDOWNLOAD): DOWNLOADING and a way to the downloads.
+        const dl = !!(window.CivitaiTab && CivitaiTab.downloading && CivitaiTab.downloading(lora._archived.dl));
+        if (dl) row.classList.add('lora-arch-dl');
+        row.innerHTML = `
+            <img src="${escapeHtmlAttr(thumb || 'icon.png')}" class="lora-item-thumb" id="thumb-${this.simpleHash(lora.name)}">
+            <div class="lora-item-info">
+                <div class="lora-item-name">${loraNameHtml(this.getDisplayName(lora) || lora.name.replace(/_/g, ' '))}</div>
+                <div class="lora-item-meta">${dl ? `<button type="button" class="lora-arch-tag lora-arch-going lora-arch-see" aria-label="Show downloads">DOWNLOADING <span class="arch-pct" data-dl="${escapeHtmlAttr(lora._archived.dl)}">${CivitaiTab.dlPct ? CivitaiTab.dlPct(lora._archived.dl) : ''}</span><i data-lucide="chevron-right" width="13" height="13"></i></button>` : '<span class="lora-arch-tag">ARCHIVED</span>'}</div>
+            </div>
+            <div class="lora-star-toggle-stack">
+                <button class="lora-btn-action lora-btn-archdel" title="Remove it" aria-label="Remove it"${dl ? ' disabled' : ''}><i data-lucide="trash-2" size="16"></i></button>
+                <button class="lora-btn-action lora-btn-redl" title="Download it again" aria-label="Download it again"><i data-lucide="download" size="16"></i></button>
+            </div>`;
+        row.onclick = () => { if (typeof Toast !== 'undefined') Toast.show({ text: dl ? 'Downloading on the PC.' : 'Archived. The download button gets it back.', duration: 'short' }); };
+        const see = row.querySelector('.lora-arch-see');
+        if (see) see.onclick = e => { e.stopPropagation(); if (typeof closeLoraModal === 'function') closeLoraModal(); CivitaiTab.showDownloads(); };
+        row.querySelector('.lora-btn-archdel').onclick = e => { e.stopPropagation(); if (window.CivitaiTab && CivitaiTab.removeArchived) CivitaiTab.removeArchived(lora.name, 'lora'); };
+        row.querySelector('.lora-btn-redl').onclick = e => {
+            e.stopPropagation();
+            if (window.CivitaiTab && CivitaiTab.redownload) CivitaiTab.redownload(lora.name);
+            else if (typeof Toast !== 'undefined') Toast.show({ text: 'Needs Resolver Bridge on the PC.', duration: 'short' });
+        };
+        if (!thumb && this.hasSavedThumb(lora.name)) setTimeout(() => this.readCachedThumb(row.querySelector('.lora-item-thumb'), lora.name), 50);
+        return row;
+    },
     // One row of the list: a LoRA, a variant or ADD VARIANT (loravariants.js), or a group's header (loragroups.js).
     rowFor: function(lora, activePrompt, lv) {
         if (lora._groupHead) return window.LoraGroups.makeHead(lora);
+        if (lora._others) {
+            const row = document.createElement('div');
+            row.className = 'model-item-group-label lora-others';
+            row.textContent = 'Other LoRAs';
+            return row;
+        }
         if (lora._moreInAll) {
             // The search's matches the model type chip hides: tapping shows ALL, keeping the search.
             const row = document.createElement('div');
@@ -1369,6 +1438,7 @@ window.LoraManager = {
             return row;
         }
         if (lora._variant || lora._addVariant) return lv.makeRow(lora);
+        if (lora._archived) return this.archivedRow(lora);
         const tagId = this.resolveTagIdentifier(lora);
         // Ignoring case, as toggle() does.
         const isActive = activePrompt.toLowerCase().includes(`<lora:${String(tagId).toLowerCase()}:`);
@@ -1646,7 +1716,8 @@ window.LoraManager = {
         }
 
         // Possible extensions, the one that last found a thumbnail first (fewer failed requests).
-        const candidates = ['.png', '.jpg', '.preview.png', '.jpeg', '.webp'];
+        // .preview.jpeg / .jpg / .webp: as resolver-bridge (Civitai tab) saves Civitai's picture.
+        const candidates = ['.png', '.jpg', '.preview.png', '.jpeg', '.webp', '.preview.jpeg', '.preview.jpg', '.preview.webp'];
         // Remembered separately for checkpoints ('ckpt_' names), which may be named differently.
         const extKey = 'bojroThumbExt_' + (String(lora.name).startsWith('ckpt_') ? 'ckpt' : 'lora');
         const lastExt = localStorage.getItem(extKey);
