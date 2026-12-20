@@ -10,7 +10,7 @@ Control Forge Neo and ComfyUI from your Android phone. Generate, queue, edit, an
 
 [![Download APK and total downloads](https://img.shields.io/github/downloads/bojrodev/Resolver-Stable-Diffusion-Client-for-android/total?style=for-the-badge&label=Download%20APK&logo=android&color=3DDC84)](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest)
 [![Read the docs](https://img.shields.io/badge/Read%20the-Docs-FF9800?style=for-the-badge&logo=readthedocs&logoColor=white)](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/)
-[![Support the developer](https://img.shields.io/badge/SUPPORT-Donate-00C853?style=for-the-badge&logo=tether&logoColor=white)](https://bojrodev.github.io/Portfolio/)
+[![Support the developer](https://img.shields.io/badge/SUPPORT-Donate-00C853?style=for-the-badge&logo=tether&logoColor=white)](https://bojrodev.github.io)
 
 <table>
   <tr>
