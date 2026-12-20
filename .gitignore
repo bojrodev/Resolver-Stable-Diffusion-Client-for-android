@@ -39,3 +39,4 @@ __pycache__/
 /android/app/release/
 /extensions/resolver-bridge.zip
 /desktop_server/BojroDevPower-*.zip
+/ntc.json
