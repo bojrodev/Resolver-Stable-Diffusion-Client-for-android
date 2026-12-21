@@ -19,6 +19,7 @@ function loadConnectionConfig() {
 
     // 2. Load External Inputs
     if (document.getElementById('extUrlForge')) document.getElementById('extUrlForge').value = connectionConfig.extForge || '';
+    ComfyRemote.load(connectionConfig);
     if (document.getElementById('extUrlWake')) document.getElementById('extUrlWake').value = connectionConfig.extWake || '';
     
     // Cloudflare inputs
@@ -239,7 +240,7 @@ function buildWebUIUrl() {
 }
 
 function buildComfyUrl() {
-    if (connectionConfig.isRemote) return ""; 
+    if (connectionConfig.isRemote) return connectionConfig.extComfy || "";
     return constructLocalUrl(connectionConfig.portComfy || 8188);
 }
 
@@ -357,8 +358,7 @@ window.saveConfiguration = function(showToast = false) {
     
     // Save New Fields
     connectionConfig.extForge = extForge;
-    // Comfy/LLM external configs stay removed in remote mode; Wake is kept for Bojro Dev Power signals.
-    connectionConfig.extComfy = "";
+    ComfyRemote.save(connectionConfig);
     connectionConfig.extLlm = "";
     connectionConfig.extWake = extWake;
     
@@ -380,11 +380,7 @@ window.saveConfiguration = function(showToast = false) {
     }
     localStorage.setItem('bojroHostIp', HOST);
     
-    // Comfy is Local Only now, or empty if remote
-    const comfyUrl = buildComfyUrl();
-    if (comfyUrl) {
-        localStorage.setItem('comfyHost', comfyUrl.replace('http://','').replace('https://',''));
-    }
+    syncComfyConnection();
 
     if (showToast && Toast) Toast.show({ text: 'Configuration Saved', duration: 'short' });
 }

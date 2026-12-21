@@ -869,6 +869,10 @@
     // Magic Prompt's model list, fetched quietly at launch so the Scene model list is there without a LINK.
     function fetchModels() {
         if (typeof getLlmConfig !== 'function') return;
+        if (window.MagicSource && !active()) {
+            const tab = localStorage.getItem('bojroMagicTab') === 'describe' ? 'describe' : 'prompt';
+            if (MagicSource[tab].route !== 'local') return;
+        }
         const { baseUrl, model } = getLlmConfig();
         if (baseUrl && !model) connectToLlmService({ silent: true });
     }

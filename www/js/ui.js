@@ -1529,6 +1529,7 @@ window.openLlmModal = (mode) => {
     if (llmModalEl.classList.contains('hidden') && typeof lockBodyScroll === 'function') lockBodyScroll();
     llmModalEl.classList.remove('hidden');
     if (window.Scene) Scene.fixTab();
+    window.Describe?.refresh();
     
     const inputEl = document.getElementById('llmInput');
     const outputEl = document.getElementById('llmOutput');
@@ -1542,7 +1543,11 @@ window.openLlmModal = (mode) => {
     
     if (typeof lucide !== 'undefined') lucide.createIcons();
 
-    if (!getLlmConfig().model) connectToLlmService();
+    const source = window.MagicSource;
+    const tab = localStorage.getItem('bojroMagicTab') === 'describe' ? 'describe' : 'prompt';
+    if ((!source || source[tab].route === 'local') && !getLlmConfig().model && buildLlmUrl()) {
+        connectToLlmService({silent:true});
+    }
 }
 
 window.closeLlmModal = () => {
@@ -1578,7 +1583,9 @@ function updateLlmButtonState() {
     const { baseUrl, model } = getLlmConfig();
     const iterate = state.persistent && state.history.length > 0 && state.server === baseUrl && state.model === model;
     btn.disabled = !!state.busy;
-    btn.innerText = state.busy ? 'GENERATING...' : iterate ? 'ITERATE' : 'GENERATE PROMPT';
+    const source = window.MagicSource?.prompt;
+    btn.innerText = state.busy ? 'GENERATING...' : source && source.route !== 'local' ? source.label() :
+        iterate ? 'ITERATE' : 'GENERATE PROMPT';
     document.getElementById('llmResetBtn').disabled = !state.history.length;
     document.getElementById('llmUseBtn').disabled = !!state.busy || !state.output;
 }

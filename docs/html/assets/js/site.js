@@ -1,7 +1,7 @@
 // Resolver docs: the site map. Every page (in reading order), the sidebar's groups, and the search index.
 // A page with ready: false is listed in the sidebar as coming soon and left out of search and prev / next.
 window.SITE = {
-    version: '3.3',
+    version: '3.4',
     groups: [
         { name: 'Start', pages: ['index', 'getting-started'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
@@ -35,7 +35,7 @@ window.SITE = {
     // Search: one entry per section. t: title, p: page, h: heading id, k: words people might search for.
     index: [
         { t: 'Welcome to Resolver', p: 'index', h: '', k: 'home overview what is resolver android client forge comfyui stable diffusion' },
-        { t: 'What’s new in 3.3', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
+        { t: 'What’s new in 3.4', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },
@@ -118,6 +118,9 @@ window.SITE = {
         { t: 'Import and export wildcards', p: 'wildcards', h: 'import', k: 'import export civitai url file yaml txt dynamic prompts zip library bungles replace merge keep uninstall' },
         { t: 'Wildcard settings', p: 'wildcards', h: 'settings', k: 'same seed same picks no repeats combinations per run' },
         // Magic Prompt
+        { t: 'Choose a Magic Prompt source', p: 'magic-prompt', h: 'sources', k: 'local api external copy paste chatgpt gemini claude' },
+        { t: 'Connect a Magic Prompt API', p: 'magic-prompt', h: 'api', k: 'api key openai gemini claude openrouter custom endpoint vision' },
+        { t: 'Unload text and vision models', p: 'magic-prompt', h: 'memory', k: 'free vram unload eject describe' },
         { t: 'Setting up Magic Prompt', p: 'magic-prompt', h: 'setup', k: 'llm lm studio ollama model server port 1234 11434 link local ai' },
         { t: 'Magic Prompt: PROMPT', p: 'magic-prompt', h: 'prompt', k: 'idea generate prompt use as prompt persistent chat iterate system prompt' },
         { t: 'Bojro PromptMaster v3', p: 'magic-prompt', h: 'promptmaster', k: 'magic prompt model hugging face dolphin llama gguf lm studio download' },
@@ -152,6 +155,7 @@ window.SITE = {
         { t: 'Use In and Send image to', p: 'analyze', h: 'read', k: 'use in copy settings send inpaint img2img upscale controlnet lora not installed chips' },
         { t: 'Analyzer sticky bar', p: 'analyze', h: 'sticky', k: 'sticky bar' },
         // ComfyUI
+        { t: 'Remote ComfyUI', p: 'comfyui', h: 'remote', k: 'hosted ngrok cloudflare tunnel authentication websocket bearer api key' },
         { t: 'Switching on ComfyUI', p: 'comfyui', h: 'enable', k: 'comfyui comfy connect port 8188 visible tabs' },
         { t: 'ComfyUI templates (workflows)', p: 'comfyui', h: 'template', k: 'template workflow api format export load saved json' },
         { t: 'ComfyUI controls', p: 'comfyui', h: 'controls', k: 'ksampler clip text encode load image mask power lora loader extra nodes' },

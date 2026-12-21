@@ -17,7 +17,7 @@ async function performNativeRequest(url, options = {}) {
     const headers = { ...options.headers };
     
     // INJECT CLOUDFLARE CREDENTIALS
-    if (connectionConfig.isRemote && connectionConfig.isCloudflare && [connectionConfig.extForge, connectionConfig.extWake].some(base => base && window.ForgeAuth?.relative(url, base) != null)) {
+    if (!options.comfy && connectionConfig.isRemote && connectionConfig.isCloudflare && [connectionConfig.extForge, connectionConfig.extWake].some(base => base && window.ForgeAuth?.relative(url, base) != null)) {
         if (connectionConfig.cfClientId) headers['CF-Access-Client-Id'] = connectionConfig.cfClientId;
         if (connectionConfig.cfClientSecret) headers['CF-Access-Client-Secret'] = connectionConfig.cfClientSecret;
     }
@@ -48,6 +48,7 @@ async function performNativeRequest(url, options = {}) {
             url,
             headers,
             data,
+            ...(options.dataType === 'formData' ? { dataType: 'formData' } : {}),
             disableRedirects: options.redirect === 'error' || !!headers['CF-Access-Client-Secret'],
             ...(options.connectTimeout ? { connectTimeout: options.connectTimeout } : {}),
             ...(options.readTimeout ? { readTimeout: options.readTimeout } : {}),
@@ -90,13 +91,15 @@ async function performNativeRequest(url, options = {}) {
             status: response.status,
             statusText: ok ? "OK" : "Error",
             headers: responseHeaders,
-            json: async () => isBase64 ? JSON.parse(await (await blob()).text()) : raw,
+            json: async () => isBase64 ? JSON.parse(await (await blob()).text()) :
+                options.comfy && typeof raw === 'string' ? JSON.parse(raw) : raw,
             text: async () => isBase64 ? (await blob()).text() : responseText(),
             blob,
             arrayBuffer: async () => (await blob()).arrayBuffer()
         };
 
     } catch (error) {
+        if (options.comfy) throw new Error('Cannot reach ComfyUI. Check the tunnel, HTTPS certificate and network.');
         if (window.dbg && error?.name !== 'AbortError') window.dbg(`native ${method} ${String(url).replace(/^https?:\/\/[^/]+/, '')} failed after ${Date.now() - t0}ms: ${error?.message || error}`);
         if (error?.name !== 'AbortError') console.error("[NativeProxy] Request Failed:", error);
         throw error;
@@ -901,18 +904,27 @@ function llmPromptText(data) {
     return result;
 }
 
-// Reject obvious diffusion tags, not illustration subjects or ordinary sentences with commas.
-function llmLooksLikeTags(text) {
-    const fields = text.replace(/^(?:positive )?prompt:\s*/i, '').split(/[,\n]+/)
-        .map(s => s.trim().toLowerCase().replace(/^[(*\x60\s]+|(?::\d+(?:\.\d+)?)?[)*\x60.\s]+$/g, ''))
-        .filter(Boolean);
-    if (fields.length < 3) return false;
-    const marker = /^(?:score[_ ]\d+(?:[_ ]up)?|source_(?:anime|pony|cartoon)|rating_\w+|masterpiece|best quality|highres|absurdres|\d+(?:girls?|boys?|women|men)|solo)$/;
-    const hits = fields.slice(0, 10).filter(field => marker.test(field)).length;
-    if (hits >= 2 || /^score_\d/.test(fields[0])) return true;
-    if (/[.!?](?:\s|$)/.test(text)) return false;
-    const short = fields.filter(field => field.split(/\s+/).length <= 3).length;
-    return fields.length >= (hits ? 4 : 6) && short >= fields.length * 0.85;
+// Describe uses the same mode and sampling settings, with a fresh conversation.
+async function requestLlmPrompt(mode, { baseUrl, model, key }, user, previous = []) {
+    const prose = ['krea', 'flux', 'qwen'].includes(mode);
+    const system = { role: 'system', content: LLM_SYSTEM_PROMPTS[mode] };
+    const payload = {
+        model, messages: [system, ...previous, user],
+        temperature: prose ? 0.72 : 0.8, max_tokens: 300, top_p: 0.9,
+        repetition_penalty: prose ? 1.12 : 1.2, stream: false
+    };
+    const headers = { 'Content-Type': 'application/json' };
+    if (key) headers.Authorization = 'Bearer ' + key;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 180000);
+    try {
+        const data = await LlmMemory.chat(baseUrl, model, {
+            headers, body: JSON.stringify(payload), signal: controller.signal
+        });
+        return llmPromptText(data);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 window.generateLlmPrompt = async function() {
@@ -922,52 +934,42 @@ window.generateLlmPrompt = async function() {
     if (!state || state.busy) return;
     const idea = document.getElementById('llmInput').value.trim();
     if (!idea) return window.appAlert('Please enter an idea!');
+    const source = window.MagicSource?.prompt.snapshot();
     const history = state.history;
     const remember = state.persistent;
     state.busy = true;
     updateLlmButtonState();
     try {
+        if (source?.route === 'external') {
+            await MagicSource.handoff(source, LLM_SYSTEM_PROMPTS[mode], idea);
+            if (source.current() && activeLlmMode === mode) {
+                document.getElementById('llmPaste').scrollIntoView({block:'nearest'});
+            }
+            return;
+        }
+        if (source?.route === 'api') {
+            const result = await MagicSource.request(source, {mode, text:idea});
+            if (!result || !source.current() || state.input.trim() !== idea) return;
+            state.output = result;
+            if (activeLlmMode === mode) {
+                const output = document.getElementById('llmOutput');
+                output.value = result;
+                output.scrollIntoView({block:'nearest'});
+            }
+            return;
+        }
         let { baseUrl, key, model } = getLlmConfig();
         if (!model) {
             if (!await connectToLlmService()) return;
             const linked = getLlmConfig();
-            if (linked.baseUrl !== baseUrl || !linked.model) return;
+            if (linked.baseUrl !== baseUrl || !linked.model || (source && !source.current())) return;
             model = linked.model;
         }
         const user = { role: 'user', content: idea };
         const previous = remember && state.history === history &&
             state.server === baseUrl && state.model === model ? history : [];
-        const prose = ['krea', 'flux', 'qwen'].includes(mode);
-        const system = { role: 'system', content: LLM_SYSTEM_PROMPTS[mode] };
-        const payload = {
-            model, messages: [system, ...previous, user],
-            temperature: prose ? 0.72 : 0.8, max_tokens: 300, top_p: 0.9,
-            repetition_penalty: prose ? 1.12 : 1.2, stream: false
-        };
-        const headers = { 'Content-Type': 'application/json' };
-        if (key) headers.Authorization = 'Bearer ' + key;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 180000);
-        let data;
-        try {
-            data = await LlmMemory.chat(baseUrl, model, {
-                headers, body: JSON.stringify(payload), signal: controller.signal,
-                retryBody(reply) {
-                    if (!prose || !llmLooksLikeTags(llmPromptText(reply))) return;
-                    if (activeLlmMode === mode) document.getElementById('llmGenerateBtn').innerText = 'RETRYING...';
-                    // Preserve the exact system prompt. Do not teach the model its rejected output.
-                    const correction = { role: 'user', content: idea + '\n\nWrite one natural-language paragraph in complete sentences. Omit all score tags, quality tags and comma-separated tag lists.' };
-                    const context = state.history === history ? previous : [];
-                    return JSON.stringify({ ...payload, temperature: 0.35, messages: [system, ...context, correction] });
-                }
-            });
-        } finally {
-            clearTimeout(timer);
-        }
-        const result = llmPromptText(data);
-        if (prose && llmLooksLikeTags(result)) {
-            throw new Error('The model returned tags twice. Try rephrasing the idea or selecting another model.');
-        }
+        const result = await requestLlmPrompt(mode, { baseUrl, model, key }, user, previous);
+        if (source && !source.current()) return;
         state.output = result;
         // A reset or opt-out during generation replaces the array. Never restore discarded context.
         if (remember && state.persistent && state.history === history) {

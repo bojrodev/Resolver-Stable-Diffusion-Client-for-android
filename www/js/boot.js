@@ -359,14 +359,7 @@ window.onload = function() {
             if (view === 'gal' && typeof placeGalleryControls === 'function') placeGalleryControls();
             
             // 4. Auto-Connect ComfyUI if opened and not connected
-            if (view === 'comfy' && typeof connectToComfy === 'function') {
-                // Only connect if we have a host but no active socket
-                const savedHost = localStorage.getItem('comfyHost');
-                if(savedHost && (!window.comfySocket || window.comfySocket.readyState !== WebSocket.OPEN)) {
-                    // Slight delay to allow UI to render
-                    setTimeout(connectToComfy, 100); 
-                }
-            }
+            if (view === 'comfy' && typeof connectToComfy === 'function') connectToComfy();
 
             // The thumb-only sliders' fake thumbs are positioned from rendered width (0 while hidden), so resync when the tab is shown.
             if (view === 'inp' && typeof syncThumbOnlySliderPosition === 'function' && typeof THUMB_ONLY_SLIDER_IDS !== 'undefined') {

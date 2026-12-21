@@ -18,11 +18,20 @@
 
 <h2 id="enable">Switching it on</h2>
 <ol class="steps">
-    <li><b>Start ComfyUI so the phone can reach it</b><span class="muted">With <code>--listen --enable-cors-header</code>. See <a href="getting-started.html#comfy">Set up ComfyUI</a>.</span></li>
-    <li><b>Check the port</b><span class="muted"><span class="ui plain">Config → Connection → Local ports → Comfy</span>: 8188 unless you changed it.</span></li>
+    <li><b>Choose how to connect</b><span class="muted">On Wi-Fi, <a href="getting-started.html#comfy">set up local ComfyUI</a> and check <span class="ui plain">Config → Connection → Local ports → Comfy</span> (usually 8188). For a tunnel or hosted server, use <a href="#remote">Remote mode</a>.</span></li>
     <li><b>Show the tab</b><span class="muted"><span class="ui plain">Config → Interface → Visible tabs → COMFY</span>. A <i data-lucide="workflow" style="width:16px;height:16px;vertical-align:-3px"></i> appears in the dock.</span></li>
-    <li><b>Tap CONNECT</b><span class="muted">Grey: not connected; a green pulse: connecting; a purple glow: connected. If the connection drops it tries again by itself, waiting a little longer each time.</span></li>
+    <li><b>Open COMFY</b><span class="muted">The tab connects automatically. Tap CONNECT to try again if needed.</span></li>
 </ol>
+
+<h2 id="remote">Remote ComfyUI</h2>
+<p>In <span class="ui plain">Config → Connection → Remote</span>, paste the HTTPS base address into <b>ComfyUI URL</b>. Keep a proxy prefix such as <code>https://host.example/gpu/comfy</code>. Leave off <code>/prompt</code>, <code>/ws</code>, query strings and credentials. You can leave Forge URL empty.</p>
+<ul>
+    <li><b>Cloudflare Tunnel</b> — point the tunnel at <code>http://localhost:8188</code>. For Access, create a <a href="https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/">service token</a> allowed by a <b>Service Auth</b> policy. Choose Cloudflare Access under ComfyUI authentication and paste its Client ID and secret. The Forge switch is separate.</li>
+    <li><b>ngrok</b> — forward ComfyUI’s port (usually <code>8188</code>) and use the HTTPS forwarding address. Resolver handles the <a href="https://ngrok.com/docs/pricing-limits/free-plan-limits">ngrok browser warning</a> on standard ngrok domains. If the endpoint uses Basic authentication, enter that login.</li>
+    <li><b>Hosted servers</b> — use the server’s direct <a href="https://docs.comfy.org/development/comfyui-server/comms_routes">ComfyUI API</a> address. Choose Basic login, Bearer token or <code>X-API-Key</code> as required. Interactive login pages and proprietary job APIs need a compatible gateway.</li>
+</ul>
+<p>Tap <b>TEST COMFYUI</b> to check queue access without generating an image. <b>Live progress</b> means the WebSocket connected. With HTTP alone, Resolver checks the submitted job’s history and downloads the finished images. Forward WebSocket upgrades on <code>/ws</code> for step counts and previews. Use the same backend for the queue, history, uploads and results.</p>
+<p>Protect the endpoint before sharing it with your phone. A tunnel address alone gives no access control. ComfyUI credentials stay on the device, outside backups. Changing the URL or authentication method clears them.</p>
 
 <h2 id="template">Templates: your workflows</h2>
 <div class="split">

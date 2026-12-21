@@ -3,9 +3,7 @@
    ========================================= */
 
 // Renamed globals to avoid conflict with main app
-let comfyBaseUrl = "http://127.0.0.1:8188";
-let comfySocket = null;
-let comfyClientId = crypto.randomUUID();
+let comfyConnection = null;
 let comfyLoadedWorkflow = null; 
 let comfyInputMap = {};
 let comfyNodeIds = new Map();
@@ -47,72 +45,134 @@ var comfyMaskTargetNodeId = null;
 
 // --- 1. CONNECTION & SETUP ---
 
-function connectToComfy() {
-    const configured = typeof buildComfyUrl === 'function' ? buildComfyUrl() : '';
-    const manual = document.getElementById('comfyHostInput')?.value;
-    const address = (configured || manual || localStorage.getItem('comfyHost') || '127.0.0.1:8188').trim();
+function comfyNote(message) {
+    document.getElementById('comfyConnectionNote').textContent = message;
+    document.getElementById('comfyTestResult').textContent = connectionConfig.isRemote ? message : '';
+}
 
+function syncComfyConnection() {
+    const s = comfyConnection;
+    if (!s || (s.baseUrl === buildComfyUrl() && s.remote === !!connectionConfig.isRemote &&
+        (!s.remote || s.revision === ComfyRemote.revision))) return;
+    if (comfyActiveRun) {
+        comfyNote('The current job stays on its original server. Connect again when it finishes.');
+        return;
+    }
+    disconnectComfy();
+}
+
+function disconnectComfy() {
+    const session = comfyConnection;
+    comfyConnection = null;
+    clearTimeout(comfyReconnectTimer);
+    session?.abort.abort();
+    session?.close?.();
+    for (const name of Object.keys(comfyServerLists)) comfyServerLists[name] = [];
+    updateComfyStatus('disconnected');
+    comfyNote('');
+    if (comfyLoadedWorkflow) buildComfyUI(comfyLoadedWorkflow);
+}
+
+async function connectToComfy(test = false) {
+    syncComfyConnection();
+    if (comfyActiveRun || (comfyConnection && !test)) return;
+    if (comfyConnection) disconnectComfy();
+    clearTimeout(comfyReconnectTimer);
+    const remote = !!connectionConfig.isRemote;
+    const baseUrl = buildComfyUrl();
+    const session = comfyConnection = {
+        baseUrl, remote, revision: ComfyRemote.revision, abort: new AbortController(),
+        ready: false, live: false, clientId: ComfyRemote.newId()
+    };
+    updateComfyStatus('connecting');
+    comfyNote('Checking ComfyUI…');
     try {
-        const url = new URL(/^https?:\/\//i.test(address) ? address : `http://${address}`);
-        const baseUrl = url.origin + url.pathname.replace(/\/+$/, '');
-        if (baseUrl === comfyBaseUrl && comfySocket &&
-            (comfySocket.readyState === WebSocket.CONNECTING || comfySocket.readyState === WebSocket.OPEN)) return;
-
-        clearTimeout(comfyReconnectTimer);
-        if (comfySocket) {
-            comfySocket.onclose = null;
-            comfySocket.onmessage = null;
-            comfySocket.close();
+        if (!baseUrl) throw Error(remote ? 'Set the HTTPS ComfyUI URL in CFG → Connection → Remote.' : 'Set your Local IP and Comfy port in CFG → Connection.');
+        if (remote) {
+            session.headers = ComfyRemote.headers(baseUrl);
+            const res = await ComfyRemote.request(session, '/prompt');
+            const info = await res.json().catch(() => null);
+            if (typeof info?.exec_info?.queue_remaining !== 'number') throw Error('Expected ComfyUI queue status. Check the API base path.');
+            if (session !== comfyConnection) return;
+            readyComfy(session);
         }
-        updateComfyStatus('connecting');
-        if (comfyActiveRun) finishComfyRun(comfyActiveRun, 'DISCONNECTED');
-
-        const socket = new WebSocket(`${baseUrl.replace(/^http/, 'ws')}/ws?clientId=${comfyClientId}`);
-        comfyBaseUrl = baseUrl;
-        comfySocket = socket;
-        socket.binaryType = 'arraybuffer';
-
-        socket.onopen = async () => {
-            if (socket !== comfySocket) return;
-            updateComfyStatus('connected');
-            comfyReconnectAttempts = 0;
-            await Promise.all([
-                fetchComfyList('CheckpointLoaderSimple', 'ckpt_name', 'checkpoints', socket),
-                fetchComfyList('LoraLoader', 'lora_name', 'loras', socket),
-                fetchComfyList('VAELoader', 'vae_name', 'vaes', socket),
-                fetchComfyList('CLIPLoader', 'clip_name', 'clips', socket),
-                fetchComfyList('UNETLoader', 'unet_name', 'unets', socket),
-                fetchComfyList('KSampler', 'sampler_name', 'samplers', socket),
-                fetchComfyList('KSampler', 'scheduler', 'schedulers', socket)
-            ]);
-            if (socket === comfySocket && comfyLoadedWorkflow) buildComfyUI(comfyLoadedWorkflow);
-        };
-
-        socket.onclose = () => {
-            if (socket !== comfySocket) return;
-            comfySocket = null;
-            updateComfyStatus('disconnected');
-            if (comfyActiveRun?.socket === socket) finishComfyRun(comfyActiveRun, 'DISCONNECTED');
-            const delay = Math.min(1000 * Math.pow(2, comfyReconnectAttempts), MAX_RECONNECT_DELAY);
-            comfyReconnectTimer = setTimeout(() => {
-                comfyReconnectAttempts++;
-                connectToComfy();
-            }, delay);
-        };
-
-        socket.onmessage = event => {
-            if (socket === comfySocket) handleComfyMessage(event);
-        };
-    } catch (error) {
-        console.warn('[ComfyUI] Could not connect:', error);
-        updateComfyStatus('disconnected');
+        openComfySocket(session);
+    } catch (e) {
+        if (session !== comfyConnection) return;
+        disconnectComfy();
+        comfyNote(e.message);
     }
 }
 
-function comfyImageUrl(filename, type, subfolder = '', bustCache = false, baseUrl = comfyBaseUrl) {
+async function openComfySocket(session) {
+    const addr = session.baseUrl.replace(/^http/, 'ws') + '/ws?clientId=' + session.clientId;
+    const opened = () => {
+        if (session !== comfyConnection) return;
+        session.live = true;
+        comfyReconnectAttempts = 0;
+        if (session.ready) comfyNote('Remote · Live progress');
+        else readyComfy(session);
+    };
+    const closed = () => {
+        if (session !== comfyConnection) return;
+        session.live = false;
+        if (session.remote) {
+            comfyNote('Remote · HTTP results only. Live previews unavailable.');
+            if (comfyActiveRun?.promptId) scheduleComfyHistory(comfyActiveRun, 0);
+        } else {
+            if (comfyActiveRun) finishComfyRun(comfyActiveRun, 'DISCONNECTED');
+            disconnectComfy();
+            comfyNote('Connection lost. Reconnecting…');
+        }
+        const delay = Math.min(1000 * 2 ** comfyReconnectAttempts++, MAX_RECONNECT_DELAY);
+        comfyReconnectTimer = setTimeout(() => {
+            if (!session.remote && !connectionConfig.isRemote && session.baseUrl === buildComfyUrl()) connectToComfy();
+            else if (session === comfyConnection) openComfySocket(session);
+        }, delay);
+    };
+    try {
+        const available = await ComfyRemote.socket(session, addr, opened, event => {
+            if (session === comfyConnection) handleComfyMessage(event);
+        }, closed);
+        if (available === false && session === comfyConnection) comfyNote('Remote · HTTP results only. Use the current APK for authenticated live previews.');
+    } catch { closed(); }
+}
+
+async function readyComfy(session) {
+    session.ready = true;
+    updateComfyStatus('connected');
+    comfyNote(session.remote ? 'Remote · HTTP connected' : 'Local · Live progress');
+    const nodes = {
+        CheckpointLoaderSimple: { ckpt_name: 'checkpoints' },
+        LoraLoader: { lora_name: 'loras' },
+        VAELoader: { vae_name: 'vaes' },
+        CLIPLoader: { clip_name: 'clips' },
+        UNETLoader: { unet_name: 'unets' },
+        KSampler: { sampler_name: 'samplers', scheduler: 'schedulers' }
+    };
+    await Promise.all(Object.entries(nodes).map(([type, fields]) => fetchComfyList(type, fields, session)));
+    if (session === comfyConnection && comfyLoadedWorkflow) buildComfyUI(comfyLoadedWorkflow);
+}
+
+function comfyImagePath(filename, type, subfolder = '', bustCache = false) {
+    if (type === 'input' && !subfolder && filename.includes('/')) {
+        const split = filename.lastIndexOf('/');
+        subfolder = filename.slice(0, split);
+        filename = filename.slice(split + 1);
+    }
     const query = new URLSearchParams({ filename, type, subfolder });
     if (bustCache) query.set('t', Date.now());
-    return `${baseUrl}/view?${query}`;
+    return '/view?' + query;
+}
+
+async function comfyImageUrl(session, ...args) {
+    const path = comfyImagePath(...args);
+    if (!session.remote) return session.baseUrl + path;
+    // An <img> cannot send API headers. Fetch once and reuse the protected result locally.
+    const response = await ComfyRemote.request(session, path, { responseType: 'blob' });
+    const blob = await response.blob();
+    if (!blob.size || !/^(image\/|application\/octet-stream)/i.test(blob.type)) throw Error('Expected a ComfyUI image.');
+    return comfyBlobDataUrl(blob);
 }
 
 function updateComfyStatus(status) {
@@ -142,20 +202,19 @@ function updateComfyStatus(status) {
     if(window.lucide) lucide.createIcons();
 }
 
-async function fetchComfyList(nodeType, inputName, targetList, socket) {
+async function fetchComfyList(nodeType, fields, session) {
     try {
-        const res = await fetch(`${comfyBaseUrl}/object_info/${nodeType}`);
+        const res = await ComfyRemote.request(session, '/object_info/' + nodeType);
         if (!res.ok) return;
         const data = await res.json();
-        if (socket !== comfySocket) return;
-        const inputs = data[nodeType].input.required;
-        
-        if (inputs[inputName] && Array.isArray(inputs[inputName][0])) {
-            comfyServerLists[targetList] = inputs[inputName][0];
+        if (session !== comfyConnection) return;
+        const inputs = data[nodeType]?.input?.required;
+        for (const [name, target] of Object.entries(fields)) {
+            const spec = inputs?.[name];
+            const choices = spec?.[0] === 'COMBO' ? spec[1]?.options : spec?.[0];
+            if (Array.isArray(choices)) comfyServerLists[target] = choices;
         }
-    } catch (e) {
-        // console.warn(`Skipping ${nodeType} fetch`);
-    }
+    } catch { /* Individual node types may be unavailable on a hosted instance. */ }
 }
 
 // --- 2. WORKFLOW PARSER & PERSISTENCE ---
@@ -184,7 +243,7 @@ function loadWorkflowFile(event) {
             localStorage.setItem('bojro_comfy_snapshot', jsonStr);
             localStorage.setItem('bojro_comfy_snapshot_name', fileName);
             
-            if (!comfyActiveRun && comfySocket?.readyState === WebSocket.OPEN) {
+            if (!comfyActiveRun && comfyConnection?.ready) {
                 document.getElementById('comfyQueueBtn').disabled = false;
             }
         } catch (err) {
@@ -721,9 +780,6 @@ function createComfyImageUpload(parent, nodeId, inputs, title) {
     const placeholderId = `placeholder_${safeNodeId}`;
     const statusId = `status_${safeNodeId}`;
     const currentImgName = inputs.image || "No image selected";
-    const currentImgUrl = inputs.image ? comfyImageUrl(inputs.image, 'input') : '';
-    const displayStyle = currentImgUrl ? 'display:block;' : 'display:none;';
-
     const collapseKey = 'node_' + safeNodeId;
     const state = getCollapseClass(collapseKey);
 
@@ -735,8 +791,8 @@ function createComfyImageUpload(parent, nodeId, inputs, title) {
         
         <div class="col ${state}">
             <div style="background:rgba(0,0,0,0.3); border-radius:8px; margin-bottom:10px; overflow:hidden; min-height:120px; display:flex; align-items:center; justify-content:center; border:1px solid var(--border-color);">
-                <img id="${thumbId}" src="${escapeHtmlAttr(currentImgUrl)}" style="width:100%; height:auto; max-height:250px; object-fit:contain; ${displayStyle}" onerror="this.style.display='none'">
-                <div id="${placeholderId}" style="color:var(--text-muted); font-size:10px; ${currentImgUrl ? 'display:none' : 'display:block'}">
+                <img id="${thumbId}" style="width:100%; height:auto; max-height:250px; object-fit:contain; display:none;" onerror="this.style.display='none'">
+                <div id="${placeholderId}" style="color:var(--text-muted); font-size:10px; display:block">
                     <i data-lucide="image" size="24" style="opacity:0.5; margin-bottom:5px;"></i><br>NO IMAGE
                 </div>
             </div>
@@ -764,6 +820,17 @@ function createComfyImageUpload(parent, nodeId, inputs, title) {
     `;
     
     parent.appendChild(wrapper);
+    const session = comfyConnection;
+    if (inputs.image && session?.ready) {
+        const thumb = wrapper.querySelector('img');
+        const name = inputs.image;
+        comfyImageUrl(session, name, 'input').then(url => {
+            if (session !== comfyConnection || inputs.image !== name || !thumb.isConnected) return;
+            thumb.src = url;
+            thumb.style.display = 'block';
+            document.getElementById(placeholderId).style.display = 'none';
+        }).catch(() => {}); // A template may refer to an image from another machine.
+    }
 }
 
 async function clearComfyImage(nodeId) {
@@ -853,6 +920,18 @@ function randomizeComfySeed(uid) {
     updateComfyValue(safeId(nodeId), field, random);
 }
 
+async function sendComfyImage(formData) {
+    const session = comfyConnection;
+    if (!session?.ready || session.baseUrl !== buildComfyUrl() || (session.remote && session.revision !== ComfyRemote.revision))
+        throw Error('Connect to ComfyUI first.');
+    const res = await ComfyRemote.request(session, '/upload/image', { method: 'POST', body: formData });
+    if (!res.ok) throw Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (session !== comfyConnection) throw Error('ComfyUI server changed during upload.');
+    if (!data?.name) throw Error('ComfyUI returned no filename.');
+    return data.subfolder ? data.subfolder + '/' + data.name : data.name;
+}
+
 async function uploadComfyImage(nodeId, inputId) {
     const fileInput = document.getElementById(inputId);
     const statusSpan = document.getElementById(`status_${nodeId}`);
@@ -874,15 +953,9 @@ async function uploadComfyImage(nodeId, inputId) {
     if(statusSpan) statusSpan.innerText = "UPLOADING...";
 
     try {
-        const resp = await fetch(`${comfyBaseUrl}/upload/image`, {
-            method: 'POST',
-            body: formData
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const data = await resp.json();
-        
+        const name = await sendComfyImage(formData);
         // 1. Update Memory
-        updateComfyValue(nodeId, 'image', data.name);
+        updateComfyValue(nodeId, 'image', name);
         
         // 2. Update Status
         if(statusSpan) {
@@ -893,11 +966,11 @@ async function uploadComfyImage(nodeId, inputId) {
 
         // 3. Update Visuals
         if (thumbImg) {
-            thumbImg.src = comfyImageUrl(data.name, 'input', data.subfolder, true);
+            thumbImg.src = await comfyImageUrl(comfyConnection, name, 'input', '', true);
             thumbImg.style.display = 'block';
         }
         if (placeholder) placeholder.style.display = 'none';
-        if (labelSpan) labelSpan.innerText = data.name;
+        if (labelSpan) labelSpan.innerText = name;
 
     } catch (e) {
         await window.appAlert("Upload Failed: " + e, { title: 'Upload Failed', danger: true });
@@ -907,17 +980,17 @@ async function uploadComfyImage(nodeId, inputId) {
 
 async function queueComfyPrompt() {
     if (comfyActiveRun || !comfyLoadedWorkflow) return;
-    if (!comfySocket || comfySocket.readyState !== WebSocket.OPEN) {
+    if (!comfyConnection?.ready) {
         await window.appAlert("Not Connected!");
         return;
     }
 
     const run = {
-        socket: comfySocket,
-        baseUrl: comfyBaseUrl,
+        session: comfyConnection,
         promptId: null,
         pendingMessages: [],
         outputs: [],
+        images: new Map(),
         started: false,
         previewActive: false,
         stopRequested: false
@@ -938,25 +1011,26 @@ async function queueComfyPrompt() {
         await LlmMemory.beforeImage();
         if (run !== comfyActiveRun) return;
         if (run.stopRequested) return finishComfyRun(run, 'INTERRUPTED');
-        const res = await fetch(`${run.baseUrl}/prompt`, {
+        const res = await ComfyRemote.request(run.session, '/prompt', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt: comfyLoadedWorkflow, client_id: comfyClientId })
+            body: JSON.stringify({ prompt: comfyLoadedWorkflow, client_id: run.session.clientId })
         });
         const data = await res.json().catch(() => null);
         if (run !== comfyActiveRun) return;
         if (!res.ok) {
             throw new Error(data?.error?.message || data?.error?.details || `HTTP ${res.status}`);
         }
-        if (typeof data?.prompt_id !== 'string' || !data.prompt_id) {
+        if (typeof data?.prompt_id !== 'string' || !data.prompt_id || ['.', '..'].includes(data.prompt_id)) {
             throw new Error('ComfyUI returned no prompt ID.');
         }
 
         run.promptId = data.prompt_id;
+        if (run.session.remote) scheduleComfyHistory(run, run.session.live ? 10000 : 1200);
         // The WebSocket can deliver events before the HTTP queue response.
         for (const message of run.pendingMessages) handleComfyRunMessage(run, message);
         run.pendingMessages.length = 0;
-        if (run.stopRequested && run === comfyActiveRun) await stopComfyPrompt(run);
+        if (run.stopRequested && run === comfyActiveRun && !run.downloading) await stopComfyPrompt(run);
     } catch (error) {
         if (run !== comfyActiveRun) return;
         finishComfyRun(run, 'ERROR');
@@ -966,7 +1040,7 @@ async function queueComfyPrompt() {
 
 async function interruptComfy() {
     const run = comfyActiveRun;
-    if (!run || run.stopRequested) return;
+    if (!run || run.stopRequested || run.downloading) return;
     run.stopRequested = true;
     document.getElementById('comfyProgressText').innerText = 'STOPPING';
     if (run.promptId) await stopComfyPrompt(run);
@@ -974,7 +1048,7 @@ async function interruptComfy() {
 
 async function stopComfyPrompt(run) {
     const post = async (path, body) => {
-        const response = await fetch(`${run.baseUrl}${path}`, {
+        const response = await ComfyRemote.request(run.session, path, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
@@ -988,7 +1062,7 @@ async function stopComfyPrompt(run) {
             if (run !== comfyActiveRun) return;
 
             // A queued prompt may have started while the removal request was in flight.
-            const response = await fetch(`${run.baseUrl}/queue`);
+            const response = await ComfyRemote.request(run.session, '/queue');
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const { queue_running } = await response.json();
             if (run !== comfyActiveRun) return;
@@ -999,6 +1073,7 @@ async function stopComfyPrompt(run) {
         }
 
         await post('/interrupt', { prompt_id: run.promptId });
+        if (run === comfyActiveRun && run.session.remote) scheduleComfyHistory(run, 500);
     } catch (error) {
         if (run !== comfyActiveRun) return;
         run.stopRequested = false;
@@ -1056,7 +1131,7 @@ function handleComfyMessage(event) {
 }
 
 function handleComfyRunMessage(run, { type, data }) {
-    if (run !== comfyActiveRun) return;
+    if (run !== comfyActiveRun || run.downloading) return;
     const matchesPrompt = data.prompt_id === run.promptId;
     if (type === 'execution_start' || type === 'progress' || (type === 'executing' && data.node !== null)) {
         run.previewActive = matchesPrompt;
@@ -1066,28 +1141,11 @@ function handleComfyRunMessage(run, { type, data }) {
 
     if (type === 'executed') {
         run.started = true;
-        const image = data.output?.images?.[0];
-        if (image?.filename) {
-            const url = comfyImageUrl(image.filename, image.type || 'output', image.subfolder, false, run.baseUrl);
-            run.outputs.push(url);
-            const gallery = document.getElementById('comfyGalleryContainer');
-            if (gallery) {
-                const tile = document.createElement('div');
-                tile.className = 'gallery-item';
-                tile.innerHTML = `
-                    <img src="${escapeHtmlAttr(url)}">
-                    <div class="gallery-tag">OUTPUT ${gallery.children.length + 1}</div>
-                `;
-                tile.onclick = () => handleComfyItemClick(tile, url);
-                gallery.appendChild(tile);
-            }
-
-            const preview = document.getElementById('comfyLivePreview');
-            if (preview) {
-                preview.src = url;
-                preview.style.opacity = 1.0;
-            }
-            releaseComfyPreview();
+        for (const image of data.output?.images || []) {
+            if (!image?.filename) continue;
+            const path = comfyImagePath(image.filename, image.type || 'output', image.subfolder);
+            if (run.session.remote) run.images.set(path, image);
+            else showComfyOutput(run, run.session.baseUrl + path);
         }
     } else if (type === 'progress') {
         const { value, max } = data;
@@ -1102,14 +1160,135 @@ function handleComfyRunMessage(run, { type, data }) {
     } else if (type === 'execution_interrupted') {
         finishComfyRun(run, 'INTERRUPTED');
     } else if (type === 'execution_success' || (type === 'executing' && data.node === null)) {
-        finishComfyRun(run, 'COMPLETE');
+        if (!run.session.remote) finishComfyRun(run, 'COMPLETE');
+        else if (run.images.size) downloadComfyOutputs(run);
+        else {
+            run.success = true;
+            scheduleComfyHistory(run, 250);
+        }
+    }
+}
+
+function showComfyOutput(run, url) {
+    run.outputs.push(url);
+    const gallery = document.getElementById('comfyGalleryContainer');
+    if (gallery) {
+        const tile = document.createElement('div');
+        tile.className = 'gallery-item';
+        const img = new Image();
+        img.src = url;
+        const tag = document.createElement('div');
+        tag.className = 'gallery-tag';
+        tag.textContent = 'OUTPUT ' + (gallery.children.length + 1);
+        tile.append(img, tag);
+        tile.onclick = () => handleComfyItemClick(tile, url);
+        gallery.appendChild(tile);
+    }
+    releaseComfyPreview();
+    const preview = document.getElementById('comfyLivePreview');
+    preview.src = url;
+    preview.style.opacity = 1;
+}
+
+async function downloadComfyOutputs(run) {
+    if (run !== comfyActiveRun || run.downloading) return;
+    run.downloading = true;
+    run.previewActive = false;
+    clearTimeout(run.historyTimer);
+    let failure;
+    for (const image of run.images.values()) {
+        document.getElementById('comfyProgressText').innerText = 'DOWNLOADING';
+        try {
+            const url = await comfyImageUrl(run.session, image.filename, image.type || 'output', image.subfolder);
+            if (run !== comfyActiveRun) return;
+            showComfyOutput(run, url);
+        } catch (e) { failure = e; }
+    }
+    finishComfyRun(run, failure && !run.outputs.length ? 'DOWNLOAD FAILED' : 'COMPLETE');
+    if (failure) window.appAlert('Job finished but an image could not be retrieved. ' + failure.message, { title: 'ComfyUI download', danger: true });
+}
+
+// A proxy may accept HTTP but reject the socket upgrade, or drop it mid-job.
+// Only read this prompt's history. Never repeat the generation POST.
+function scheduleComfyHistory(run, delay) {
+    if (run !== comfyActiveRun || run.downloading || run.polling) return;
+    clearTimeout(run.historyTimer);
+    run.historyTimer = setTimeout(() => checkComfyHistory(run), delay);
+}
+
+// Queue responses may contain the full workflows. Sample sparingly and only
+// retain whether this specific job is pending or running.
+async function checkComfyQueue(run, label) {
+    const res = await ComfyRemote.request(run.session, '/queue');
+    const queue = await res.json();
+    if (run !== comfyActiveRun || run.downloading || run.success || run.session.live) return;
+    if (!Array.isArray(queue.queue_running) || !Array.isArray(queue.queue_pending)) return;
+    const ours = row => row[1] === run.promptId;
+    run.started = queue.queue_running.some(ours);
+    if (run.started || queue.queue_pending.some(ours)) {
+        run.missing = 0;
+        if (!run.stopRequested) label.innerText = run.started ? 'RUNNING' : 'QUEUED';
+    } else if ((run.missing = (run.missing || 0) + 1) >= 3) {
+        finishComfyRun(run, run.stopRequested ? 'INTERRUPTED' : 'STATUS UNAVAILABLE');
+        if (!run.stopRequested) window.appAlert('This job disappeared from the server queue and history. Check your ComfyUI server before submitting again.');
+    }
+}
+
+async function checkComfyHistory(run) {
+    if (run !== comfyActiveRun || run.downloading) return;
+    run.polling = true;
+    const label = document.getElementById('comfyProgressText');
+    try {
+        const response = await ComfyRemote.request(run.session, '/history/' + encodeURIComponent(run.promptId));
+        const history = await response.json();
+        if (run !== comfyActiveRun || run.downloading) return;
+        const item = history?.[run.promptId];
+        if (item) {
+            const status = item.status || {};
+            const error = status.messages?.find(([type]) => type === 'execution_error' || type === 'execution_interrupted');
+            if (error || status.status_str === 'error') {
+                handleComfyRunMessage(run, { type: error?.[0] || 'execution_error', data: { prompt_id: run.promptId, exception_message: error?.[1]?.exception_message } });
+                return;
+            }
+            if (status.completed !== false) {
+                for (const output of Object.values(item.outputs || {})) {
+                    handleComfyRunMessage(run, { type: 'executed', data: { prompt_id: run.promptId, output } });
+                }
+                return downloadComfyOutputs(run);
+            }
+        }
+        if (run.success && (run.emptyReads = (run.emptyReads || 0) + 1) >= 4) {
+            finishComfyRun(run, 'COMPLETE');
+            return;
+        }
+        if (!run.session.live && !run.success && (!run.nextQueueCheck || Date.now() >= run.nextQueueCheck)) {
+            run.nextQueueCheck = Date.now() + 15000;
+            if (!run.stopRequested) label.innerText = 'WAITING FOR RESULT';
+            // Some hosted servers allow individual history but hide the shared queue.
+            await checkComfyQueue(run, label).catch(() => {});
+        }
+        run.failures = 0;
+    } catch (e) {
+        if (run !== comfyActiveRun || run.downloading) return;
+        run.failures = (run.failures || 0) + 1;
+        if (run.failures >= 5 && (!run.session.live || run.success)) {
+            finishComfyRun(run, 'STATUS UNAVAILABLE');
+            window.appAlert('Check job ' + run.promptId + ' on the server before generating again. ' + e.message, { title: 'ComfyUI connection', danger: true });
+            return;
+        }
+        if (!run.session.live) label.innerText = 'RECONNECTING';
+    } finally {
+        run.polling = false;
+        scheduleComfyHistory(run, run.success ? 1000 : run.session.live ? 12000 : 2500);
     }
 }
 
 function finishComfyRun(run, status) {
     if (run !== comfyActiveRun) return;
+    clearTimeout(run.historyTimer);
     comfyActiveRun = null;
     releaseComfyPreview();
+    syncComfyConnection();
 
     const completed = status === 'COMPLETE';
     const bar = document.getElementById('comfyProgressBar');
@@ -1118,7 +1297,7 @@ function finishComfyRun(run, status) {
     if (bar) bar.style.width = completed ? '100%' : '0%';
     if (text) text.innerText = status;
     if (btn) {
-        btn.disabled = status === 'DISCONNECTED' || !comfyLoadedWorkflow || comfySocket?.readyState !== WebSocket.OPEN;
+        btn.disabled = status === 'DISCONNECTED' || !comfyLoadedWorkflow || !comfyConnection?.ready;
         btn.innerHTML = `<i data-lucide="play"></i> GENERATE`;
     }
     if (window.lucide) lucide.createIcons();
@@ -1136,8 +1315,8 @@ function finishComfyRun(run, status) {
 }
 
 async function saveComfyToMainGallery(url) {
-    const blob = await fetchImageBlob(url);
-    const savedId = await saveImageToDBInBackground(await comfyBlobDataUrl(blob));
+    const data = url.startsWith('data:') ? url : await comfyBlobDataUrl(await fetchImageBlob(url));
+    const savedId = await saveImageToDBInBackground(data);
     if (savedId == null) throw new Error('Could not save the image to History.');
 }
 
@@ -1422,7 +1601,7 @@ async function handleTmplClick(event, tmpl) {
             localStorage.setItem('bojro_comfy_snapshot', tmpl.data);
             localStorage.setItem('bojro_comfy_snapshot_name', tmpl.name);
             
-            if (!comfyActiveRun && comfySocket?.readyState === WebSocket.OPEN) {
+            if (!comfyActiveRun && comfyConnection?.ready) {
                 document.getElementById('comfyQueueBtn').disabled = false;
             }
             
@@ -1621,6 +1800,16 @@ async function startComfyMasking(nodeId) {
         return;
     }
 
+    let imageUrl;
+    const session = comfyConnection;
+    if (!session?.ready) return window.appAlert('Connect to ComfyUI first.');
+    try {
+        imageUrl = await comfyImageUrl(session, currentImageName, 'input', '', true);
+        if (session !== comfyConnection) return;
+    } catch (error) {
+        return window.appAlert(error.message, { title: 'Image Load Error', danger: true });
+    }
+
     // 2. Set Global Flags
     isComfyMaskingMode = true;
     comfyMaskTargetNodeId = nodeId;
@@ -1673,7 +1862,6 @@ async function startComfyMasking(nodeId) {
     if (typeof syncThumbOnlySliderPosition === 'function') syncThumbOnlySliderPosition('brushSize');
 
     // 6. Load the Image
-    const imageUrl = comfyImageUrl(currentImageName, 'input', '', true);
     const img = new Image();
     img.crossOrigin = "Anonymous";
     img.src = imageUrl;
@@ -1819,26 +2007,20 @@ async function finishComfyMasking() {
         formData.append("overwrite", "true");
 
         try {
-            const resp = await fetch(`${comfyBaseUrl}/upload/image`, {
-                method: 'POST',
-                body: formData
-            });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const data = await resp.json();
-
+            const name = await sendComfyImage(formData);
             // 5. Update Comfy Node Logic & Visuals
-            updateComfyValue(comfyMaskTargetNodeId, 'image', data.name);
+            updateComfyValue(comfyMaskTargetNodeId, 'image', name);
             
             const thumbImg = document.getElementById(`thumb_${comfyMaskTargetNodeId}`);
             const labelSpan = document.getElementById(`label_${comfyMaskTargetNodeId}`);
             const placeholder = document.getElementById(`placeholder_${comfyMaskTargetNodeId}`);
             
             if (thumbImg) {
-                thumbImg.src = comfyImageUrl(data.name, 'input', data.subfolder, true);
+                thumbImg.src = await comfyImageUrl(comfyConnection, name, 'input', '', true);
                 thumbImg.style.display = 'block';
             }
             if (placeholder) placeholder.style.display = 'none';
-            if (labelSpan) labelSpan.innerText = data.name; 
+            if (labelSpan) labelSpan.innerText = name;
             
             if (btn) btn.innerText = oldText;
             

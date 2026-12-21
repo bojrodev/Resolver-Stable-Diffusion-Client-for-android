@@ -1,4 +1,4 @@
-const CACHE_NAME = 'resolver-v3.3'; // Updated version to force a refresh
+const CACHE_NAME = 'resolver-v3.4'; // Updated version to force a refresh
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

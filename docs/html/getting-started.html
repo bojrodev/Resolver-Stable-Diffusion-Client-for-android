@@ -32,7 +32,7 @@
 
 <h2 id="install">Install the app</h2>
 <ol class="steps">
-    <li id="s-install"><b>Download the APK</b>Get the APK from the <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest" target="_blank" rel="noopener">latest GitHub release</a>. Version 3.3 requires the full Android installer, <code>Resolver-v3.3.apk</code>. The optional <a href="resolver-bridge.html">resolver-bridge.zip</a> goes on the Forge PC.</li>
+    <li id="s-install"><b>Download the APK</b>Get the APK from the <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest" target="_blank" rel="noopener">latest GitHub release</a>. For 3.4, install <code>Resolver-v3.4.apk</code> over your existing app. The optional <a href="resolver-bridge.html">resolver-bridge.zip</a> goes on the Forge PC.</li>
     <li><b>Install it</b>Open the file on your phone. Android may ask you to allow installing apps from your browser or file manager; allow it for that app.</li>
     <li><b>Updating later?</b>Install the new APK <b>over</b> the old one. Don’t uninstall first: uninstalling deletes your History, settings, LoRA data, styles and wildcards.</li>
 </ol>
@@ -162,7 +162,7 @@
     <li><b>Paste the address into Forge URL</b>The whole thing, starting with <code>https://</code>. If you also use Dev Power remotely, tunnel port <code>5000</code> the same way and paste it into <b>Dev Power (Wake) URL</b>.</li>
     <li><b>Behind Cloudflare Access?</b>If your tunnel is protected by Cloudflare Zero Trust, turn on <b>Cloudflare Zero Trust</b> and paste your service token’s <b>Client ID</b> and <b>Client secret</b>. The app sends them with every request.</li>
 </ol>
-<div class="callout note"><i data-lucide="info"></i><div><b>What works remotely</b><p>Remote mode has fields for Forge and Dev Power. Magic Prompt (your local AI model) uses the Local address only.</p></div></div>
+<div class="callout note"><i data-lucide="info"></i><div><b>Using ComfyUI remotely?</b><p>Forward its own port (usually <code>8188</code>) or use a hosted ComfyUI server. Set <b>ComfyUI URL</b> and its separate authentication, then tap <b>Test ComfyUI</b>. Forge and Dev Power are optional. <a href="comfyui.html#remote">Remote ComfyUI setup</a>.</p></div></div>
 <div class="callout danger"><i data-lucide="shield-alert"></i><div><b>Keep your tunnel private</b><p>Anyone with the tunnel address can use your Forge. Don’t share it publicly, and close the tunnel when you’re done. Cloudflare Zero Trust adds a login in front of it.</p></div></div>
 
 <h2 id="checklist">Setup checklist</h2>

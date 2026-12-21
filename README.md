@@ -38,6 +38,8 @@ Install the APK from the latest release on Android 10 or newer. On your PC, star
 
 Enter your PC’s LAN address in **Config → Connection**, then initialize Forge or tap **Connect** on the ComfyUI tab. [Setup and troubleshooting](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html)
 
+**Remote ComfyUI** — In **Config → Connection → Remote**, enter your hosted server or tunnel’s HTTPS base URL, choose ComfyUI authentication, then tap **Test ComfyUI**. Works independently of Forge and Resolver Bridge. [Cloudflare Access, ngrok and hosted setup](docs/html/comfyui.html#remote)
+
 ## Resolver Bridge · optional for Forge Neo
 
 Browse Civitai and Hugging Face in **Config → Advanced Control → Interface → Show browser**. Pair your PC to download and manage models. You can also grant permission to manage Forge extensions and restart Forge.
@@ -56,6 +58,8 @@ Browse Civitai and Hugging Face in **Config → Advanced Control → Interface �
 - **Choose Simple or Advanced Control.** Manage ADetailer, ControlNet, and Forge Couple by model family. Bojro Dev Power is an optional Windows helper for starting and stopping backend services.
 
 ## Magic Prompt and PromptMaster v3
+
+Choose **Local**, **API** or **External** independently for Prompt and Describe. Set up OpenAI, Gemini, Claude, OpenRouter or a compatible HTTPS service in **CFG → Advanced Control → Connection → Magic Prompt · LLM API**. External lets you copy instructions into a chat and paste the result back without a key. Magic Prompt works without Resolver Bridge.
 
 **[Bojro PromptMaster v3](https://huggingface.co/bojrodev/BojroPromptMaster_uncensored_v3-8B)** is an optional 8B text model based on Dolphin 3.0 Llama 3.1. It expands ideas into prompts for SDXL/Pony, Flux.1, and Z-Image Turbo.
 

@@ -21,8 +21,8 @@
     // Not backed up: History favourites (image numbers, which a fresh install gives to other images), the queue and a running
     // job's flag, recent lists and caches, the Civitai API key, and what this device last read from the PC (Forge's
     // updates, Civitai updates, downloads it started).
-    const SKIP = ['bojroLlmPendingUnload', 'bojroLastLlmServer', 'bojroCivitaiKey', 'bojroHfToken', 'bojroGalFavs', 'bojroQueueState', 'bojroJobRunning', 'bojroLoraNameCache', 'bojroEmbeddingNames', 'bojroDataUsageHistory',
-        'bojroDescribeRecent', 'bojroWcRecent', 'bojroSceneReplay',
+    const SKIP = ['bojroLlmPendingUnload', 'bojroLastLlmServer', 'bojroDescribeServer', 'bojroCivitaiKey', 'bojroHfToken', 'bojroGalFavs', 'bojroQueueState', 'bojroJobRunning', 'bojroLoraNameCache', 'bojroEmbeddingNames', 'bojroDataUsageHistory',
+        'bojroDescribeRecent', 'bojroWcRecent', 'bojroSceneReplay', 'bojroComfyLogin',
         'bojroApiUser', 'bojroApiPass', 'bojroApiHost', 'bojroBridgeToken', 'bojroBridgeHost', 'bojroBridgeVer', 'bojroExtOff',
         'bojroForgeSysSeen', 'bojroFxChecked', 'bojroFxUpd', 'bojroFxUpdSeen', 'bojroCivUpdAt', 'bojroCivUpdSig', 'bojroCivUpdSeen', 'bojroCivPending', 'bojroCivReplaced'];
     const LV = () => window.LoraVariants;

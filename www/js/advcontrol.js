@@ -8,7 +8,7 @@ window.AdvControl = (function () {
     const HOLD_MS = 1600;            // how long the CPU is held to switch on
     const ENGAGE_MS = 1100;          // the window stays open this long after, as the energy reaches the app
 
-    let hold = null, engageTimer = 0;
+    let hold = null, engageTimer = 0, afterActivation = null;
     const $ = id => document.getElementById(id);
     const isAdvanced = () => document.body.classList.contains('adv-control');
 
@@ -92,6 +92,9 @@ window.AdvControl = (function () {
         apply(true);
         $('advControlModal')?.classList.add('hidden');
         reveal();
+        const next = afterActivation;
+        afterActivation = null;
+        if (next) next();
         if (typeof Toast !== 'undefined') Toast.show({ text: 'Advanced Control activated', duration: 'short' });
     }
 
@@ -121,7 +124,8 @@ window.AdvControl = (function () {
 
     return {
         isAdvanced,
-        open() {
+        open(onActivated = null) {
+            afterActivation = onActivated;
             cancelHold();
             apply(isAdvanced());
             $('advControlModal')?.classList.remove('hidden');
@@ -131,6 +135,7 @@ window.AdvControl = (function () {
         close() {
             cancelHold();
             if (engageTimer) { finishEngage(); return; }
+            afterActivation = null;
             $('advControlModal')?.classList.add('hidden');
         },
         setSimple() {

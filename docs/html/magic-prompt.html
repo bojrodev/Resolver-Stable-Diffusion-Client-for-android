@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Magic Prompt · Resolver Docs</title>
-<meta name="description" content="A local AI model writes prompts from a short idea, describes images, writes wildcard options and picks matching wildcards (Scene optimization).">
+<meta name="description" content="Write prompts and describe pictures with local models, a provider API or an external chat. Use a local model for wildcards and Scene optimization.">
 <link rel="icon" href="assets/img/favicon.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
@@ -14,9 +14,25 @@
 
 <p class="crumbs"><a href="index.html">Docs</a> / Create</p>
 <h1>Magic Prompt</h1>
-<p class="lead">A language model running on your PC (in LM Studio or Ollama) helps with the words: it turns a short idea into a full prompt, describes a picture, writes wildcard options, and picks wildcards that go together.</p>
+<p class="lead">Turn a short idea or picture into a generation prompt. Open <b>Magic Prompt</b> and choose a source separately for <b>Prompt</b> and <b>Describe</b>. Neither needs Resolver Bridge.</p>
 
-<h2 id="setup">Setting it up</h2>
+<h2 id="sources">Choose a source</h2>
+<ul>
+    <li><b>Local</b> is the default. Connect to a model server on your PC using the steps below. Persistent Chat, wildcard generation and Scene optimization use local models.</li>
+    <li><b>API</b> sends requests directly from the phone to OpenAI, Gemini, Claude, OpenRouter or a custom OpenAI-compatible HTTPS service. Tap <b>Open API settings</b> to configure the selected tab.</li>
+    <li><b>External</b> works without an API key. Choose ChatGPT, Gemini, Claude or <b>Copy only</b>. Tap <b>Copy &amp; Open</b>, paste the instructions into the chat and send them yourself. Copy the reply, return to Resolver and tap <b>Paste result</b>. If prompted, long-press the output field and paste manually.</li>
+</ul>
+<p>For External, attach the picture yourself or use <b>Copy instructions &amp; share image</b> to choose an Android app, then paste the instructions there.</p>
+
+<h2 id="api">Set up an LLM API</h2>
+<ol class="steps">
+    <li>Open <b>CFG → Advanced Control → Connection → Magic Prompt · LLM API</b>. In Simple mode open the mode selector and hold the CPU bar to enable Advanced Control.</li>
+    <li>Choose <b>Prompt &amp; enhancement</b> for text or <b>Describe</b> for pictures. Select the provider, enter its exact model ID and paste your own API key. Describe needs a vision model. For a custom service enter a base URL such as <code>https://example.com/v1</code>. Resolver appends <code>/chat/completions</code>.</li>
+    <li>In Magic Prompt choose <b>API</b>. Each request starts fresh. Resolver asks for one prompt and cleans up common headings, Markdown and negative prompt sections. Review the result before applying it.</li>
+</ol>
+<p>API requests may incur charges. Resolver keeps the key in the current app session and excludes it from backups. Changing API provider clears that tab’s key. Resolver asks before sending a resized picture to an API.</p>
+
+<h2 id="setup">Set up a local model</h2>
 <ol class="steps">
     <li><b>Run a model server on your PC</b><span class="muted"><b>LM Studio</b> (its server on port <code>1234</code>) or <b>Ollama</b> (port <code>11434</code>): anything with the OpenAI-style <code>/v1</code> API. Let it accept connections from the network (in LM Studio: <i>Serve on Local Network</i>).</span></li>
     <li><b>Load a model</b><span class="muted">A small instruction model is plenty for prompts (3–8B). For <b>Describe</b>, a <b>vision</b> model that can read images (for example Qwen2.5-VL or Gemma 3).</span></li>
@@ -26,13 +42,13 @@
 <h2 id="memory">Free VRAM before images</h2>
 <p>If the LLM and the image model share a GPU, open <b>Config → Magic Prompt</b> in Advanced Control. LM Studio and Ollama support the following options.</p>
 <ul>
-    <li><b>Unload before images</b> starts on. Resolver checks for selected or recently used language models before submitting an image job. If unloading fails, check the LLM server and retry, or switch this off to run without unloading.</li>
+    <li><b>Unload before images</b> starts on. Resolver checks both local selections, including the Describe vision model. It also checks models used on that PC even if you switched to API or External. It verifies that they are unloaded before submitting the image job. If unloading fails, check the LLM server and retry, or switch this off to run without unloading.</li>
     <li><b>Unload after each reply</b> starts off. Turn it on to release memory sooner. The next request may need to reload the model.</li>
     <li>Use the eject button beside a model selector to unload just that model. Scene optimization also has its own <b>Unload after picking</b> switch.</li>
 </ul>
 
 <h2 id="prompt">Turn an idea into a prompt</h2>
-<p>SDXL and Anima use the selected category. Flux and Krea ask for photographic prose, while Qwen asks for a textured narrative. If a prose tab receives an obvious tag list, Resolver retries once. If the second answer is also a tag list, it reports the mismatch. Check your model and custom system prompt if this keeps happening.</p>
+<p>SDXL and Anima use the selected category. Flux and Krea ask for photographic prose, while Qwen asks for a textured narrative. Each tap on <b>Generate Prompt</b> sends one request. Review the result before using it. Tap again to request another version.</p>
 <div class="split">
     <div>
         <p>Tap <span class="ui">PROMPT</span> on a tab’s Prompt box.</p>
@@ -41,7 +57,7 @@
             <dl class="opt"><dt>GENERATE PROMPT</dt><dd>The model writes a full prompt into <b>Generated Prompt</b>, in the style of that tab’s model.</dd></dl>
             <dl class="opt"><dt>USE AS PROMPT</dt><dd>Puts it in the tab’s prompt box.</dd></dl>
             <dl class="opt"><dt>Persistent Chat</dt><dd>Keeps the conversation: your next idea refines the last prompt (the button becomes <span class="ui">ITERATE</span>). <span class="ui">RESET</span> starts over.</dd></dl>
-            <dl class="opt"><dt><i data-lucide="settings" style="width:16px;height:16px;vertical-align:-3px"></i> Settings</dt><dd><b>LLM CONNECTION</b> with <span class="ui">LINK</span> and the model, and the <b>system prompt</b>: the instructions given to the model, one for each model tab, so SDXL gets tags and Flux gets sentences. Edit it to change the style.</dd></dl>
+            <dl class="opt"><dt><i data-lucide="settings" style="width:16px;height:16px;vertical-align:-3px"></i> Local settings</dt><dd>Tap <span class="ui">LINK</span> and select the text model to use.</dd></dl>
         </div>
     </div>
     <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/mp-prompt.webp" alt="Magic Prompt, PROMPT tab" loading="lazy" width="412" height="892"></div></div><figcaption>The PROMPT tab with an example idea and expanded prompt.</figcaption></figure>
@@ -58,7 +74,8 @@
         <div class="opts">
             <dl class="opt"><dt>The image</dt><dd>Tap the box to pick one, or <span class="ui">USE LAST IMAGE</span> for your latest result. <span class="ui">CLEAR</span> removes it.</dd></dl>
             <dl class="opt"><dt>Style</dt><dd><b>TAGS</b> (for SDXL / Anima) or <b>SENTENCES</b> (for Flux, Krea, Qwen).</dd></dl>
-            <dl class="opt"><dt>DESCRIBE IMAGE</dt><dd>Writes the <b>Description</b>; <span class="ui">USE AS PROMPT</span> sends it to the tab.</dd></dl>
+            <dl class="opt"><dt>DESCRIBE IMAGE</dt><dd>Writes an editable description. Tap <span class="ui">USE AS PROMPT</span> to apply it directly.</dd></dl>
+            <dl class="opt"><dt>Enhance</dt><dd>Open <b>Enhancement settings</b> to choose the text provider shared with <b>Prompt</b>. Enhancement uses only the original description and the active generation tab’s instructions. When both stages run locally on the same PC, Resolver releases the vision model before running the separate text model. With External, paste the reply using <b>Paste enhanced prompt</b>. Switch between <b>Original</b> and <b>Enhanced</b> before tapping <span class="ui">USE AS PROMPT</span>. Editing the original clears the enhanced version.</dd></dl>
             <dl class="opt"><dt>Recent</dt><dd>The last few descriptions, to use again.</dd></dl>
             <dl class="opt"><dt><i data-lucide="settings" style="width:16px;height:16px;vertical-align:-3px"></i> DESCRIBE MODEL</dt><dd>Its own model, as it needs one that can see. A model that can’t is flagged: “This model can’t read images.”</dd></dl>
         </div>

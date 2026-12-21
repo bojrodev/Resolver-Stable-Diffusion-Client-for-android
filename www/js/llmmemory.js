@@ -116,8 +116,15 @@ window.LlmMemory = (() => {
                     }
                     count++;
                 }
-                if (state.used.delete(model)) remember(url, state.used);
             }
+            // A model may have reloaded while the other one was being released.
+            // Keep all pending names for the next attempt if verification fails.
+            if (models.some(model => target(list, model, automatic))) {
+                throw new Error('A model was reloaded during unload.');
+            }
+            const previousSize = state.used.size;
+            for (const model of models) state.used.delete(model);
+            if (state.used.size !== previousSize) remember(url, state.used);
             return { count, provider: list.provider };
         })().catch(e => {
             // Keep a memory-management timeout distinct from cancelling an image job.
@@ -133,28 +140,19 @@ window.LlmMemory = (() => {
         if (state.unloading) throw new Error('The model is unloading. Try again in a moment.');
         state.active++;
         try {
-            // Keep one busy interval and one unload for a reply and its optional format retry.
-            const { retryBody, ...request } = options;
-            const send = async body => {
-                if (url !== buildLlmUrl()) throw new Error('LLM server changed. Link again.');
-                const response = await fetch(url + '/v1/chat/completions', {
-                    ...request, body, method: 'POST', preferNative: true, redirect: 'error'
-                });
-                if (!response.ok) {
-                    const error = new Error('HTTP ' + response.status);
-                    error.detail = await response.text().catch(() => '');
-                    throw error;
-                }
-                const data = await response.json();
-                if (!data || data.error || typeof data !== 'object') throw new Error('The LLM server returned an error.');
-                return data;
-            };
-            const data = await send(request.body);
+            const response = await fetch(url + '/v1/chat/completions', {
+                ...options, method: 'POST', preferNative: true, redirect: 'error'
+            });
+            if (!response.ok) {
+                const error = new Error('HTTP ' + response.status);
+                error.detail = await response.text().catch(() => '');
+                throw error;
+            }
+            const data = await response.json();
+            if (!data || data.error || typeof data !== 'object') throw new Error('The LLM server returned an error.');
             state.used.add(model);
             remember(url, state.used);
             if (sceneUnload ?? enabled(AFTER)) state.pending.add(model);
-            const retry = retryBody?.(data);
-            if (retry) return await send(retry);
             return data;
         } finally {
             state.active--;
@@ -168,6 +166,14 @@ window.LlmMemory = (() => {
         }
     }
 
+    // Release only a vision model Resolver actually used on this PC. A previous
+    // auto-unload, manual eject or image job may already have released it.
+    async function releaseVision(url, model) {
+        const state = server(url);
+        if (state.unloading) await state.unloading;
+        if (state.used.has(model)) await unload(url, [model]);
+    }
+
     async function beforeImage() {
         if (!enabled(BEFORE)) return;
         const url = buildLlmUrl();
@@ -176,17 +182,29 @@ window.LlmMemory = (() => {
         try {
             if (state.unloading) await state.unloading;
             if (state.active) throw new Error('Wait for the LLM to finish.');
+            // A previous request can still occupy VRAM after a provider switch.
+            // Also include both local selections, even if only one has run a chat.
             const targets = new Set(state.used);
-            // A model can be loaded on the PC before Resolver has sent its first chat.
-            // A background scan alone must not silently claim an arbitrary first model.
+            const localPrompt = (window.MagicSource?.prompt?.route ?? 'local') === 'local';
+            const localDescribe = (window.MagicSource?.describe?.route ?? 'local') === 'local';
+            function addSelection(serverKey, modelKey) {
+                if (localStorage.getItem(serverKey) !== url) return;
+                const model = localStorage.getItem(modelKey);
+                if (model) targets.add(model);
+            }
+            if (localPrompt) addSelection('bojroLastLlmServer', 'bojroLastLlmModel');
+            if (localDescribe) addSelection('bojroDescribeServer', 'bojroDescribeModel');
+
+            // A passive scan alone must not silently claim the first model. Keep
+            // the linked-model fallback for users who explicitly enabled unloading.
             const explicit = localStorage.getItem(BEFORE) === 'true';
-            if (!targets.size && explicit && !getLlmConfig().model) {
+            if (localPrompt && !targets.size && explicit && !getLlmConfig().model) {
                 if (!await connectToLlmService({ silent: true })) throw new Error('Cannot link to the LLM server.');
             }
             const { baseUrl, model } = getLlmConfig();
             if (baseUrl !== url) throw new Error('LLM server changed.');
             const selected = document.getElementById('llmModelSelect')?.dataset?.chosen;
-            if (!targets.size && model && (explicit || selected === model)) targets.add(model);
+            if (localPrompt && model && (selected === model || (!targets.size && explicit))) targets.add(model);
             if (!targets.size) return;
             const { count, provider } = await unload(url, [...targets]);
             if (buildLlmUrl() !== url) throw new Error('LLM server changed.');
@@ -224,5 +242,5 @@ window.LlmMemory = (() => {
             requestAnimationFrame(() => box.scrollIntoView({ block: 'nearest' }));
         }
     }
-    return { chat, beforeImage, eject, init, toggleSettings };
+    return { chat, releaseVision, beforeImage, eject, init, toggleSettings };
 })();

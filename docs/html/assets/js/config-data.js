@@ -1,4 +1,4 @@
-// Every option in the app's Config tab (www/index.html #view-cfg, Resolver v3.3), in the app's order, for the Config
+// Every option in the app's Config tab (www/index.html #view-cfg, Resolver v3.4), in the app's order, for the Config
 // page's explorer. n: the name as the app shows it, v: its default, d: what it does (HTML), k: more search words,
 // sub: shown under the option above it (only while that one is on).
 window.CFG_DATA = [
@@ -10,10 +10,13 @@ window.CFG_DATA = [
         { n: 'LLM port', v: '1234', d: 'The port of your local AI model server (LM Studio’s is 1234), for <a href="magic-prompt.html">Magic Prompt</a>.', k: 'llm lm studio ollama port magic prompt' },
         { n: 'Wake port', v: '5000', d: 'The port of the Bojro Dev Power PC app, for <a href="dev-power.html">Dev Power</a>.', k: 'wake dev power port 5000' },
         { n: 'Forge URL', v: 'Remote only', d: 'In REMOTE mode: Forge’s full public address, e.g. <code>https://my-app.ngrok-free.app</code>.', k: 'remote url ngrok external' },
+        { n: 'ComfyUI URL', v: 'Remote only', d: 'Enter your HTTPS server or tunnel address, including any path prefix. <a href="comfyui.html#remote">Remote ComfyUI setup</a>.', k: 'comfy remote ngrok tunnel hosted server' },
+        { n: 'ComfyUI authentication', v: 'None', d: 'Choose Cloudflare Access, Basic login, Bearer token or X-API-Key. Tap Test ComfyUI to check access. Each login is specific to the URL and excluded from backups.', k: 'comfy cloudflare access token key' },
         { n: 'Dev Power (Wake) URL', v: 'Remote only', d: 'In REMOTE mode: the Dev Power PC app’s public address.', k: 'remote wake url' },
-        { n: 'Cloudflare Zero Trust', v: 'Off', d: 'Sends Cloudflare Access service tokens to the configured Forge server, for a Forge kept behind Cloudflare Access.', k: 'cloudflare access zero trust' },
+        { n: 'Cloudflare Zero Trust', v: 'Off', d: 'Sends Cloudflare Access service tokens to the configured Forge and Dev Power servers. ComfyUI has its own authentication setting.', k: 'cloudflare access zero trust' },
         { n: 'Client ID', v: 'empty', d: 'The service token’s Client ID (shown with Cloudflare Zero Trust on).', k: 'cloudflare client id', sub: true },
         { n: 'Client secret', v: 'empty', d: 'The service token’s Client Secret.', k: 'cloudflare secret', sub: true },
+        { n: 'Magic Prompt · LLM API', v: 'Advanced Control', d: 'Choose a provider and model for Prompt and Describe separately. API keys last for this session. <a href="magic-prompt.html#api">API setup</a>.', k: 'api key llm vision describe chatgpt openai gemini claude openrouter' },
         { n: 'Forge API username', v: 'empty', d: 'Use the login configured with <code>--api-auth</code>.', k: 'forge auth login' },
         { n: 'Forge API password', v: 'empty', d: 'The password for that Forge server.', k: 'forge auth login' },
         { n: 'Resolver Bridge', v: 'Pair', d: 'Scan the QR code or type a code from the PC. <a href="resolver-bridge.html#pair">Pair a phone</a>.', k: 'qr pc pair' },
@@ -63,7 +66,7 @@ window.CFG_DATA = [
         { n: 'Drop tags that don’t fit', v: 'Off', d: 'The model may leave out picked tags that clash with the rest (never the character’s).', k: 'drop clash tags' },
         { n: 'Add negatives', v: 'Off', d: 'The model adds a few negative tags of its own for each image.', k: 'negatives' },
         { n: 'Unload after each reply', v: 'Off', d: 'Release model memory after each reply from LM Studio or Ollama.', k: 'vram eject llm' },
-        { n: 'Unload before images', v: 'On', d: 'Free selected or recently used LLMs before generation. <a href="magic-prompt.html#memory">Memory controls</a>.', k: 'vram eject llm' },
+        { n: 'Unload before images', v: 'On', d: 'Unload selected or recently used local text and vision models before generation. <a href="magic-prompt.html#memory">Memory controls</a>.', k: 'vram eject llm' },
     ] },
     { id: 'generation', name: 'Generation', icon: 'sliders-horizontal', shot: 'cfg-generation', items: [
         { n: 'Abort on close or disconnect', v: 'Off', d: 'Stops Forge’s job when you swipe the app away, on the next launch after the app closed or crashed mid-job, and when the connection comes back after it was lost mid-job.', k: 'abort close swipe crash disconnect' },

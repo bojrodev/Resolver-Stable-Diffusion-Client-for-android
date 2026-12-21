@@ -5477,6 +5477,7 @@
                 <button id="comfyConnectBtn" onclick="connectToComfy()" class="brick-btn">
                     <i data-lucide="plug"></i> CONNECT
                 </button>
+                <p id="comfyConnectionNote" class="comfy-status" role="status"></p>
             </div>
 
             <div class="glass-box">
@@ -5813,6 +5814,30 @@
                                 <label class="cfg-opt" for="extUrlForge">Forge URL</label>
                                 <input type="text" id="extUrlForge" placeholder="https://..." oninput="saveConfiguration()">
                             </div>
+                            <div class="cfg-field" id="comfyRemoteSettings">
+                                <label class="cfg-opt" for="extUrlComfy">ComfyUI URL</label>
+                                <input type="url" id="extUrlComfy" placeholder="https://host.example/comfy" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="saveConfiguration()">
+                                <p class="cfg-hint">Use the HTTPS address of your ComfyUI server or tunnel. Include any path prefix. No Forge URL needed.</p>
+                                <label class="cfg-opt" for="comfyAuth">ComfyUI authentication</label>
+                                <select id="comfyAuth" onchange="saveConfiguration()">
+                                    <option value="none">None</option>
+                                    <option value="cloudflare">Cloudflare Access</option>
+                                    <option value="basic">Basic login</option>
+                                    <option value="bearer">Bearer token</option>
+                                    <option value="key">API key (X-API-Key)</option>
+                                </select>
+                                <div id="comfyLogin" class="cfg-field hidden">
+                                    <label class="cfg-opt" id="comfyLoginLabel" for="comfyUser">Username</label>
+                                    <input id="comfyUser" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" oninput="saveConfiguration()">
+                                </div>
+                                <div id="comfyCredential" class="cfg-field hidden">
+                                    <label class="cfg-opt" id="comfySecretLabel" for="comfySecret">Password</label>
+                                    <input id="comfySecret" type="password" autocomplete="off" oninput="saveConfiguration()">
+                                    <p class="cfg-hint">Saved on this device for this URL only. Changing the address clears the login. Excluded from backups.</p>
+                                </div>
+                                <button type="button" id="comfyTest" class="btn-small" onclick="connectToComfy(true)">TEST COMFYUI</button>
+                                <p id="comfyTestResult" class="comfy-status" role="status"></p>
+                            </div>
                             <div class="cfg-field">
                                 <label class="cfg-opt" for="extUrlWake">Dev Power (Wake) URL</label>
                                 <input type="text" id="extUrlWake" placeholder="https://..." oninput="saveConfiguration()">
@@ -5823,7 +5848,7 @@
                                 <input type="checkbox" id="cfgCloudflareSwitch" class="bojro-switch" onchange="toggleCloudflareUI(); saveConfiguration();">
                             </div>
                             <div id="container-cloudflare" class="col hidden" style="gap: 14px; padding: 0;">
-                                <p class="cfg-hint" style="margin-top: -6px;">Sends service tokens for backends behind Cloudflare Access.</p>
+                                <p class="cfg-hint" style="margin-top: -6px;">For Forge and Dev Power. Set ComfyUI authentication separately above.</p>
                                 <div class="cfg-field">
                                     <label class="cfg-opt" for="cfgCfClientId">Client ID</label>
                                     <input type="text" id="cfgCfClientId" placeholder="Paste Client ID..." oninput="saveConfiguration()">
@@ -5833,6 +5858,10 @@
                                     <input type="password" id="cfgCfClientSecret" placeholder="Paste Secret..." oninput="saveConfiguration()">
                                 </div>
                             </div>
+                        </div>
+                        <div id="cfgMagicApi" class="cfg-field cfg-adv">
+                            <label class="cfg-opt">Magic Prompt · LLM API</label>
+                            <p class="cfg-hint">Choose a text model for Prompt and a vision model for Describe. Requests go directly to the provider and may cost money. Keys last for this session only.</p>
                         </div>
                         <div id="cfgBridgeAdvanced" class="col cfg-adv" style="gap: 14px;">
                             <div class="cfg-field">
@@ -6107,7 +6136,7 @@
                                 <label for="cfgLlmUnloadBefore" class="cfg-opt">Unload before images</label>
                                 <input type="checkbox" id="cfgLlmUnloadBefore" class="bojro-switch" checked>
                             </div>
-                            <div class="cfg-hint">Resolver checks LM Studio or Ollama for selected and recently used models before starting an image. If unloading fails, the job pauses.</div>
+                            <div class="cfg-hint">Before starting an image, Resolver unloads selected local Prompt and Describe models and any models it recently used on this PC. If it cannot verify the unload, the image job stops.</div>
                         </div>
                     </div>
                 </div>
@@ -7442,6 +7471,53 @@
         </div>
     </div>
 
+    <template id="magicApiSettings">
+            <details class="mp-api">
+                <summary>API settings</summary>
+                <label>Provider
+                    <select class="mp-service">
+                        <option value="openai">OpenAI</option>
+                        <option value="gemini">Gemini</option>
+                        <option value="claude">Claude</option>
+                        <option value="router">OpenRouter</option>
+                        <option value="custom">Custom (OpenAI compatible)</option>
+                    </select>
+                </label>
+                <label class="mp-custom hidden">HTTPS base URL
+                    <input type="url" placeholder="https://example.com/v1" autocomplete="off" spellcheck="false">
+                </label>
+                <label>Model ID
+                    <input class="mp-model" type="text" placeholder="Enter the provider’s model ID" autocomplete="off" autocapitalize="none" spellcheck="false">
+                </label>
+                <label>API key · current session
+                    <input class="mp-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste your own key">
+                </label>
+                <button type="button" class="btn-small mp-back">Back to Magic Prompt</button>
+            </details>
+    </template>
+    <template id="magicSource">
+        <div class="mp-source">
+            <div class="row ad-seg" role="group" aria-label="AI source">
+                <button type="button" class="toggle-opt" data-route="local">Local</button>
+                <button type="button" class="toggle-opt" data-route="api">API</button>
+                <button type="button" class="toggle-opt" data-route="external">External</button>
+            </div>
+            <div class="mp-api-link hidden">
+                <div class="mp-api-status"></div>
+                <div class="mp-note">Set up the LLM API in CFG → Advanced Control → Connection.</div>
+                <button type="button" class="btn-small">Open API settings</button>
+            </div>
+            <div class="mp-external hidden">
+                <select aria-label="External assistant">
+                    <option value="openai">ChatGPT</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="claude">Claude</option>
+                    <option value="copy">Copy only</option>
+                </select>
+                <div class="mp-note"></div>
+            </div>
+        </div>
+    </template>
     <div id="llmModal" class="modal hidden">
         <div class="modal-content" style="max-height: calc(100vh - 110px);">
             <div class="modal-header">
@@ -7462,6 +7538,7 @@
                 <div>
                     <label>Generated Prompt</label>
                     <textarea id="llmOutput" rows="4" placeholder="AI Output will appear here..." readonly style="display: block; margin-top: 5px; background:var(--bg-input); color:var(--text-main); opacity:1;"></textarea>
+                    <button type="button" class="btn-small mp-paste hidden" id="llmPaste" onclick="MagicSource.paste('llmOutput')">Paste result</button>
                 </div>
 
                 <a class="prompt-model-link" href="https://huggingface.co/bojrodev/BojroPromptMaster_uncensored_v3-8B" target="_blank" rel="noopener noreferrer" onclick="openPromptMaster(event)">
@@ -7516,10 +7593,27 @@
                         <button type="button" id="descClearBtn" class="btn-small desc-clear-btn" onclick="Describe.clear()" disabled>CLEAR</button>
                     </div>
                 </div>
+                <button type="button" id="descShare" class="btn-small hidden" onclick="Describe.share()">Copy instructions &amp; share image</button>
                 <div id="descWarn" class="desc-warn hidden"><b>This model can't read images.</b><br><span class="desc-warn-model"></span></div>
                 <div>
-                    <label>Description</label>
-                    <textarea id="descOutput" rows="4" placeholder="The description will appear here..." style="display: block; margin-top: 5px;"></textarea>
+                    <label for="descOutput" id="descLabel">Description</label>
+                    <div id="descVersions" class="row ad-seg hidden" role="group" aria-label="Choose prompt version">
+                        <button type="button" class="toggle-opt" onclick="Describe.version(false)">Original</button>
+                        <button type="button" class="toggle-opt" onclick="Describe.version(true)">Enhanced</button>
+                    </div>
+                    <textarea id="descOutput" rows="4" placeholder="The description will appear here..." aria-label="Original description"></textarea>
+                    <button type="button" class="btn-small mp-paste hidden" id="descPaste" onclick="MagicSource.paste('descOutput')">Paste description</button>
+                    <textarea id="descEnhanced" class="hidden" rows="4" aria-label="Enhanced prompt"></textarea>
+                    <div id="descEnhanceBox" class="hidden">
+                        <button type="button" id="descEnhanceBtn" class="btn-small" onclick="Describe.enhance()" aria-describedby="descEnhanceHint">Enhance with PromptMaster</button>
+                        <button type="button" id="descPasteEnhanced" class="btn-small mp-paste hidden" onclick="Describe.pasteEnhanced()">Paste enhanced prompt</button>
+                        <button type="button" id="descPromptModel" data-target="llmModelSelect" data-kind="option" data-modal-title="Prompt model" onclick="openModelPicker(this)"></button>
+                        <div id="descEnhanceHint" class="mp-scene-hint" role="status"></div>
+                        <details id="descPromptSource">
+                            <summary>Enhancement settings</summary>
+                            <div class="mp-note">Shared with the Prompt tab.</div>
+                        </details>
+                    </div>
                 </div>
                 <div id="descRecentWrap" class="hidden">
                     <div class="row" style="justify-content: space-between; align-items: center;">
@@ -7871,6 +7965,7 @@
     <script src="js/datausage.js"></script>
     <script src="js/engine.js"></script>
     <script src="js/jobabort.js"></script>
+    <script src="js/comfy_remote.js"></script>
     <script src="js/comfy_logic.js"></script>
     <script src="js/updater.js"></script>
     <script src="js/notice_board.js"></script>
@@ -7886,6 +7981,7 @@
     <script src="js/galleryfavs.js"></script>
     <script src="js/gallerylite.js"></script>
     <script src="js/viewercompare.js"></script>
+    <script src="js/magicsource.js"></script>
     <script src="js/describe.js"></script>
     <script src="js/wcengine.js"></script>
     <script src="js/wildcards.js"></script>

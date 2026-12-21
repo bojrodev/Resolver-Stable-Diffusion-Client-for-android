@@ -12,8 +12,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Bump both for every APK release: a new versionCode/versionName also makes Capacitor drop any OTA web
         // bundle installed earlier and load this APK's own built-in one (Bridge.isNewBinary()).
-        versionCode 13
-        versionName "3.3"
+        versionCode 14
+        versionName "3.4"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -41,6 +41,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
     implementation "com.journeyapps:zxing-android-embedded:4.3.0"
     implementation "com.google.zxing:core:3.5.3"
     coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"
