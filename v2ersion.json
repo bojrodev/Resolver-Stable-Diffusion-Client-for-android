@@ -1,6 +1,6 @@
 {
-  "version": "3.4",
+  "version": "3.5",
   "isNativeRequired": true,
-  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.4",
-  "note": "Resolver 3.4 adds remote ComfyUI with authenticated live previews, more ways to use Magic Prompt, and better memory management for local text and vision models.\n\nInstall Resolver-v3.4.apk over your existing app to keep your settings and images. This update requires the Android APK."
+  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.5",
+  "note": "Resolver 3.5 improves Magic Prompt connections, Describe, small-screen controls and generation recovery. This APK also enables version-specific web updates.\n\nInstall Resolver-v3.5.apk over your existing app to keep settings and images."
 }
