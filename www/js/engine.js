@@ -4,11 +4,23 @@
 
 // Running jobs' local cancel switches, so ABORT works on a stalled connection.
 const activeJobs = new Set();
+// Reserve the Forge action synchronously, including checks, confirmations and
+// model unloading. A changed connection must never receive a pending job.
+let forgeRun = null;
+function checkForgeHost(run = forgeRun) {
+    if (run && HOST !== run.host) {
+        throw new Error('Forge connection changed. Check the original server before starting again.');
+    }
+}
+function onForgeHost() {
+    return !forgeRun || forgeRun.host === HOST;
+}
 // Debug log (Config > Diagnostics); does nothing while it's off.
 const dlog = (m) => { if (window.dbg) window.dbg(m); };
 // Debug log: process and network state, and the same server request made natively and from the WebView.
 let diagLast = 0;
 function runDiag(reason) {
+    if (!onForgeHost()) return;
     const d = window.Capacitor?.Plugins?.ResolverDevice;
     if (localStorage.getItem('bojroDebugLogEnabled') !== 'true' || !d?.diag || Date.now() - diagLast < 30000) return;
     diagLast = Date.now();
@@ -160,6 +172,7 @@ function withDeadline(promise, ms, signal) {
 
 // Returns null on any failure (feature off, endpoint unreachable, bad response); callers fall back to no bridge data.
 async function fetchBridgeStatus() {
+    if (!onForgeHost()) return null;
     if (localStorage.getItem('bojroProgressBridgeEnabled') !== 'true') return null;
     try {
         const { res, data } = await timedFetch(`${HOST}/forge-neo-progress-bridge/status`, { headers: getHeaders() }, 8000, null, true);
@@ -956,13 +969,15 @@ if (LocalNotifications && LocalNotifications.addListener) {
 }
 
 // Cancels the current server-side generation; shared by the ABORT button and the batch queue's ABORT.
-function sendInterrupt() {
+function sendInterrupt(host = forgeRun?.host ?? HOST) {
+    if (host !== HOST) return Promise.resolve();
     return timedFetch(`${HOST}/sdapi/v1/interrupt`, { method: 'POST', headers: getHeaders() }, 8000)
         .catch(e => console.error("Interrupt failed:", e));
 }
 
 // Waits for the partial result while the server finishes or the reply downloads.
 async function dropJobWhenIdle(job) {
+    const host = forgeRun?.host ?? HOST;
     let idleMs = 0, busyMs = 0;
     while (activeJobs.has(job) && !job.signal.aborted) {
         await new Promise(r => BgTimer.set(r, 500));
@@ -971,8 +986,9 @@ async function dropJobWhenIdle(job) {
         if (job.responseStarted || ((job.serverBusy || job.replyPending) && (busyMs += 500) < 60000)) { idleMs = 0; continue; }
         idleMs += 500;
         if (idleMs >= ABORT_GRACE_MS) {
+            if (!activeJobs.has(job)) return;
             job.abort();
-            sendInterrupt();
+            sendInterrupt(host);
         }
     }
 }
@@ -987,6 +1003,7 @@ function paintSkip() {
 window.skipCurrentImage = async function() {
     if (!skipState || skipState.iter >= skipState.total) return;
     skipState.job.skippedIters.add(skipState.split ? 1 : skipState.iter);
+    if (!onForgeHost()) return;
     skipState.job.skipAdvance = skipState.split ? 1 : skipState.iter;
     dlog(`SKIP pressed (image ${skipState.iter} of ${skipState.total})`);
     if (typeof Toast !== 'undefined' && Toast) Toast.show({ text: 'Skipped', duration: 'short' });
@@ -1002,7 +1019,10 @@ window.interruptGeneration = async function() {
             job.abort();
             activeJobs.delete(job);
             // In case it arrives late, interrupt again unless a new job has started.
-            if (job.requestSent) setTimeout(() => { if (!activeJobs.size) sendInterrupt(); }, 3000);
+            if (job.requestSent) {
+                const run = forgeRun;
+                setTimeout(() => { if (!activeJobs.size && (!forgeRun || forgeRun === run)) sendInterrupt(run?.host); }, 3000);
+            }
         } else {
             job.abortRequested = true;
             dropJobWhenIdle(job);
@@ -1271,7 +1291,7 @@ window.refreshBusyButtons = refreshBusyButtons;
 
 // True while a generation, queue or upscale is running (Forge would hold a second request until it finished).
 function jobAlreadyRunning() {
-    if (!isQueueRunning && !isSingleJobRunning && !activeJobs.size) return false;
+    if (!isQueueRunning && !isSingleJobRunning && !isUpscaleRunning && !activeJobs.size) return false;
     if (typeof Toast !== 'undefined' && Toast) Toast.show({ text: 'A job is already running', duration: 'short' });
     return true;
 }
@@ -1305,6 +1325,7 @@ function jobGalleryImageCount(job) {
 let queueThumbJob = null;
 window.processQueue = async function() {
     if (jobAlreadyRunning() || await forgeBusyWithOtherJob()) return;
+    if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
     if (queueState.next.length === 0) {
         await window.appAlert("Queue empty!");
         return;
@@ -1325,6 +1346,7 @@ window.processQueue = async function() {
         if (!proceed) return;
     }
 
+    if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
     // Move everything waiting in QUEUE into ACTIVE; items added later wait for the next START BATCH.
     queueState.ongoing.push(...queueState.next);
     queueState.next = [];
@@ -1431,7 +1453,7 @@ window.processQueue = async function() {
         dlog(`queue end (${queueState.ongoing.length} left)`);
         // Recorded now, not after the popups below are dismissed.
         if (usage) { DataUsage.end(usage, usageStatus); usage = null; }
-        if (typeof sendCompletionNotification === 'function') {
+        if (usageStatus === 'ok' && queueState.ongoing.length === 0 && typeof sendCompletionNotification === 'function') {
             // Clears the progress notification first.
             await stopProgressService();
             await sendCompletionNotification("Images ready");
@@ -1475,6 +1497,7 @@ window.abortQueue = async function() {
 
 window.generate = async function() {
     if (jobAlreadyRunning() || await forgeBusyWithOtherJob()) return;
+    if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
     let job;
     // Set by buildJobFromUI()/Neo.buildJob() before a return null that already showed its own message, to avoid a second generic "Please select a model first." popup. Reset after being read.
     window.__buildJobOwnMessageShown = false;
@@ -1523,6 +1546,7 @@ window.generate = async function() {
         if (!proceed) return;
     }
 
+    if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
     // --- 1. START PROTECTION ---
     if (typeof window.activateKeepAlive === 'function') window.activateKeepAlive();
 
@@ -1561,9 +1585,9 @@ window.generate = async function() {
         if (e.name === 'AbortError') return;
         console.error("Generation Error:", e);
         // This native alert (the "Error: Failed to fetch" popup) is shared by every mode, so use the in-app dialog.
-        if (window.ForgeSys?.can() && /out of memory|server error 500/i.test(e.message)) {
+        if (onForgeHost() && window.ForgeSys?.can() && /out of memory|server error 500/i.test(e.message)) {
             const yes = await window.appConfirm(e.message, { title: 'Generation Failed', okText: 'RESTART FORGE', cancelText: 'CLOSE' });
-            if (yes) await ForgeSys.restart(true);
+            if (yes && onForgeHost()) await ForgeSys.restart(true);
         } else await window.appAlert("Error: " + e.message, { title: 'Generation Failed', danger: true });
     } finally {
         if (window.JobAbort) JobAbort.ended(connectionLost);
@@ -1583,7 +1607,7 @@ window.generate = async function() {
 
     if (usageStatus === 'ok') toastIfUnwatched(job.mode === 'inp' ? 'inpGenBtn' : 'genBtn', 'Generation complete');
     // Send completion notification
-    if (typeof sendCompletionNotification === 'function') {
+    if (usageStatus === 'ok' && typeof sendCompletionNotification === 'function') {
         // "Images" for a Batch Count or Batch Size above 1.
         const imageCount = job && job.payload ? (job.payload.n_iter || 1) * (job.payload.batch_size || 1) : 1;
         await sendCompletionNotification(imageCount > 1 ? "Images ready" : "Image ready");
@@ -1647,6 +1671,7 @@ function livePreviewJobSettings(payload) {
 }
 // Returns 'frame' (shown), 'none' (job finished, nothing to show), 'wait' (no new frame yet; ask again) or 'fail'.
 async function fetchInternalPreview(pv, sig) {
+    if (!onForgeHost()) return null;
     let res, data = null;
     try {
         ({ res } = await timedFetch(`${HOST}/internal/progress`, {
@@ -1998,6 +2023,12 @@ function pickAnyModuleName() {
 }
 
 async function syncJobServerOptions(job, serverOpts) {
+    const run = forgeRun;
+    const update = payload => {
+        if (run !== forgeRun) throw new Error('This Forge job has already ended.');
+        checkForgeHost(run);
+        return postOption(payload);
+    };
     let storedBits = null, back = null;
     try {
         const ov = job.payload?.override_settings || {};
@@ -2017,20 +2048,20 @@ async function syncJobServerOptions(job, serverOpts) {
         const body = {};
         if (modsDiffer) body.forge_additional_modules = wantedMods;
         if (bitsDiffer) body.forge_unet_storage_dtype = wantedBits;
-        await postOption(body);
+        await update(body);
 
         if (bitsDiffer && !modsDiffer) {
             back = wantedMods || storedMods;
             const temp = back.length ? [] : (pickAnyModuleName() ? [pickAnyModuleName()] : null);
             if (!temp) { console.warn('Low Bits stored but Forge could not be made to re-read it (no module to toggle).'); return; }
-            await postOption({ "forge_additional_modules": temp });
-            await postOption({ "forge_additional_modules": back });
+            await update({ "forge_additional_modules": temp });
+            await update({ "forge_additional_modules": back });
         }
     } catch (e) {
         console.warn('Server option sync skipped:', e);
         // Partial failure: restore the previous state so the next job retries.
-        if (storedBits !== null) { try { await postOption({ "forge_unet_storage_dtype": storedBits }); } catch (e2) {} }
-        if (back) { try { await postOption({ "forge_additional_modules": back }); } catch (e3) {} }
+        if (storedBits !== null) { try { await update({ "forge_unet_storage_dtype": storedBits }); } catch (e2) {} }
+        if (back) { try { await update({ "forge_additional_modules": back }); } catch (e3) {} }
     }
 }
 
@@ -2062,6 +2093,7 @@ function dataUsageLabel(job) {
 
 // True when /progress answers and shows no job running; false if it can't be reached.
 async function serverLooksIdle(signal) {
+    if (!onForgeHost()) return false;
     try {
         const { data } = await timedFetch(`${HOST}/sdapi/v1/progress?skip_current_image=true`, { headers: getHeaders() }, 10000, signal, true);
         return !!data && (!data.state || data.state.job === '');
@@ -2072,6 +2104,7 @@ async function serverLooksIdle(signal) {
 }
 
 async function runJob(job, isBatch = false) {
+    checkForgeHost();
     // A prompt with AND: no trailing commas, or Forge doesn't read the last part's weight (":0.5, " is text).
     if (job && job.payload && typeof job.payload.prompt === 'string' && /\bAND\b/.test(job.payload.prompt)) job.payload.prompt = job.payload.prompt.replace(/[\s,]+$/, '');
     // style::NAME in its prompts (styles.js).
@@ -2115,10 +2148,11 @@ async function runJob(job, isBatch = false) {
         dlog(`job start: ${describeJob(job)}`);
         await LlmMemory.beforeImage();
         if (sig.aborted) throw makeAbortError();
+        checkForgeHost();
 
         // Unload before an SDXL job that follows a diffusers-based one (Flux/Qwen/Anima/Krea), to avoid a stuck "patch LoRAs on-the-fly" state.
         if (job.mode === 'xl' && lastGeneratedMode && ['flux', 'qwen', 'anima', 'krea'].includes(lastGeneratedMode)) {
-            if (typeof unloadModel === 'function') {
+            if (onForgeHost() && typeof unloadModel === 'function') {
                 await withDeadline(unloadModel(true).catch(() => {}), 15000, sig);
             }
         }
@@ -2128,7 +2162,7 @@ async function runJob(job, isBatch = false) {
         if (lastGeneratedLoraSet !== null && loraSetChanged(lastGeneratedLoraSet, thisJobLoraSet)) {
             btn.innerText = "SETTLING...";
             dlog('LoRA set changed: unloading the model');
-            if (typeof unloadModel === 'function') {
+            if (onForgeHost() && typeof unloadModel === 'function') {
                 await withDeadline(unloadModel(true).catch(() => {}), 15000, sig);
             }
             await abortableSleep(2500, sig);
@@ -2142,6 +2176,7 @@ async function runJob(job, isBatch = false) {
         let optsFailures = 0;
         // Check whether the requested model is loaded: fetch options, normalise names, POST options on mismatch.
         while (!isReady && attempts < 40) {
+            checkForgeHost();
             let opts;
             try {
                 ({ data: opts } = await timedFetch(`${HOST}/sdapi/v1/options`, { headers: getHeaders() }, 15000, sig, true));
@@ -2164,7 +2199,7 @@ async function runJob(job, isBatch = false) {
 
             if (attempts % 5 === 0) {
                 // Unload before the first checkpoint-switch attempt only, so an in-progress load isn't interrupted.
-                if (attempts === 0 && typeof unloadModel === 'function') {
+                if (onForgeHost() && attempts === 0 && typeof unloadModel === 'function') {
                     await withDeadline(unloadModel(true).catch(() => {}), 15000, sig);
                 }
 
@@ -2180,6 +2215,7 @@ async function runJob(job, isBatch = false) {
                     loadPayload["sd_vae"] = "Automatic";
                 }
 
+                checkForgeHost();
                 await withDeadline(postOption(loadPayload), 15000, sig);
             }
             attempts++;
@@ -2347,6 +2383,7 @@ async function runJob(job, isBatch = false) {
                 const viaEndpoint = !internalPreviewOff && !previewEndpoint.off;
                 // Frames come with this check only when the preview endpoint isn't being used.
                 const wantFrame = livePreviewActive && !viaEndpoint && previewSeenStep !== previewFrameStep;
+                if (!onForgeHost()) return;
                 const progressUrl = wantFrame
                     ? `${HOST}/sdapi/v1/progress`
                     : `${HOST}/sdapi/v1/progress?skip_current_image=true`;
@@ -2651,6 +2688,7 @@ async function runJob(job, isBatch = false) {
         // Resent only if the server never started it, so it can't generate twice.
         let res;
         for (let sendAttempt = 0; ; sendAttempt++) {
+            checkForgeHost();
             jobAbort.requestSent = true;
             dlog(`request sent${sendAttempt ? ` (resend ${sendAttempt})` : ''}`);
             try {
@@ -2670,6 +2708,7 @@ async function runJob(job, isBatch = false) {
             } catch (e) {
                 dlog('request failed: ' + e.message);
                 if (sig.aborted) throw makeAbortError();
+                checkForgeHost();
                 if (sendAttempt < 3 && !serverSawJob && !thisJobConfirmedStarted && await serverLooksIdle(sig)) {
                     await abortableSleep(1500 * (sendAttempt + 1), sig);
                     continue;
@@ -2866,7 +2905,7 @@ function scheduleGalleryRefresh() {
 }
 
 // onShown runs as the new grid is swapped in (in the same step), or straight away if there's nothing to load.
-window.loadGallery = function(onShown) {
+window.loadGallery = function(onShown, fresh = false) {
     const grid = document.getElementById('savedGalleryGrid');
     if (!grid) { if (onShown) onShown(); return; }
     // Results are shown before they are saved (saveImageToDBInBackground(), utils.js), so wait for pending saves first.
@@ -2874,7 +2913,7 @@ window.loadGallery = function(onShown) {
         if (onShown) galleryShownCallbacks.push(onShown);
         if (!galleryReloadQueued) {
             galleryReloadQueued = true;
-            imageSaveChain.then(() => { galleryReloadQueued = false; window.loadGallery(); });
+            imageSaveChain.then(() => { galleryReloadQueued = false; window.loadGallery(null, true); });
         }
         return;
     }
@@ -2885,7 +2924,7 @@ window.loadGallery = function(onShown) {
     const seq = ++galleryLoadSeq;
     // The light copy (gallerylite.js), made once for galleries saved before it; the full store if it can't be had.
     const note = text => { grid.innerHTML = `<div class="empty-note" style="margin-top:20px;grid-column:1/-1;">${text}</div>`; };
-    const lite = window.GalleryLite ? GalleryLite.list((i, n) => { if (seq === galleryLoadSeq) note(`Preparing History... ${i} / ${n}`); }) : Promise.resolve(null);
+    const lite = window.GalleryLite ? GalleryLite.list((i, n) => { if (seq === galleryLoadSeq) note(`Preparing History... ${i} / ${n}`); }, fresh) : Promise.resolve(null);
     lite.then(list => {
         if (seq !== galleryLoadSeq) return;
         if (list) { GalleryLite.logMemory(list.length); show(list); return; }
@@ -3466,14 +3505,14 @@ window.deleteSelectedImages = async function() {
     // Favourites only with Include N favourites ticked; the title counts what would go.
     const favs = window.GalleryFavs ? GalleryFavs.ids() : new Set(), k = sel.filter(id => favs.has(id)).length;
     const titleOf = withFavs => { const m = withFavs ? n : n - k; return `Delete ${m} image${m === 1 ? '' : 's'}?`; };
-    const pending = window.appConfirm('', { title: titleOf(false), okText: 'DELETE', danger: true, keepOpenOnOk: true, checkbox: k ? `Include ${k} favorite${k === 1 ? '' : 's'}` : undefined });
     const box = document.getElementById('appConfirmCheck'), okBtn = document.getElementById('appConfirmOkBtn');
-    if (k && box) {
+    const onShow = () => {
+        if (!k || !box) return;
         const paint = () => { document.getElementById('appConfirmTitle').textContent = titleOf(box.checked); okBtn.disabled = !box.checked && n === k; };
         box.onchange = paint;
         paint();
-    }
-    const confirmed = await pending;
+    };
+    const confirmed = await window.appConfirm('', { title: titleOf(false), okText: 'DELETE', danger: true, keepOpenOnOk: true, onShow, checkbox: k ? `Include ${k} favorite${k === 1 ? '' : 's'}` : undefined });
     const withFavs = !k || window.appConfirmChecked();
     if (box) box.onchange = null;
     if (!confirmed) { if (okBtn) okBtn.disabled = false; return; }
@@ -3687,14 +3726,50 @@ window.setUpscaleResizeMode = function(mode) {
 
 // Submits the Upscale tab to Forge's Extras API.
 window.runUpscaleJob = async function() {
-    if (jobAlreadyRunning() || await forgeBusyWithOtherJob()) return;
+    if (jobAlreadyRunning()) return;
     if (!sourceImageB64) {
         await window.appAlert("Please select an image first.");
         return;
     }
+    // Freeze the source, options and metadata together before any await.
+    const source = sourceImageB64;
+    const chunks = inpSourceTextChunks;
+    const copyMetadata = document.getElementById('upscale_copy_metadata')?.checked;
+    const isFactorMode = document.getElementById('upscale_resize_mode').value === '0';
+    const upscaler1 = document.getElementById('upscale_upscaler_1').value;
+    const upscaler2 = document.getElementById('upscale_upscaler_2').value;
+
+    const payload = {
+        resize_mode: isFactorMode ? 0 : 1,
+        show_extras_results: true,
+        gfpgan_visibility: parseFloat(document.getElementById('upscale_gfpgan_visibility').value) || 0,
+        codeformer_visibility: parseFloat(document.getElementById('upscale_codeformer_visibility').value) || 0,
+        codeformer_weight: parseFloat(document.getElementById('upscale_codeformer_weight').value) || 0,
+        upscaling_resize: parseFloat(document.getElementById('upscale_factor').value) || 2,
+        upscaling_resize_w: parseInt(document.getElementById('upscale_width').value) || 1024,
+        upscaling_resize_h: parseInt(document.getElementById('upscale_height').value) || 1024,
+        upscaling_crop: document.getElementById('upscale_crop').checked,
+        upscaler_1: upscaler1,
+        upscaler_2: upscaler2,
+        extras_upscaler_2_visibility: parseFloat(document.getElementById('upscale_upscaler_2_visibility').value) || 0,
+        upscale_first: false,
+        image: source.split(',')[1]
+    };
+
+    // Scale for the file name: the factor, or the width ratio in TO SIZE mode.
+    const scaleValue = payload.resize_mode === 1 && editorTargetW
+        ? payload.upscaling_resize_w / editorTargetW
+        : payload.upscaling_resize;
+    const upscaleScaleTag = String(parseFloat((Number(scaleValue) || 0).toFixed(2)));
+    // Source seed for the file name.
+    const upscaleSourceSeed = seedFromTextChunks(chunks);
+    const jobBadges = upscaleSourceBadges;
+
+    if (await forgeBusyWithOtherJob()) return;
     // The upscaled image is saved to the gallery too.
     if (await window.confirmAutoDelete(1, 'Upscaling') === false) return;
 
+    if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
     const btn = document.getElementById('upscaleBtn');
     const spinner = document.getElementById('inpLoadingSpinner');
     const resultGal = document.getElementById('inpGallery');
@@ -3713,8 +3788,7 @@ window.runUpscaleJob = async function() {
     activeJobs.add(upAbort);
     const usage = window.DataUsage ? DataUsage.begin('up', 'UPSCALE') : null;
     let usageStatus = 'ok';
-    // Started while the app is in front (Android 12+ blocks it from the background); left alone while a generation owns it,
-    // including one started during the upscale.
+    // Start while the app is in front (Android 12+ blocks a background start).
     const upNotify = !isQueueRunning && !isSingleJobRunning;
     const upOwnsNotification = () => upNotify && !isQueueRunning && !isSingleJobRunning;
     if (upNotify) { updateBatchNotification("Settling...", true, ""); lastJobTarget = { tab: 'inp', sub: 'upscale' }; }
@@ -3722,10 +3796,9 @@ window.runUpscaleJob = async function() {
     let connectionLost = false;
 
     // A second pass is only guessed when this image has not been upscaled before; marked immediately.
-    const imageHash = window.LoraManager.simpleHash(sourceImageB64);
+    const imageHash = window.LoraManager.simpleHash(source);
     const expectSecondPass = !upscaledImageHashes.has(imageHash)
-        && document.getElementById('upscale_upscaler_2').value !== 'None'
-        && (parseFloat(document.getElementById('upscale_upscaler_2_visibility').value) || 0) > 0;
+        && upscaler2 !== 'None' && payload.extras_upscaler_2_visibility > 0;
     upscaledImageHashes.add(imageHash);
 
     // Bridge polling only starts if the feature is on.
@@ -3759,6 +3832,7 @@ window.runUpscaleJob = async function() {
     // Without the bridge (or if it doesn't answer), Forge's progress says when the upscale is running.
     let upscaleStartPoll = null;
     async function pollUpscaleStart() {
+        if (!onForgeHost()) return;
         if (upscaleJobDone || upSig.aborted) return;
         try {
             const { data } = await timedFetch(`${HOST}/sdapi/v1/progress?skip_current_image=true`, { headers: getHeaders() }, 3000, null, true);
@@ -3782,36 +3856,7 @@ window.runUpscaleJob = async function() {
         await LlmMemory.beforeImage();
         if (upSig.aborted) throw makeAbortError();
         upscaleStartPoll = BgTimer.set(pollUpscaleStart, Math.max(250, getGenerationPollingRate()));
-        const isFactorMode = document.getElementById('upscale_resize_mode').value === '0';
-        const upscaler1 = document.getElementById('upscale_upscaler_1').value;
-        const upscaler2 = document.getElementById('upscale_upscaler_2').value;
-
-        const payload = {
-            resize_mode: isFactorMode ? 0 : 1,
-            show_extras_results: true,
-            gfpgan_visibility: parseFloat(document.getElementById('upscale_gfpgan_visibility').value) || 0,
-            codeformer_visibility: parseFloat(document.getElementById('upscale_codeformer_visibility').value) || 0,
-            codeformer_weight: parseFloat(document.getElementById('upscale_codeformer_weight').value) || 0,
-            upscaling_resize: parseFloat(document.getElementById('upscale_factor').value) || 2,
-            upscaling_resize_w: parseInt(document.getElementById('upscale_width').value) || 1024,
-            upscaling_resize_h: parseInt(document.getElementById('upscale_height').value) || 1024,
-            upscaling_crop: document.getElementById('upscale_crop').checked,
-            upscaler_1: upscaler1,
-            upscaler_2: upscaler2,
-            extras_upscaler_2_visibility: parseFloat(document.getElementById('upscale_upscaler_2_visibility').value) || 0,
-            upscale_first: false,
-            image: sourceImageB64.split(',')[1]
-        };
-
-        // Scale for the file name: the factor, or the width ratio in TO SIZE mode.
-        const scaleValue = payload.resize_mode === 1 && editorTargetW
-            ? payload.upscaling_resize_w / editorTargetW
-            : payload.upscaling_resize;
-        const upscaleScaleTag = String(parseFloat((Number(scaleValue) || 0).toFixed(2)));
-        // Source seed for the file name.
-        const upscaleSourceSeed = seedFromTextChunks(inpSourceTextChunks);
-        const jobBadges = upscaleSourceBadges;
-
+        checkForgeHost();
         localStorage.setItem('bojro_upscale_upscaler_1', upscaler1);
         localStorage.setItem('bojro_upscale_upscaler_2', upscaler2);
 
@@ -3854,8 +3899,8 @@ window.runUpscaleJob = async function() {
         window.ImageFormat?.checkResult(data.image);
         if (window.DataUsage) DataUsage.addImages('up', 1, finalB64);
         // Copy Metadata from Source.
-        if (document.getElementById('upscale_copy_metadata')?.checked && inpSourceTextChunks) {
-            finalB64 = await embedPngTextChunks(finalB64, inpSourceTextChunks);
+        if (copyMetadata && chunks) {
+            finalB64 = await embedPngTextChunks(finalB64, chunks);
         }
         // Shown first, saved behind it - see saveImageToDBInBackground(), utils.js.
         const upscaleInfo = { scale: upscaleScaleTag, seed: upscaleSourceSeed };
@@ -5109,17 +5154,24 @@ window.copyToKrea = function() {
     });
     document.addEventListener('click', e => {
         const b = e.target.closest && e.target.closest('#genBtn, #inpGenBtn, #upscaleBtn');
-        if (!b || b.disabled || b.classList.contains('gen-pending')) return;
+        if (forgeRun || !b || b.disabled || b.classList.contains('gen-pending')) return;
         b.classList.add('gen-pending');
         b.dataset.pendingLabel = b.textContent;
         b.dataset.pendingText = b.id === 'genBtn' && window.Scene && Scene.wouldSet() ? 'SETTING SCENE...' : 'SETTLING...';
         b.textContent = b.dataset.pendingText;
     }, true);
-    ['generate', 'runUpscaleJob'].forEach(name => {
+    ['generate', 'runUpscaleJob', 'processQueue'].forEach(name => {
         const fn = window[name];
         if (typeof fn !== 'function') return;
         window[name] = async function (...args) {
-            try { return await fn.apply(this, args); } finally { clear(); }
+            if (forgeRun) return;
+            forgeRun = { host: HOST };
+            try {
+                return await fn.apply(this, args);
+            } finally {
+                forgeRun = null;
+                clear();
+            }
         };
     });
 })();

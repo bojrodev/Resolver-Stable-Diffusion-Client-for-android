@@ -552,6 +552,7 @@ window.onload = function() {
 
         console.log("App Initialized Successfully");
         revealApp();
+        if (typeof confirmResolverBoot === 'function') void confirmResolverBoot();
     } catch (e) {
         console.error("Initialization Error:", e);
         revealApp();

@@ -67,10 +67,10 @@
 <h2 id="run">Running it</h2>
 <ul>
     <li><span class="ui">GENERATE</span> sends the workflow with your values; <i data-lucide="square" style="width:16px;height:16px;vertical-align:-3px"></i> stops it.</li>
-    <li><b>LIVE MONITOR</b>: the progress bar and a live preview as ComfyUI works.</li>
-    <li>If a run fails or is interrupted, Resolver resets <b>GENERATE</b> and clears the progress notification for that job.</li>
-    <li><b>FINISHED OUTPUTS</b>: every image the workflow makes, in order. Tap one to view or download it. <span class="ui">SELECT</span> then <span class="ui">SAVE (n)</span> saves the ones you pick to History; <span class="ui">CLEAR</span> empties the strip.</li>
-    <li>The final image is saved to History by itself, and you get a “ComfyUI Generation Complete” notification if the app is in the background.</li>
+    <li><b>LIVE MONITOR</b> shows progress and previews. If updates stop, Resolver checks the server’s job history and queue.</li>
+    <li>If Resolver can’t confirm the result, tap <span class="ui">CHECK AGAIN</span> to look up the same job. Tapping <b>GENERATE</b> again submits a new job.</li>
+    <li><b>FINISHED OUTPUTS</b> includes new and cached images returned by ComfyUI. Tap an image to view or download it. Use <span class="ui">SELECT</span> and <span class="ui">SAVE (n)</span> to keep your picks in History. <span class="ui">CLEAR</span> empties the strip.</li>
+    <li><b>PARTIAL DOWNLOAD</b> means only some images arrived. Resolver keeps those images and saves the last successful download to History automatically, just as it does for a complete run.</li>
 </ul>
 <div class="callout note"><i data-lucide="archive"></i><div><b>Templates are in backups</b><p>Tick <b>Comfy Templates</b> in <a href="backup.html">BACK UP</a> to keep your saved workflows.</p></div></div>
 

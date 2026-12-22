@@ -37,7 +37,7 @@
     <li><b>Run a model server on your PC</b><span class="muted"><b>LM Studio</b> (its server on port <code>1234</code>) or <b>Ollama</b> (port <code>11434</code>): anything with the OpenAI-style <code>/v1</code> API. Let it accept connections from the network (in LM Studio: <i>Serve on Local Network</i>).</span></li>
     <li><b>Load a model</b><span class="muted">A small instruction model is plenty for prompts (3–8B). For <b>Describe</b>, a <b>vision</b> model that can read images (for example Qwen2.5-VL or Gemma 3).</span></li>
     <li><b>Set the LLM port</b><span class="muted"><span class="ui plain">Config → Connection → Local ports → LLM</span>. It uses the same IP address as Forge.</span></li>
-    <li><b>Link</b><span class="muted">In the Magic Prompt window, open <i data-lucide="settings" style="width:16px;height:16px;vertical-align:-3px"></i> and tap <span class="ui">LINK</span>: the list fills with your server’s models. Pick one.</span></li>
+    <li><b>Link</b><span class="muted">Opening Magic Prompt in Local mode checks the server once. A green Link button in Prompt and Describe means the server responded. To retry, open <i data-lucide="settings" style="width:16px;height:16px;vertical-align:-3px"></i> and tap <span class="ui">LINK</span>: the list fills with your server’s models. Pick one.</span></li>
 </ol>
 <h2 id="memory">Free VRAM before images</h2>
 <p>If the LLM and the image model share a GPU, open <b>Config → Magic Prompt</b> in Advanced Control. LM Studio and Ollama support the following options.</p>

@@ -26,7 +26,7 @@
             <dl class="opt"><dt>History Favorites</dt><dd>Your favorite images themselves, with what History keeps about them. Starts unticked, as it can be large.</dd></dl>
             <dl class="opt"><dt>LoRA Data</dt><dd>Settings, names, thumbnails, variants and groups.</dd></dl>
             <dl class="opt"><dt>Presets</dt><dd>img2img presets and favorites.</dd></dl>
-            <dl class="opt"><dt>Settings</dt><dd>Every app option (Config, each tab’s saved values and defaults, Checkpoint Manager…).</dd></dl>
+            <dl class="opt"><dt>Settings</dt><dd>Config, saved tab values, defaults and Checkpoint Manager settings. Resolver leaves legacy LLM API keys out of this file.</dd></dl>
             <dl class="opt"><dt>Styles</dt><dd>Styles, favorites and thumbnails (and Forge Couple layouts).</dd></dl>
             <dl class="opt"><dt>Wildcards</dt><dd>Wildcards, favorites, groups and library links.</dd></dl>
         </div>
@@ -62,6 +62,9 @@
     <li><b>Pick the parts</b><span class="muted">The app shows what the file holds and when it was made; tick what to bring back.</span></li>
     <li><b>Done</b><span class="muted">Each part is restored on its own, so one that fails doesn’t stop the rest; the message lists any that couldn’t be. Older Resolver backups work too.</span></li>
 </ol>
+
+<p>Restoring <b>History Favorites</b> marks matching images already in History. Older favorites-only backups leave your settings unchanged.</p>
+<p>Before replacing <b>Comfy Templates</b>, Resolver checks the workflows and looks for duplicate names. If the import fails, your existing templates stay in place.</p>
 
 <h3 id="not-included">Not in a backup</h3>
 <ul>

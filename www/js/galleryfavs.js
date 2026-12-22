@@ -8,7 +8,7 @@
         try { return new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch (e) { return new Set(); }
     }
     function save(set) {
-        try { localStorage.setItem(KEY, JSON.stringify([...set])); } catch (e) {}
+        try { localStorage.setItem(KEY, JSON.stringify([...set])); return true; } catch (e) { return false; }
     }
     const only = () => { try { return localStorage.getItem(ONLY_KEY) === 'true'; } catch (e) { return false; } };
 

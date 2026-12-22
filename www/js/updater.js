@@ -1,9 +1,13 @@
 // www/js/updater.js
 
-// 1. Notify the phone that the web app has loaded
-if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorUpdater) {
+// Only the successful boot path may acknowledge a downloaded bundle. The
+// splash timeout and the error path can reveal the UI without a working app.
+async function confirmResolverBoot() {
+    const updater = window.Capacitor?.Plugins?.CapacitorUpdater;
+    if (!updater || typeof window.generate !== 'function' || typeof initDatabase !== 'function' ||
+        typeof window.appConfirm !== 'function' || document.body.classList.contains('app-loading')) return;
     try {
-        window.Capacitor.Plugins.CapacitorUpdater.notifyAppReady();
+        await updater.notifyAppReady();
     } catch(e) { console.warn("Updater notify failed", e); }
 }
 
@@ -27,9 +31,20 @@ window.resetNativeUpdater = async function() {
     }
 };
 
-/**
- * Checks for updates
- */
+// Older APKs only understand the top-level offer. Keep that APK-only and
+// select a nested web patch exclusively on the APK it was built against.
+function selectAppUpdate(feed, apkVersion) {
+    if (feed.isNativeRequired !== true) throw new Error('Expected an APK update notice');
+    const ota = feed.ota;
+    if (!ota || !apkVersion || apkVersion !== feed.version || ota.nativeVersion !== apkVersion) return feed;
+    if (typeof ota.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(ota.version) ||
+        !ota.version.startsWith(apkVersion + '.') || !isNewer(apkVersion, ota.version) || typeof ota.url !== 'string' ||
+        !/^https:\/\/github\.com\/bojrodev\/Resolver-Stable-Diffusion-Client-for-android\/releases\/download\/[^/?#]+\/[^/?#]+\.zip$/.test(ota.url)) {
+        throw new Error('Invalid OTA update notice');
+    }
+    return {version: ota.version, url: ota.url, note: ota.note, isNativeRequired: false};
+}
+
 async function checkForAppUpdate(silent = false) {
     const Updater = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.CapacitorUpdater : null;
 
@@ -62,7 +77,7 @@ async function checkForAppUpdate(silent = false) {
         const response = await fetch(UPDATE_URL + '?t=' + new Date().getTime());
         if (!response.ok) throw new Error(`Fetch failed: ${response.status}`);
         
-        const remoteData = await response.json();
+        const remoteData = selectAppUpdate(await response.json(), apkVersion);
         const skippedVersion = localStorage.getItem('bojro_skip_version');
 
         // An OTA bundle cannot satisfy a native requirement, even at the same version.
@@ -161,8 +176,8 @@ function showUpdateModal(data, UpdaterPlugin) {
     modal.classList.remove('hidden');
 }
 
-// Authenticated ComfyUI WebSockets require the native plugin in the 3.4 APK.
-const MIN_NATIVE_VERSION = '3.4';
+// 3.5 is the first APK that can select a web patch for its own native version.
+const MIN_NATIVE_VERSION = '3.5';
 (async function checkNativeVersion() {
     const Updater = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.CapacitorUpdater : null;
     if (!Updater || typeof Updater.current !== 'function') return;

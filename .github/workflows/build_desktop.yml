@@ -43,19 +43,47 @@ jobs:
           python -m pip install -r requirements.txt
         working-directory: ./desktop_server
 
-      - name: Build onedir application
-        run: pyinstaller --noconfirm --onedir --windowed --icon="app.ico" --add-data "app.ico;." main.py
+      - name: Test desktop controls
+        run: python -m unittest -v test_power
         working-directory: ./desktop_server
 
-      - name: Create release archive
-        run: Compress-Archive -Path .\dist\main -DestinationPath .\BojroDevPower-v6-win64.zip -Force
+      - name: Build onedir application
+        run: pyinstaller --noconfirm --onedir --windowed --name BojroDevPower --icon="app.ico" --add-data "app.ico;." --hidden-import=pystray._win32 main.py
         working-directory: ./desktop_server
+
+      - name: Check packaged dashboard assets
+        working-directory: ./desktop_server
+        run: |
+          if ((Get-FileHash app.ico).Hash -ne (Get-FileHash .\dist\BojroDevPower\_internal\app.ico).Hash) {
+            throw "The dashboard icon differs from app.ico"
+          }
+          if (!(Get-ChildItem .\dist\BojroDevPower -Recurse -Filter WebView2Loader.dll)) {
+            throw "Missing WebView2 loader"
+          }
+
+      - name: Build and test Windows installer
+        working-directory: ./desktop_server
+        shell: powershell
+        run: |
+          $compiler = Join-Path $Env:ProgramFiles 'NSIS\makensis.exe'
+          if (!(Test-Path $compiler)) {
+            $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'NSIS\makensis.exe'
+          }
+          if (!(Test-Path $compiler)) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $compiler /V2 /DTESTBUILD installer.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\test_installer.ps1
+          & $compiler /V2 installer.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BojroDevPower-v6-win64
-          path: desktop_server/BojroDevPower-v6-win64.zip
+          name: BojroDevPower-v6-Setup
+          path: desktop_server/dist/BojroDevPower-v6-Setup.exe
           if-no-files-found: error
 
       - name: Determine Target Release Tag
@@ -84,11 +112,11 @@ jobs:
           echo "target_tag=$TAG" >> $GITHUB_OUTPUT
           echo "Target release tag: $TAG"
 
-      - name: Attach zip to GitHub Release
+      - name: Attach Windows installer to GitHub Release
         if: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_tag.outputs.target_tag }}
-          files: desktop_server/BojroDevPower-v6-win64.zip
+          files: desktop_server/dist/BojroDevPower-v6-Setup.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

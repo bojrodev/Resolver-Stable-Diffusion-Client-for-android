@@ -1,6 +1,19 @@
-# Publishing Resolver 3.4
+# Publishing Resolver
 
-This is an APK-only release. Keep the live [update feed](../../v2ersion.json) on 3.3 until the 3.4 APK is public and downloadable.
+## 3.5 release checklist
+
+1. Sync the final web assets with `npx cap sync android`. Sign a fresh **Resolver-v3.5.apk** with the existing Android release key. Verify package `com.resolver.client`, version 3.5, version code 15 and the certificate. Check the bundled web files against `www` and test an upgrade from 3.4.
+2. Push the verified source to `dev` and publish tag `v3.5` from that commit with the [release notes](v3.5-changelog.md) and signed APK. This release has no OTA bundle.
+3. Verify the APK and both Windows/Forge downloads on GitHub. Actions attaches `BojroDevPower-v6-Setup.exe` and `resolver-bridge.zip`. Check the installer on a private network, including startup, phone controls and uninstall.
+4. After verifying the assets, copy the [3.5 notice](v3.5-update.json) to the [live feed](../../v2ersion.json) and publish that change separately. Until then leave the 3.4 notice active. Keep `ntc.json` under web control.
+
+## Future OTA releases
+
+Ship the updater with `selectAppUpdate` in the 3.5 APK first. Keep the feed's top-level `version`, `nativeUrl` and `note` for that APK, with `isNativeRequired` set to `true` and no top-level `url`. Older clients will continue to open the APK release.
+
+For a subsequent web patch, add an `ota` object with `nativeVersion` matching the APK version exactly, a newer three-part `version` on the same release line (e.g. `3.5.1` for APK `3.5`), a direct GitHub release ZIP `url` and a patch `note`. Test the APK upgrade and the OTA separately before publishing. Check that a broken test bundle rolls back on Android. Remove the entire `ota` object when switching to another APK.
+
+## 3.4 release checklist
 
 1. Run `npx cap sync android`. Build a signed release APK from the `app` module with the same key used for 3.3. Name it `Resolver-v3.4.apk`. Keep signing files and passwords out of Git.
 2. Use Android SDK Build Tools to check the APK. Run `aapt dump badging Resolver-v3.4.apk` and confirm package `com.resolver.client`, version `3.4` and version code `14`. Run `apksigner verify --print-certs Resolver-v3.4.apk` and compare the signer with the signed 3.3 APK. Install over 3.3 and check History, settings and the displayed version.

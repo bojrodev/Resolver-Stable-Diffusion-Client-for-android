@@ -3,7 +3,11 @@
 (function() {
     const RECENT_MAX = 8;
     const PROMPTS = {
-        tags: 'Describe the image as Danbooru-style tags for Stable Diffusion. Reply with only a comma-separated list of lowercase tags, most important first: subject count (1girl, 1boy, no humans), features, clothing, pose, expression, setting, lighting, composition. No sentences.',
+        // Concrete subject examples tend to leak into the tags, even on logos.
+        tags: 'Describe the image as Danbooru-style tags for Stable Diffusion. Start with the main visible subject. ' +
+            'Include people, their count and appearance only when clearly depicted. ' +
+            'Use only positive descriptions of visible details, colors, setting, lighting and composition. ' +
+            'Reply with a single comma-separated line of up to 16 concise lowercase tags.',
         sentences: 'Describe the image as a prompt for an image generator, in one paragraph of plain English: subject, appearance, clothing, pose, setting, lighting, style and composition. Reply with only the description.'
     };
     let image = null;
@@ -152,9 +156,11 @@
         ['llmPromptScroll', 'llmPromptFoot'].forEach(id => $(id).classList.toggle('hidden', describe));
         ['descScroll', 'descFoot'].forEach(id => $(id).classList.toggle('hidden', !describe));
         if (describe) { syncModels(); renderRecent(); }
+        ensureMagicLink(tab);
     }
 
     function setStyle(s) {
+        if (style() !== s) revision++;
         localStorage.setItem('bojroDescribeStyle', s);
         document.querySelectorAll('#descStyleSeg .toggle-opt').forEach(b => b.classList.toggle('active', b.dataset.style === s));
     }
@@ -336,11 +342,13 @@
                     stream: false
                 })
             });
-            if (start !== revision || !source.current() || getLlmConfig().baseUrl !== baseUrl) return;
+            if (start !== revision || !source.current() || getLlmConfig().baseUrl !== baseUrl ||
+                $('descModelSelect').value !== model) return;
             // Older installations remembered the vision model name without its PC.
-            if ($('descModelSelect').value === model) saveModel();
+            saveModel();
             await acceptDescription(src, llmPromptText(data), s, {url:baseUrl, model});
         } catch (e) {
+            if (start !== revision || !source.current()) return;
             if (/image|vision|multimodal|modalit/i.test(e.detail || '')) { warn(model); return; }
             await window.appAlert('Describe failed: ' + (e.message || e), { title: 'Describe Failed', danger: true });
         } finally {

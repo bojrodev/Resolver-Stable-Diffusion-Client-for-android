@@ -651,15 +651,18 @@
         const offer = favShown.length > 0 && keys.length > 0 && keys.every(k => selecting.has(k));
         const n = selecting.size, k = favShown.length;
         const titleOf = m => (m === 1 ? 'Delete Wildcard?' : `Delete ${m} Wildcards?`), msgOf = m => `${m} wildcard${m === 1 ? '' : 's'} will go to Recently deleted.`;
-        const pending = window.appConfirm(msgOf(n), { title: titleOf(n), okText: 'DELETE', danger: true, checkbox: offer ? `Include ${k} favorite${k === 1 ? '' : 's'}` : undefined });
         const box = offer ? document.getElementById('appConfirmCheck') : null;
-        if (box) box.onchange = () => {
+        const paint = () => {
             const m = box.checked ? n + k : n;
             document.getElementById('appConfirmTitle').textContent = titleOf(m);
             const msg = document.getElementById('appConfirmMessage');
             if (msg) msg.textContent = msgOf(m);
         };
-        const ok = await pending;
+        const ok = await window.appConfirm(msgOf(n), {
+            title: titleOf(n), okText: 'DELETE', danger: true,
+            checkbox: offer ? `Include ${k} favorite${k === 1 ? '' : 's'}` : undefined,
+            onShow: () => { if (box) box.onchange = paint; }
+        });
         const withFavs = offer && window.appConfirmChecked();
         if (box) box.onchange = null;
         if (!ok) return;

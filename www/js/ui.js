@@ -1526,7 +1526,10 @@ window.openLlmModal = (mode) => {
     activeLlmMode = mode;
     const llmModalEl = document.getElementById('llmModal');
     // Locks the page behind the window, once per open.
-    if (llmModalEl.classList.contains('hidden') && typeof lockBodyScroll === 'function') lockBodyScroll();
+    if (llmModalEl.classList.contains('hidden')) {
+        magicLinkChecked = false;
+        if (typeof lockBodyScroll === 'function') lockBodyScroll();
+    }
     llmModalEl.classList.remove('hidden');
     if (window.Scene) Scene.fixTab();
     window.Describe?.refresh();
@@ -1543,11 +1546,21 @@ window.openLlmModal = (mode) => {
     
     if (typeof lucide !== 'undefined') lucide.createIcons();
 
-    const source = window.MagicSource;
-    const tab = localStorage.getItem('bojroMagicTab') === 'describe' ? 'describe' : 'prompt';
-    if ((!source || source[tab].route === 'local') && !getLlmConfig().model && buildLlmUrl()) {
-        connectToLlmService({silent:true});
+    ensureMagicLink(localStorage.getItem('bojroMagicTab') === 'describe' ? 'describe' : 'prompt');
+};
+
+// Prompt and Describe share a local server. Check once per visit, including
+// when the first Local tab is selected after opening on API or External.
+let magicLinkChecked = false;
+function ensureMagicLink(tab) {
+    if (magicLinkChecked || document.getElementById('llmModal').classList.contains('hidden')) return;
+    if (window.MagicSource && MagicSource[tab].route !== 'local') return;
+    if (!buildLlmUrl()) {
+        updateConnectionStatus('llm', 'disconnected', LLM_SETUP_HINT);
+        return;
     }
+    magicLinkChecked = true;
+    connectToLlmService({ silent: true });
 }
 
 window.closeLlmModal = () => {

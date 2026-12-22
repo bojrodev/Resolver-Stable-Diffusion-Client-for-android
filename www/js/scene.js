@@ -868,7 +868,7 @@
     }
     // Magic Prompt's model list, fetched quietly at launch so the Scene model list is there without a LINK.
     function fetchModels() {
-        if (typeof getLlmConfig !== 'function') return;
+        if (typeof getLlmConfig !== 'function' || !$('llmModal')?.classList.contains('hidden')) return;
         if (window.MagicSource && !active()) {
             const tab = localStorage.getItem('bojroMagicTab') === 'describe' ? 'describe' : 'prompt';
             if (MagicSource[tab].route !== 'local') return;
@@ -922,7 +922,8 @@
         paintVisibility();
         // Once the saved prompts are back in their boxes.
         setTimeout(paintToggles, 800);
-        [1500, 6000, 20000].forEach(t => setTimeout(fetchModels, t));
+        // One warm-up for Scene. Magic Prompt handles its own check when opened.
+        setTimeout(fetchModels, 1500);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchModels(); });
         const interrupt = window.interruptGeneration;
         if (typeof interrupt === 'function') window.interruptGeneration = function () { return cancel() ? Promise.resolve() : interrupt.apply(this, arguments); };

@@ -88,6 +88,7 @@ window.MagicSource = (() => {
                 b.classList.toggle('active', on);
                 b.setAttribute('aria-pressed', String(on));
             }
+            find('.mp-local-status').classList.toggle('hidden', route !== 'local');
             note.classList.toggle('hidden', route !== 'api');
             updateStatus();
             find('.mp-external').classList.toggle('hidden', route !== 'external');
@@ -112,6 +113,7 @@ window.MagicSource = (() => {
             store('route', route);
             revision++;
             paint();
+            if (route === 'local') ensureMagicLink(kind);
         };
         service.onchange = () => { store('api', service.value); loadModel(); revision++; paint(); };
         external.onchange = () => { store('external', external.value); revision++; paint(); };

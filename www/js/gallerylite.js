@@ -102,8 +102,9 @@
     // while copying more than a few.
     let syncing = null;
     let cache = null; // id -> Item, once read
-    function list(onProgress) {
-        if (syncing) return syncing;
+    function list(onProgress, fresh = false) {
+        // A read already in progress may have captured the keys before a deletion.
+        if (syncing) return fresh ? syncing.then(() => list(onProgress)) : syncing;
         syncing = (async () => {
             const ldb = await open();
             if (!ldb || typeof db === 'undefined' || !db) return null;

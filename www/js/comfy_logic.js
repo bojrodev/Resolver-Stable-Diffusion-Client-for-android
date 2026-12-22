@@ -219,6 +219,17 @@ async function fetchComfyList(nodeType, fields, session) {
 
 // --- 2. WORKFLOW PARSER & PERSISTENCE ---
 
+// Both file imports and backups must contain the API graph consumed by buildComfyUI.
+function parseComfyWorkflow(text) {
+    const graph = JSON.parse(text);
+    const record = value => value && typeof value === 'object' && !Array.isArray(value);
+    if (!record(graph) || !Object.keys(graph).length || !Object.values(graph).every(node =>
+        record(node) && typeof node.class_type === 'string' && node.class_type.trim() && record(node.inputs))) {
+        throw new Error('Expected a ComfyUI workflow exported in API format.');
+    }
+    return graph;
+}
+
 function loadWorkflowFile(event) {
     const file = event.target.files[0];
     if (!file) return;
@@ -227,7 +238,7 @@ function loadWorkflowFile(event) {
     reader.onload = async (e) => {
         try {
             const jsonStr = e.target.result;
-            comfyLoadedWorkflow = JSON.parse(jsonStr);
+            comfyLoadedWorkflow = parseComfyWorkflow(jsonStr);
             const fileName = file.name.toUpperCase();
             
             // Update UI
@@ -989,6 +1000,7 @@ async function queueComfyPrompt() {
         session: comfyConnection,
         promptId: null,
         pendingMessages: [],
+        quietReads: 0,
         outputs: [],
         images: new Map(),
         started: false,
@@ -1008,13 +1020,15 @@ async function queueComfyPrompt() {
     if (typeof updateBatchNotification === 'function') updateBatchNotification('ComfyUI: Generating...', true);
 
     try {
+        // The editor remains usable while local models unload. Freeze this submission now.
+        const body = JSON.stringify({ prompt: comfyLoadedWorkflow, client_id: run.session.clientId });
         await LlmMemory.beforeImage();
         if (run !== comfyActiveRun) return;
         if (run.stopRequested) return finishComfyRun(run, 'INTERRUPTED');
         const res = await ComfyRemote.request(run.session, '/prompt', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ prompt: comfyLoadedWorkflow, client_id: run.session.clientId })
+            body
         });
         const data = await res.json().catch(() => null);
         if (run !== comfyActiveRun) return;
@@ -1026,7 +1040,7 @@ async function queueComfyPrompt() {
         }
 
         run.promptId = data.prompt_id;
-        if (run.session.remote) scheduleComfyHistory(run, run.session.live ? 10000 : 1200);
+        scheduleComfyHistory(run, run.session.live ? 10000 : 1200);
         // The WebSocket can deliver events before the HTTP queue response.
         for (const message of run.pendingMessages) handleComfyRunMessage(run, message);
         run.pendingMessages.length = 0;
@@ -1040,7 +1054,7 @@ async function queueComfyPrompt() {
 
 async function interruptComfy() {
     const run = comfyActiveRun;
-    if (!run || run.stopRequested || run.downloading) return;
+    if (!run || run.stopRequested || run.downloading || run.success) return;
     run.stopRequested = true;
     document.getElementById('comfyProgressText').innerText = 'STOPPING';
     if (run.promptId) await stopComfyPrompt(run);
@@ -1138,14 +1152,16 @@ function handleComfyRunMessage(run, { type, data }) {
         if (matchesPrompt) run.started = true;
     }
     if (!matchesPrompt) return;
+    run.quietReads = run.missing = run.failures = run.unconfirmedChecks = 0;
 
     if (type === 'executed') {
         run.started = true;
         for (const image of data.output?.images || []) {
             if (!image?.filename) continue;
             const path = comfyImagePath(image.filename, image.type || 'output', image.subfolder);
-            if (run.session.remote) run.images.set(path, image);
-            else showComfyOutput(run, run.session.baseUrl + path);
+            if (run.images.has(path)) continue;
+            run.images.set(path, image);
+            if (!run.session.remote) showComfyOutput(run, run.session.baseUrl + path);
         }
     } else if (type === 'progress') {
         const { value, max } = data;
@@ -1160,12 +1176,12 @@ function handleComfyRunMessage(run, { type, data }) {
     } else if (type === 'execution_interrupted') {
         finishComfyRun(run, 'INTERRUPTED');
     } else if (type === 'execution_success' || (type === 'executing' && data.node === null)) {
-        if (!run.session.remote) finishComfyRun(run, 'COMPLETE');
-        else if (run.images.size) downloadComfyOutputs(run);
-        else {
-            run.success = true;
-            scheduleComfyHistory(run, 250);
-        }
+        // Cached nodes can be absent from executed events. Merge this prompt's history first.
+        if (run.success) return;
+        run.success = true;
+        run.previewActive = false;
+        document.getElementById('comfyProgressText').innerText = 'WAITING FOR RESULT';
+        scheduleComfyHistory(run, 250);
     }
 }
 
@@ -1196,6 +1212,8 @@ async function downloadComfyOutputs(run) {
     run.previewActive = false;
     clearTimeout(run.historyTimer);
     let failure;
+    // Local images were already displayed as their events or history arrived.
+    if (!run.session.remote) return finishComfyRun(run, 'COMPLETE');
     for (const image of run.images.values()) {
         document.getElementById('comfyProgressText').innerText = 'DOWNLOADING';
         try {
@@ -1204,8 +1222,9 @@ async function downloadComfyOutputs(run) {
             showComfyOutput(run, url);
         } catch (e) { failure = e; }
     }
-    finishComfyRun(run, failure && !run.outputs.length ? 'DOWNLOAD FAILED' : 'COMPLETE');
-    if (failure) window.appAlert('Job finished but an image could not be retrieved. ' + failure.message, { title: 'ComfyUI download', danger: true });
+    if (run !== comfyActiveRun) return;
+    finishComfyRun(run, !failure ? 'COMPLETE' : run.outputs.length ? 'PARTIAL DOWNLOAD' : 'DOWNLOAD FAILED');
+    if (failure) window.appAlert(`Retrieved ${run.outputs.length} of ${run.images.size} images. ${failure.message}`, { title: 'ComfyUI download', danger: true });
 }
 
 // A proxy may accept HTTP but reject the socket upgrade, or drop it mid-job.
@@ -1218,29 +1237,72 @@ function scheduleComfyHistory(run, delay) {
 
 // Queue responses may contain the full workflows. Sample sparingly and only
 // retain whether this specific job is pending or running.
+async function readComfyStatus(run, path) {
+    // Remote requests have their own timeout and authentication. Bound LAN reads too.
+    if (!run.session.remote) {
+        const { res, data } = await timedFetch(run.session.baseUrl + path, { cache: 'no-store' }, 10000, run.session.abort.signal, true);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return data;
+    }
+    const res = await ComfyRemote.request(run.session, path);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+}
+
+// Five consecutive history polls without any matching socket event is about a minute.
+function needsComfyQueue(run) {
+    return !run.success && (!run.session.live || run.quietReads >= 5);
+}
+
 async function checkComfyQueue(run, label) {
-    const res = await ComfyRemote.request(run.session, '/queue');
-    const queue = await res.json();
-    if (run !== comfyActiveRun || run.downloading || run.success || run.session.live) return;
-    if (!Array.isArray(queue.queue_running) || !Array.isArray(queue.queue_pending)) return;
+    const queue = await readComfyStatus(run, '/queue');
+    if (run !== comfyActiveRun || run.downloading || !needsComfyQueue(run)) return;
+    if (!Array.isArray(queue.queue_running) || !Array.isArray(queue.queue_pending)) throw new Error('Queue unavailable');
+    run.unconfirmedChecks = 0;
     const ours = row => row[1] === run.promptId;
     run.started = queue.queue_running.some(ours);
     if (run.started || queue.queue_pending.some(ours)) {
-        run.missing = 0;
+        run.missing = run.failures = 0;
         if (!run.stopRequested) label.innerText = run.started ? 'RUNNING' : 'QUEUED';
     } else if ((run.missing = (run.missing || 0) + 1) >= 3) {
-        finishComfyRun(run, run.stopRequested ? 'INTERRUPTED' : 'STATUS UNAVAILABLE');
-        if (!run.stopRequested) window.appAlert('This job disappeared from the server queue and history. Check your ComfyUI server before submitting again.');
+        if (run.stopRequested) finishComfyRun(run, 'INTERRUPTED');
+        else offerComfyRecheck(run);
     }
+}
+
+// Keep the original session and prompt ID. A status check must never queue a second job.
+function offerComfyRecheck(run) {
+    if (run !== comfyActiveRun || run.downloading) return;
+    const status = run.success ? 'RESULT UNAVAILABLE' : 'STATUS UNAVAILABLE';
+    finishComfyRun(run, status);
+    const message = run.success ? 'ComfyUI finished but its results are unavailable.' : 'This job may still be running.';
+    window.appConfirm(`${message} Check job ${run.promptId} again without generating twice?`, {
+        title: 'ComfyUI', okText: 'CHECK AGAIN', cancelText: 'DISMISS'
+    }).then(retry => {
+        if (!retry) return;
+        if (comfyActiveRun || comfyConnection !== run.session || !run.session.ready) {
+            window.appAlert('The connection or job changed. Check job ' + run.promptId + ' on the original server.');
+            return;
+        }
+        run.quietReads = run.failures = run.missing = run.unconfirmedChecks = run.emptyReads = 0;
+        run.nextQueueCheck = 0;
+        comfyActiveRun = run;
+        const btn = document.getElementById('comfyQueueBtn');
+        btn.disabled = true;
+        btn.textContent = 'CHECKING...';
+        document.getElementById('comfyProgressText').innerText = 'CHECKING JOB';
+        scheduleComfyHistory(run, 0);
+    });
 }
 
 async function checkComfyHistory(run) {
     if (run !== comfyActiveRun || run.downloading) return;
+    if (run.polling) return;
     run.polling = true;
+    run.quietReads++;
     const label = document.getElementById('comfyProgressText');
     try {
-        const response = await ComfyRemote.request(run.session, '/history/' + encodeURIComponent(run.promptId));
-        const history = await response.json();
+        const history = await readComfyStatus(run, '/history/' + encodeURIComponent(run.promptId));
         if (run !== comfyActiveRun || run.downloading) return;
         const item = history?.[run.promptId];
         if (item) {
@@ -1250,31 +1312,44 @@ async function checkComfyHistory(run) {
                 handleComfyRunMessage(run, { type: error?.[0] || 'execution_error', data: { prompt_id: run.promptId, exception_message: error?.[1]?.exception_message } });
                 return;
             }
-            if (status.completed !== false) {
+            if (status.completed !== false && item.outputs && typeof item.outputs === 'object') {
                 for (const output of Object.values(item.outputs || {})) {
                     handleComfyRunMessage(run, { type: 'executed', data: { prompt_id: run.promptId, output } });
                 }
                 return downloadComfyOutputs(run);
             }
         }
-        if (run.success && (run.emptyReads = (run.emptyReads || 0) + 1) >= 4) {
-            finishComfyRun(run, 'COMPLETE');
-            return;
+        if (run.success) {
+            run.emptyReads = (run.emptyReads || 0) + 1;
+            if (run.images.size && run.emptyReads >= 3) return downloadComfyOutputs(run);
+            if (run.emptyReads >= 30) return offerComfyRecheck(run);
         }
-        if (!run.session.live && !run.success && (!run.nextQueueCheck || Date.now() >= run.nextQueueCheck)) {
+        if (needsComfyQueue(run) && (!run.nextQueueCheck || Date.now() >= run.nextQueueCheck)) {
             run.nextQueueCheck = Date.now() + 15000;
             if (!run.stopRequested) label.innerText = 'WAITING FOR RESULT';
             // Some hosted servers allow individual history but hide the shared queue.
-            await checkComfyQueue(run, label).catch(() => {});
+            try { await checkComfyQueue(run, label); }
+            catch {
+                // About five minutes without evidence from either endpoint.
+                if (needsComfyQueue(run) &&
+                    (run.unconfirmedChecks = (run.unconfirmedChecks || 0) + 1) >= 20) {
+                    offerComfyRecheck(run);
+                }
+            }
         }
         run.failures = 0;
     } catch (e) {
         if (run !== comfyActiveRun || run.downloading) return;
         run.failures = (run.failures || 0) + 1;
-        if (run.failures >= 5 && (!run.session.live || run.success)) {
-            finishComfyRun(run, 'STATUS UNAVAILABLE');
-            window.appAlert('Check job ' + run.promptId + ' on the server before generating again. ' + e.message, { title: 'ComfyUI connection', danger: true });
-            return;
+        if (run.success && run.images.size && run.failures >= 2) return downloadComfyOutputs(run);
+        if (run.failures >= 5) {
+            if (run.success) return offerComfyRecheck(run);
+            // A long, quiet job can still be in the queue even when history is blocked.
+            if (needsComfyQueue(run)) {
+                try { await checkComfyQueue(run, label); }
+                catch { if (needsComfyQueue(run)) offerComfyRecheck(run); }
+                return;
+            }
         }
         if (!run.session.live) label.innerText = 'RECONNECTING';
     } finally {
@@ -1290,7 +1365,8 @@ function finishComfyRun(run, status) {
     releaseComfyPreview();
     syncComfyConnection();
 
-    const completed = status === 'COMPLETE';
+    const partial = status === 'PARTIAL DOWNLOAD';
+    const completed = status === 'COMPLETE' || partial;
     const bar = document.getElementById('comfyProgressBar');
     const text = document.getElementById('comfyProgressText');
     const btn = document.getElementById('comfyQueueBtn');
@@ -1304,7 +1380,7 @@ function finishComfyRun(run, status) {
     if (typeof stopProgressService === 'function') stopProgressService();
 
     if (completed) {
-        if (typeof sendCompletionNotification === 'function') sendCompletionNotification('ComfyUI Generation Complete');
+        if (typeof sendCompletionNotification === 'function') sendCompletionNotification(partial ? 'ComfyUI Partial Download' : 'ComfyUI Generation Complete');
         const lastImage = run.outputs[run.outputs.length - 1];
         if (lastImage) {
             saveComfyToMainGallery(lastImage).catch(error => {

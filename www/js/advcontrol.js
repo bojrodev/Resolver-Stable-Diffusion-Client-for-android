@@ -8,7 +8,8 @@ window.AdvControl = (function () {
     const HOLD_MS = 1600;            // how long the CPU is held to switch on
     const ENGAGE_MS = 1100;          // the window stays open this long after, as the energy reaches the app
 
-    let hold = null, engageTimer = 0, afterActivation = null;
+    let hold = null, engageTimer = 0, afterActivation = null, flashTimer = 0;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const $ = id => document.getElementById(id);
     const isAdvanced = () => document.body.classList.contains('adv-control');
 
@@ -34,55 +35,57 @@ window.AdvControl = (function () {
         $('acBoard')?.classList.toggle('live', adv);
         $('acSimpleBtn')?.classList.toggle('hidden', !adv);
         if ($('acCpuHint')) $('acCpuHint').textContent = adv ? 'ACTIVE' : 'HOLD TO ACTIVATE';
-        if ($('acCpuFill')) $('acCpuFill').style.width = adv ? '100%' : '0%';
         if ($('acInfo')) $('acInfo').innerHTML = adv
-            ? '<b>Advanced Control</b> is on: Config shows every option. Switch back to Simple to show only the essentials; your settings stay as they are.'
-            : 'Simple shows only the essentials: Connection, theme, dock, visible tabs and System Settings. Hold the CPU\'s bar to activate <b>Advanced Control</b> and show every option. Hidden options keep working as they are set.';
+            ? '<b>Advanced Control</b> shows all settings. Switching to Simple hides advanced options and keeps your choices.'
+            : 'Hold the CPU until the bar fills to enable <b>Advanced Control</b>. Your current settings stay in effect in either mode.';
     }
 
-    // The Advanced Control sections fade in one after another.
+    // Only animate the first screen of new cards. Read layout once, before
+    // starting any animations, and leave controls in open sections usable.
     function reveal() {
         const view = $('view-cfg');
-        if (!view) return;
-        [...view.querySelectorAll('.cfg-card.cfg-adv, .cfg-card .cfg-adv')].forEach((el, i) => el.style.setProperty('--ac-i', i));
-        view.classList.remove('ac-reveal');
-        void view.offsetWidth;
-        view.classList.add('ac-reveal');
-        $('cfgModeBar')?.classList.add('ac-flash');
-        setTimeout(() => { view.classList.remove('ac-reveal'); $('cfgModeBar')?.classList.remove('ac-flash'); }, 1600);
-    }
-
-    function cancelHold() {
-        if (!hold) return;
-        cancelAnimationFrame(hold.raf);
-        hold = null;
-        const board = $('acBoard');
-        board?.classList.remove('charging');
-        if (!isAdvanced() && !board?.classList.contains('engaged')) {
-            $('acCpuFill').style.width = '0%';
-            $('acCpuHint').textContent = 'HOLD TO ACTIVATE';
+        if (!view || reducedMotion.matches || document.hidden) return;
+        const visible = [];
+        for (const card of view.querySelectorAll('.cfg-card.cfg-adv')) {
+            const rect = card.getBoundingClientRect();
+            if (rect.top >= window.innerHeight || visible.length >= 8) break;
+            if (rect.bottom > 0 && rect.height) visible.push(card);
         }
+        visible.forEach((card, i) => card.animate?.([
+            { opacity: 0, transform: 'translateY(10px)' },
+            { opacity: 1, transform: 'none' }
+        ], { duration: 360, delay: i * 45, easing: 'ease-out', fill: 'backwards' }));
+        $('cfgModeBar')?.classList.add('ac-flash');
+        clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => $('cfgModeBar')?.classList.remove('ac-flash'), 1050);
     }
 
-    function step() {
-        if (!hold) return;
-        const p = Math.min(1, (performance.now() - hold.t0) / HOLD_MS);
-        $('acCpuFill').style.width = (p * 100).toFixed(1) + '%';
-        const quarter = Math.floor(p * 4);
-        if (quarter > hold.quarter && p < 1) { hold.quarter = quarter; haptic('tick'); }
-        if (p >= 1) { hold = null; engage(); return; }
-        hold.raf = requestAnimationFrame(step);
+    function cancelHold(e) {
+        if (!hold || (e?.pointerId != null && e.pointerId !== hold.pointerId)) return;
+        hold.timers.forEach(clearTimeout);
+        hold = null;
+        $('acBoard').classList.remove('charging');
+        $('acCpuHint').textContent = 'HOLD TO ACTIVATE';
     }
 
     // Held to the end: the energy runs to the app, then Config shows every option.
     function engage() {
+        if (!hold || document.hidden || $('advControlModal').classList.contains('hidden')) {
+            cancelHold();
+            return;
+        }
+        hold = null;
         const board = $('acBoard');
         board.classList.remove('charging');
         board.classList.add('engaged');
         $('acCpuHint').textContent = 'ACTIVATED';
         haptic('confirm');
         save(true);
-        engageTimer = setTimeout(finishEngage, ENGAGE_MS);
+        engageTimer = setTimeout(finishEngage, reducedMotion.matches ? 150 : ENGAGE_MS);
+    }
+    function hideModal() {
+        $('advControlModal').classList.add('hidden');
+        $('appTitle')?.classList.remove('ac-paused');
     }
     function finishEngage() {
         if (!engageTimer) return;
@@ -90,24 +93,28 @@ window.AdvControl = (function () {
         engageTimer = 0;
         $('acBoard')?.classList.remove('engaged');
         apply(true);
-        $('advControlModal')?.classList.add('hidden');
-        reveal();
+        hideModal();
         const next = afterActivation;
         afterActivation = null;
         if (next) next();
+        else reveal();
         if (typeof Toast !== 'undefined') Toast.show({ text: 'Advanced Control activated', duration: 'short' });
     }
 
     function onDown(e) {
-        if (isAdvanced() || engageTimer || hold) return;
+        if (isAdvanced() || engageTimer || hold || e.isPrimary === false) return;
         if (e.button !== undefined && e.button !== 0) return;
         e.preventDefault();
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { }
-        hold = { t0: performance.now(), quarter: 0, raf: 0 };
+        // CSS fills the bar on the compositor. JS only handles haptics and completion.
+        hold = { pointerId: e.pointerId, timers: [] };
         $('acBoard').classList.add('charging');
         $('acCpuHint').textContent = 'CHARGING...';
         haptic('tick');
-        hold.raf = requestAnimationFrame(step);
+        for (let i = 1; i < 4; i++) {
+            hold.timers.push(setTimeout(() => haptic('tick'), HOLD_MS * i / 4));
+        }
+        hold.timers.push(setTimeout(engage, HOLD_MS));
     }
 
     function init() {
@@ -116,32 +123,46 @@ window.AdvControl = (function () {
         apply(adv);
         const cpu = $('acCpu');
         if (cpu) {
+            cpu.style.setProperty('--hold-time', HOLD_MS + 'ms');
             cpu.addEventListener('pointerdown', onDown);
-            ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => cpu.addEventListener(ev, cancelHold));
+            cpu.addEventListener('lostpointercapture', cancelHold);
+            // Also handle release outside the chip if pointer capture was refused.
+            window.addEventListener('pointerup', cancelHold, true);
+            window.addEventListener('pointercancel', cancelHold, true);
             cpu.addEventListener('contextmenu', e => e.preventDefault());
+            window.addEventListener('blur', cancelHold);
+            window.addEventListener('pagehide', cancelHold);
+            document.addEventListener('visibilitychange', () => { if (document.hidden) cancelHold(); });
         }
     }
 
     return {
         isAdvanced,
         open(onActivated = null) {
+            if (engageTimer) return;
             afterActivation = onActivated;
             cancelHold();
-            apply(isAdvanced());
-            $('advControlModal')?.classList.remove('hidden');
-            if (window.lucide) window.lucide.createIcons();
+            $('appTitle')?.classList.add('ac-paused');
+            $('advControlModal').classList.remove('hidden');
+            $('advControlModal').querySelector('.ac-content').scrollTop = 0;
         },
         // The × (and back, or a tap outside): an activation already reached finishes at once.
         close() {
             cancelHold();
             if (engageTimer) { finishEngage(); return; }
             afterActivation = null;
-            $('advControlModal')?.classList.add('hidden');
+            hideModal();
         },
         setSimple() {
+            cancelHold();
+            clearTimeout(engageTimer);
+            engageTimer = 0;
+            afterActivation = null;
+            $('acBoard').classList.remove('engaged');
+            $('cfgModeBar')?.classList.remove('ac-flash');
             save(false);
             apply(false);
-            $('advControlModal')?.classList.add('hidden');
+            hideModal();
             if (typeof window.closeCfgSearch === 'function' && !$('cfgSearchWrap')?.classList.contains('hidden')) window.closeCfgSearch();
             if (typeof Toast !== 'undefined') Toast.show({ text: 'Simple mode', duration: 'short' });
         },

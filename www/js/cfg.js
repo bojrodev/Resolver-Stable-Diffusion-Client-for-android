@@ -268,7 +268,7 @@ function constructLocalUrl(port) {
 }
 
 // Update connection status display
-function updateConnectionStatus(service, status) {
+function updateConnectionStatus(service, status, message = '') {
     if(!connectionState) return;
     connectionState[service] = status;
     
@@ -306,21 +306,18 @@ function updateConnectionStatus(service, status) {
     }
     
     if (service === 'llm') {
-        const btn = document.getElementById('llmLinkBtn');
-        if (!btn) return;
-        btn.classList.remove('connecting', 'connected', 'disconnected');
-        // The engine button's icons: zap once connected, zap-off otherwise.
-        const label = (icon, text) => `<i data-lucide="${icon}" width="16" height="16"></i>${text}`;
-        if (status === 'connecting') {
-            btn.classList.add('connecting');
-            btn.innerHTML = label('zap-off', 'LINKING...');
-        } else if (status === 'connected') {
-            btn.classList.add('connected');
-            btn.innerHTML = label('zap', 'CONNECTED');
-        } else {
-            btn.classList.add('disconnected');
-            btn.innerHTML = label('zap-off', 'LINK');
+        const linked = status === 'connected';
+        const text = linked ? 'CONNECTED' : status === 'connecting' ? 'LINKING...' : 'LINK';
+        for (const id of ['llmLinkBtn', 'descLinkBtn']) {
+            const btn = document.getElementById(id);
+            if (!btn) continue;
+            btn.classList.remove('connecting', 'connected', 'disconnected');
+            btn.classList.add(status);
+            btn.innerHTML = `<i data-lucide="${linked ? 'zap' : 'zap-off'}" width="16" height="16"></i>${text}`;
         }
+        document.querySelectorAll('#llmModal .mp-local-status').forEach(el => {
+            el.textContent = status === 'connecting' ? 'Checking local LLM server...' : message;
+        });
         if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 }
@@ -348,11 +345,21 @@ window.saveConfiguration = function(showToast = false) {
     const cfClientId = document.getElementById('cfgCfClientId').value.trim();
     const cfClientSecret = document.getElementById('cfgCfClientSecret').value.trim();
 
+    const previousLlm = buildLlmUrl();
     // Save to Config Object
     connectionConfig.baseIp = baseIp;
     connectionConfig.isRemote = isRemote;
     connectionConfig.portWebUI = portWebUI;
     connectionConfig.portLlm = portLlm;
+    if (previousLlm !== buildLlmUrl()) {
+        llmDiscovery = null;
+        updateConnectionStatus('llm', 'disconnected');
+        const select = document.getElementById('llmModelSelect');
+        delete select.dataset.server;
+        delete select.dataset.chosen;
+        select.replaceChildren(new Option('Connect first...', ''));
+        updateModelPickerTriggerText('llmModelSelect');
+    }
     connectionConfig.portComfy = portComfy;
     connectionConfig.portWake = portWake;
     
@@ -808,15 +815,21 @@ window.backupAppSettings = async function() {
 // Prompt, Describe, wildcards and Scene share the same selector. Only publish a list
 // if it still belongs to the current PC, even when discovery finishes out of order.
 let llmDiscovery = null;
+const LLM_SETUP_HINT = 'Set a local PC address and LLM port in CFG > Connection first.';
 async function discoverLlmModels(request, key) {
     const baseUrl = request.url;
     const headers = key ? { Authorization: 'Bearer ' + key } : {};
-    const response = await CapacitorHttp.get({
-        url: baseUrl + '/v1/models', headers, connectTimeout: 6000, readTimeout: 15000, disableRedirects: true
-    });
-    if (response.status < 200 || response.status >= 300) throw new Error('HTTP ' + response.status);
+    let response;
+    try {
+        response = await CapacitorHttp.get({
+            url: baseUrl + '/v1/models', headers, connectTimeout: 6000, readTimeout: 15000, disableRedirects: true
+        });
+    } catch {
+        throw new Error('Cannot reach the local LLM server. It may be off. Check the address and port in CFG.');
+    }
+    if (response.status < 200 || response.status >= 300) throw new Error('Local LLM server returned HTTP ' + response.status + '.');
     const models = response.data?.data;
-    if (!Array.isArray(models)) throw new Error('Invalid model list');
+    if (!Array.isArray(models)) throw new Error('Local LLM server returned an invalid model list.');
     const ids = models.filter(m => typeof m?.id === 'string' && m.id.trim() &&
         !/embed|rerank/i.test(m.type || '') && !/(^|[-_/.])(embed(ding[s]?)?|rerank(er)?)([-_/.]|$)/i.test(m.id)).map(m => m.id);
     if (!ids.length) throw new Error('No chat models found on this server.');
@@ -837,14 +850,19 @@ async function discoverLlmModels(request, key) {
 window.connectToLlmService = async function({ silent = false } = {}) {
     const { baseUrl, key } = getLlmConfig();
     if (!baseUrl) {
-        if (!silent) await window.appAlert('Set a local PC address and LLM port in Connection first.');
+        updateConnectionStatus('llm', 'disconnected', LLM_SETUP_HINT);
+        if (!silent) await window.appAlert(LLM_SETUP_HINT);
         return false;
     }
     if (llmDiscovery?.url !== baseUrl) {
         updateConnectionStatus('llm', 'connecting');
         const request = { url: baseUrl };
         llmDiscovery = request;
-        request.promise = discoverLlmModels(request, key).finally(() => {
+        request.promise = discoverLlmModels(request, key).catch(error => {
+            if (llmDiscovery !== request || buildLlmUrl() !== baseUrl) return false;
+            updateConnectionStatus('llm', 'disconnected', error.message || 'Connection failed.');
+            throw error;
+        }).finally(() => {
             if (llmDiscovery === request) llmDiscovery = null;
         });
     }
@@ -861,12 +879,9 @@ window.connectToLlmService = async function({ silent = false } = {}) {
         }
         return linked;
     } catch (e) {
-        if (baseUrl === buildLlmUrl()) {
-            updateConnectionStatus('llm', 'disconnected');
-            if (!silent && !request.notified) {
-                request.notified = true;
-                await window.appAlert(e.message || 'Connection failed', { title: 'Link Error', danger: true });
-            }
+        if (!silent && !request.notified && baseUrl === buildLlmUrl()) {
+            request.notified = true;
+            await window.appAlert(e.message || 'Connection failed', { title: 'Link Error', danger: true });
         }
         return false;
     }

@@ -81,8 +81,30 @@ function setAppConfirmExtra(el) {
     box.classList.toggle('hidden', !el);
 }
 window.appConfirmChecked = () => document.getElementById('appConfirmCheck')?.checked === true;
+// Dialogs share one DOM node. Let each caller read its checkbox and remove
+// handlers before the next dialog reuses it, including keepOpenOnOk callers.
+const dialogQueue = [];
+let dialogActive = false;
+function showNextDialog() {
+    if (dialogActive || !dialogQueue.length) return;
+    dialogActive = true;
+    dialogQueue.shift()();
+}
+function queueDialog(show) {
+    return new Promise((resolve, reject) => {
+        dialogQueue.push(() => {
+            try { show(resolve); }
+            catch (error) {
+                __appConfirmResolveFn = null;
+                window.closeAppConfirm();
+                reject(error);
+            }
+        });
+        showNextDialog();
+    });
+}
 window.appConfirm = function(message, options = {}) {
-    return new Promise((resolve) => {
+    return queueDialog((resolve) => {
         __appConfirmResolveFn = resolve;
         __appConfirmKeepOpen = !!options.keepOpenOnOk;
         const titleEl = document.getElementById('appConfirmTitle');
@@ -105,6 +127,7 @@ window.appConfirm = function(message, options = {}) {
         }
         document.getElementById('appConfirmModal')?.classList.remove('hidden');
         if (typeof lockBodyScroll === 'function') lockBodyScroll();
+        options.onShow?.();
     });
 }
 // The page's background also behind the WebView (ResolverBootPlugin), so a reload doesn't flash black.
@@ -118,7 +141,7 @@ window.paintNativeBg = function () {
 };
 // Same modal as appConfirm() without the Cancel button (native alert() shape).
 window.appAlert = function(message, options = {}) {
-    return new Promise((resolve) => {
+    return queueDialog((resolve) => {
         __appConfirmResolveFn = resolve;
         __appConfirmKeepOpen = false;
         setAppConfirmExtra(null);
@@ -147,18 +170,20 @@ window.closeAppConfirm = function() {
     document.querySelectorAll('#appConfirmOkBtn, #appConfirmCancelBtn').forEach(b => { b.disabled = false; });
     document.getElementById('appConfirmModal')?.classList.add('hidden');
     if (typeof unlockBodyScroll === 'function') unlockBodyScroll();
+    setTimeout(() => {
+        dialogActive = false;
+        showNextDialog();
+    }, 0);
 };
 window.__appConfirmResolve = function(result) {
+    if (!__appConfirmResolveFn) return;
     if (result && __appConfirmKeepOpen) {
-        if (!__appConfirmResolveFn) return;
         document.querySelectorAll('#appConfirmOkBtn, #appConfirmCancelBtn').forEach(b => { b.disabled = true; });
     } else {
         window.closeAppConfirm();
     }
-    if (__appConfirmResolveFn) {
-        __appConfirmResolveFn(result);
-        __appConfirmResolveFn = null;
-    }
+    __appConfirmResolveFn(result);
+    __appConfirmResolveFn = null;
 }
 
 // --- BATTERY OPTIMIZATION HELPERS ---
@@ -657,10 +682,7 @@ let IMAGE_SAVE_TIMEOUT_MS = 15000;
 // `wc`: the image's wildcard picks (Reroll, wcreroll.js).
 function saveImageToDBInBackground(base64, upscale = null, badges = null, wc = null) {
     imageSavesPending++;
-    const saved = imageSaveChain.then(() => Promise.race([
-        saveImageToDB(base64, upscale, badges, wc),
-        new Promise(resolve => setTimeout(() => resolve(null), IMAGE_SAVE_TIMEOUT_MS))
-    ])).catch(() => null);
+    const saved = imageSaveChain.then(() => saveImageToDB(base64, upscale, badges, wc)).catch(() => null);
     imageSaveChain = saved.then(() => {
         imageSavesPending--;
         if (!imageSavesPending && typeof scheduleGalleryRefresh === 'function') scheduleGalleryRefresh();
@@ -669,16 +691,24 @@ function saveImageToDBInBackground(base64, upscale = null, badges = null, wc = n
 }
 
 function saveImageToDB(base64, upscale = null, badges = null, wc = null) {
-    return new Promise(async (resolve) => {
-        // Anything that can throw here (e.g. db.transaction() on a closed connection) must resolve to null itself: an exception in an async executor leaves the promise unsettled and would stall the save queue.
-        try {
-            if (!db) {
-                resolve(null);
-                return;
+    if (!db) return Promise.resolve(null);
+    return new Promise(resolve => {
+        let tx, settled = false;
+        const finish = value => {
+            settled = true;
+            clearTimeout(timer);
+            resolve(value);
+        };
+        const timer = setTimeout(() => {
+            // A committed transaction will deliver oncomplete even if its event is delayed.
+            if (tx) {
+                try { tx.abort(); } catch { return; }
             }
-            // Awaited before opening the transaction, which would auto-close if left idle.
-            const thumbnail = await generateThumbnail(base64);
-            const tx = db.transaction(["images"], "readwrite");
+            finish(null);
+        }, IMAGE_SAVE_TIMEOUT_MS);
+        Promise.resolve().then(() => generateThumbnail(base64)).then(thumbnail => {
+            if (settled) return;
+            tx = db.transaction(["images"], "readwrite");
             const store = tx.objectStore("images");
             const rec = {
                 data: base64,
@@ -691,18 +721,18 @@ function saveImageToDB(base64, upscale = null, badges = null, wc = null) {
                 ...(wc ? { wc } : {})
             };
             const req = store.add(rec);
-            req.onsuccess = (e) => {
-                resolve(e.target.result);
+            tx.oncomplete = () => {
+                finish(req.result);
                 // History's light copy (gallerylite.js).
-                if (window.GalleryLite) GalleryLite.add({ ...rec, id: e.target.result });
+                if (window.GalleryLite) GalleryLite.add({ ...rec, id: req.result });
                 // Keep the cache trimmed as images arrive.
                 pruneGalleryOverflow();
             };
-            req.onerror = () => resolve(null);
-        } catch (err) {
+            tx.onabort = tx.onerror = () => finish(null);
+        }).catch(err => {
             console.warn('Could not save image to History:', err);
-            resolve(null);
-        }
+            finish(null);
+        });
     });
 }
 
@@ -1082,24 +1112,34 @@ window.clearDbGallery = async function() {
     const favs = window.GalleryFavs ? GalleryFavs.ids() : new Set();
     const confirmed = await window.appConfirm("Delete entire history? This cannot be undone.", { title: 'Delete History', okText: 'DELETE', danger: true, checkbox: favs.size ? 'Delete favorites too' : null });
     if (confirmed) {
-        const withFavs = !favs.size || window.appConfirmChecked();
-        const tx = db.transaction(["images"], "readwrite");
-        const store = tx.objectStore("images");
-        if (withFavs) store.clear();
-        else { const k = store.getAllKeys(); k.onsuccess = () => k.result.forEach(id => { if (!favs.has(id)) store.delete(id); }); }
-        tx.oncomplete = () => {
-            if (withFavs && window.GalleryFavs) GalleryFavs.save(new Set());
-            if (isSelectionMode) toggleGallerySelectionMode();
-            galleryPage = 1;
-            // The Generation Results strips lose what was deleted (everything but kept favourites).
-            ['gallery', 'inpGallery'].forEach(id => {
-                const el = document.getElementById(id);
-                if (!el) return;
-                if (withFavs) el.innerHTML = '';
-                else el.querySelectorAll('.gen-result').forEach(img => { if (!favs.has(parseInt(img.dataset.dbId, 10))) img.remove(); });
-            });
-            if (typeof loadGallery === 'function') loadGallery();
-        };
+        const deleteFavs = favs.size > 0 && window.appConfirmChecked();
+        // Serialize deletion with incoming saves. Earlier thumbnails finish first, later saves survive.
+        const cleared = imageSaveChain.then(() => new Promise((resolve, reject) => {
+            const favs = window.GalleryFavs ? GalleryFavs.ids() : new Set();
+            const withFavs = deleteFavs || !favs.size;
+            const tx = db.transaction(["images"], "readwrite");
+            const store = tx.objectStore("images");
+            if (withFavs) store.clear();
+            else { const k = store.getAllKeys(); k.onsuccess = () => k.result.forEach(id => { if (!favs.has(id)) store.delete(id); }); }
+            tx.oncomplete = () => {
+                resolve();
+                if (withFavs && window.GalleryFavs) GalleryFavs.save(new Set());
+                if (isSelectionMode) toggleGallerySelectionMode();
+                galleryPage = 1;
+                // The Generation Results strips lose what was deleted (everything but kept favourites).
+                ['gallery', 'inpGallery'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (!el) return;
+                    if (withFavs) el.innerHTML = '';
+                    else el.querySelectorAll('.gen-result').forEach(img => { if (!favs.has(parseInt(img.dataset.dbId, 10))) img.remove(); });
+                });
+                if (typeof loadGallery === 'function') loadGallery(null, true);
+            };
+            tx.onabort = () => reject(tx.error);
+        }));
+        imageSaveChain = cleared.catch(() => {});
+        try { await cleared; }
+        catch { await window.appAlert('Could not clear History. Please try again.'); }
     }
 }
 

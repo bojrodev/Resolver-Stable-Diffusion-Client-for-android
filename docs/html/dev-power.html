@@ -20,11 +20,14 @@
 <div class="split">
     <div>
         <ol class="steps">
-            <li><b>Download and run it</b><span class="muted">From the Resolver <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases" target="_blank" rel="noopener">GitHub releases</a> (the book button in the app links there too). It runs in the tray.</span></li>
+            <li><b>Install BojroDevPower-v6-Setup.exe</b><span class="muted">On 64-bit Windows 10 or 11, download the installer from the Resolver <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases" target="_blank" rel="noopener">GitHub releases</a>. Setup asks before closing an old copy. Approve the Windows Firewall prompt for phone access on a trusted private network. Open Bojro Dev Power from Start or the system tray.</span></li>
             <li><b>Set the paths</b><span class="muted">Under <b>Service Paths</b>, <b>Browse…</b> to the file that starts each one (for Forge, <code>webui-user.bat</code>), tick <b>On</b> for the ones to start, and <b>Save</b>.</span></li>
+            <li><b>Connect LM Studio</b><span class="muted">Open LM Studio before launching Dev Power so it can detect <code>LM Studio.exe</code>, or select the file with <b>Browse</b>. Leaving the path blank uses the headless server. Tick <b>On</b> to enable phone controls. For phone access on trusted Wi-Fi, tick <b>Allow LM Studio API on the local network</b>. LM Studio settings save automatically. Wait for the saved confirmation and tap <b>Start</b>. Network changes apply on the next API start.</span></li>
             <li><b>Check the port</b><span class="muted"><b>API Port</b> is 5000 by default; it must match <span class="ui plain">Config → Connection → Local ports → Wake</span>.</span></li>
             <li><b>Optional</b><span class="muted"><b>Start on Boot</b> (runs at Windows login), <b>Minimize to Tray</b>, <b>Dark Mode</b>.</span></li>
         </ol>
+        <p>If another program uses the Wake port, setup offers a free one. Enter that same number in Resolver. Run setup again to repair startup or Windows Firewall.</p>
+        <p>To remove the app, quit it from the tray and choose <b>Uninstall</b> in Windows Settings under <b>Apps</b>. This removes shared v6 settings too. Your models, Forge, ComfyUI, LM Studio and previously extracted portable folders stay in place.</p>
         <p>Its window also has <b>START ALL</b> / <b>STOP ALL</b>, a Start / Stop per service with its state, and a <b>Live Console</b> showing each service’s output.</p>
     </div>
     <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/power-info.webp" alt="Dev Power info in the app" loading="lazy" width="412" height="892"></div></div><figcaption>The book button: where to get the PC app.</figcaption></figure>
@@ -67,8 +70,8 @@
         <div class="opts">
             <dl class="opt"><dt><i data-lucide="book-open" style="width:16px;height:16px;vertical-align:-3px"></i> Book</dt><dd>What Dev Power is and where to download the PC app.</dd></dl>
             <dl class="opt"><dt><i data-lucide="power" style="width:16px;height:16px;vertical-align:-3px"></i> Power</dt><dd>Starts every service ticked On. Give Forge a minute to load, then tap INITIALIZE ENGINE.</dd></dl>
-            <dl class="opt"><dt>PWK</dt><dd><b>Partial Control</b>: ON or KILL for Forge, ComfyUI or LM Studio alone. Handy to free the graphics card for one of them.</dd></dl>
-            <dl class="opt"><dt>KILL!</dt><dd>Stops all three. The PC stays on.</dd></dl>
+            <dl class="opt"><dt>PWK</dt><dd><b>Partial Control</b> starts or stops one service. LM Studio <b>KILL</b> unloads models and quits the desktop app or headless server. Save your work first. The next <b>ON</b> uses the saved path to reopen it and start the API. If the phone reports HTTP 409, check that LM Studio is enabled and idle in Dev Power.</dd></dl>
+            <dl class="opt"><dt>KILL!</dt><dd>Stops services started by Dev Power. If you started the LM Studio API separately, stop it with the individual <b>PWK</b> control. The PC stays on.</dd></dl>
         </div>
         <p>Hide the row with <span class="ui plain">Config → Interface → Show Dev Power</span>.</p>
     </div>

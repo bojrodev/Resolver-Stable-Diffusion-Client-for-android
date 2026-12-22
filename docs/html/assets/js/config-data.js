@@ -1,4 +1,4 @@
-// Every option in the app's Config tab (www/index.html #view-cfg, Resolver v3.4), in the app's order, for the Config
+// Every option in the app's Config tab (www/index.html #view-cfg), in the app's order, for the Config
 // page's explorer. n: the name as the app shows it, v: its default, d: what it does (HTML), k: more search words,
 // sub: shown under the option above it (only while that one is on).
 window.CFG_DATA = [
@@ -134,7 +134,7 @@ window.CFG_DATA = [
         { n: 'FORGE & EXTENSIONS', v: 'Button', d: 'View Forge and extension versions. <a href="resolver-bridge.html#permissions">Manage with PC approval</a>.', k: 'restart updates bridge' },
         { n: 'RESTART FORGE', v: 'Button', d: 'Requires a paired PC with restart enabled and a supported launcher.', k: 'bridge restart' },
         { n: 'IGNORE BATTERY OPTIMIZATIONS', v: 'Button', d: 'Asks Android to let Resolver run with the screen off, so a generation isn’t stopped. <a href="background.html#battery">Background mode</a>.', k: 'battery optimization background doze' },
-        { n: 'UPDATE CHECK', v: 'Button', d: 'Looks for a newer version now.', k: 'update check version' },
+        { n: 'UPDATE CHECK', v: 'Button', d: 'Checks for a newer Android APK or a web patch compatible with your installed APK.', k: 'update check version apk ota web patch' },
         { n: 'Update notifications', v: 'On', d: 'Tells you when an update is out.', k: 'update notices' },
         { n: 'BACK UP', v: 'Button', d: 'Saves the parts you tick to a file. <a href="backup.html">Backup &amp; Restore</a>.', k: 'backup export save' },
         { n: 'RESTORE', v: 'Button', d: 'Brings back parts of a backup.', k: 'restore import' },

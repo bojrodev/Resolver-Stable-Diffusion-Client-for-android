@@ -67,6 +67,15 @@
             delete c.cfClientSecret;
             settings[CONN] = JSON.stringify(c);
         }
+        // Older installs could keep a local-server token alongside the model name.
+        if ('bojroLlmConfig' in settings) {
+            try {
+                const legacy = JSON.parse(settings.bojroLlmConfig);
+                if (!isObj(legacy)) throw new Error('Invalid legacy settings');
+                delete legacy.key;
+                settings.bojroLlmConfig = JSON.stringify(legacy);
+            } catch { delete settings.bojroLlmConfig; }
+        }
         return { app: 'Resolver', appVersion: version(), exportedAt: new Date().toISOString(), settings };
     }
     function presetsPayload() {
@@ -94,13 +103,24 @@
     const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     async function comfyPayload() {
         const st = store('comfy_templates', 'readonly');
-        const templates = st ? await req(st.getAll()) : [];
+        if (!st) throw new Error('Workflow storage is unavailable. Try again once it is ready.');
+        const templates = await req(st.getAll());
         return { app: 'Resolver', type: 'comfy-templates', appVersion: version(), exportedAt: new Date().toISOString(), templates };
     }
+    function validTemplates(templates) {
+        if (!Array.isArray(templates)) return false;
+        const names = new Set();
+        return templates.every(t => {
+            if (!isObj(t) || typeof t.name !== 'string' || !t.name.trim() || names.has(t.name) || typeof t.data !== 'string') return false;
+            names.add(t.name);
+            try { parseComfyWorkflow(t.data); }
+            catch { return false; }
+            return true;
+        });
+    }
     function readComfy(payload) {
-        const ok = isObj(payload) && payload.app === 'Resolver' && payload.type === 'comfy-templates' && Array.isArray(payload.templates)
-            && payload.templates.every(t => isObj(t) && typeof t.name === 'string' && typeof t.data === 'string');
-        return ok ? payload.templates : null;
+        return isObj(payload) && payload.app === 'Resolver' && payload.type === 'comfy-templates'
+            && validTemplates(payload.templates) ? payload.templates : null;
     }
     // History favourites: the images themselves (favorites/N.png ...) and what History keeps with them (favorites.json).
     const favIds = () => (window.GalleryFavs ? [...GalleryFavs.ids()] : []);
@@ -129,22 +149,46 @@
         files.unshift({ name: 'favorites.json', data: enc({ app: 'Resolver', type: 'history-favorites', appVersion: version(), exportedAt: new Date().toISOString(), images }) });
         return files;
     }
+    // A successful request may still be rolled back when IndexedDB commits.
+    function writeRecords(name, write) {
+        return new Promise((resolve, reject) => {
+            const st = store(name, 'readwrite');
+            const tx = st.transaction;
+            let result;
+            tx.oncomplete = () => resolve(result?.result);
+            tx.onabort = () => reject(tx.error || new Error('Restore aborted'));
+            try { result = write(st); }
+            catch (e) { tx.abort(); reject(e); }
+        });
+    }
     async function restoreFavs(fav) {
-        const have = new Set(((window.GalleryLite && await GalleryLite.list()) || []).map(it => it.key));
+        // The gallery key samples only a few bytes. Verify matching candidates
+        // from storage so a collision cannot star the wrong image.
+        const have = new Map();
+        function remember(key, id) {
+            if (!have.has(key)) have.set(key, []);
+            have.get(key).push(id);
+        }
+        if (window.GalleryLite) for (const it of await GalleryLite.list()) remember(it.key, it.id);
         const ids = window.GalleryFavs ? GalleryFavs.ids() : new Set();
-        for (const meta of fav.images) {
+        images: for (const meta of fav.images) {
             const bytes = fav.files[meta.file];
-            if (!bytes) continue;
+            if (!bytes) throw new Error('Missing favourite image');
             const data = (meta.head ? meta.head + ',' : '') + LV().bytesToB64(bytes);
-            if (typeof imageDataKey === 'function' && have.has(imageDataKey(data))) continue;
+            const key = imageDataKey(data);
+            for (const id of have.get(key) || []) {
+                const existing = await req(store('images', 'readonly').get(id));
+                if (existing?.data === data) { ids.add(id); continue images; }
+            }
             const thumbnail = typeof generateThumbnail === 'function' ? await generateThumbnail(data) : null;
             const rec = { data, thumbnail, date: meta.date || new Date().toLocaleString(), ts: meta.ts || Date.now() };
             ['upscale', 'badges', 'wc'].forEach(k => { if (meta[k] !== undefined) rec[k] = meta[k]; });
-            const id = await req(store('images', 'readwrite').add(rec));
+            const id = await writeRecords('images', st => st.add(rec));
+            remember(key, id);
             if (window.GalleryLite) await GalleryLite.add({ ...rec, id });
             ids.add(id);
         }
-        if (window.GalleryFavs) GalleryFavs.save(ids);
+        if (!window.GalleryFavs || !GalleryFavs.save(ids)) throw new Error('Could not save favourites');
     }
     async function backupWildcards() {
         try {
@@ -363,6 +407,7 @@
             if (files['favorites.json']) {
                 const j = json(files['favorites.json']);
                 if (!isObj(j) || j.type !== 'history-favorites' || !Array.isArray(j.images) || !j.images.every(m => isObj(m) && typeof m.file === 'string' && typeof m.head === 'string')) return null;
+                if (j.images.some(m => !files[m.file]?.length)) return null;
                 parts.favs = { images: j.images, files };
             }
             const loraFiles = {};
@@ -388,6 +433,25 @@
         if (settings) { const parts = fromSettings(settings); if (parts.oldExtras && !parts.settings) parts.settings = {}; return Object.keys(parts).length ? { when, parts } : null; }
         return null;
     }
+    // Settings writes are synchronous. Keep the affected values until the entire
+    // section succeeds, and free space for the old values before rolling back.
+    function applySettings(changes) {
+        const before = new Map();
+        for (const [k, v] of changes) {
+            if (v !== null && typeof v !== 'string') throw new Error('Invalid setting');
+            const old = localStorage.getItem(k);
+            if (old !== v) before.set(k, old);
+        }
+        try {
+            for (const k of before.keys()) if (changes.get(k) === null) localStorage.removeItem(k);
+            for (const k of before.keys()) if (changes.get(k) !== null) localStorage.setItem(k, changes.get(k));
+        } catch (e) {
+            const changed = [...before].filter(([k, v]) => localStorage.getItem(k) !== v);
+            for (const [k] of changed) localStorage.removeItem(k);
+            for (const [k, v] of changed) if (v !== null) localStorage.setItem(k, v);
+            throw e;
+        }
+    }
     async function restoreParts(found, ids) {
         const failed = [];
         // Each part on its own, so one that fails doesn't stop the rest.
@@ -397,21 +461,33 @@
             await part('settings', () => {
                 // The Cloudflare ID / secret travel in Keys and Logins: a backup without them keeps this device's.
                 const cf = conn();
-                const current = [];
-                for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && partOfKey(k) === 'settings') current.push(k); }
-                current.forEach(k => localStorage.removeItem(k));
-                Object.entries(p.settings).forEach(([k, v]) => { if (partOfKey(k) === 'settings') localStorage.setItem(k, v); });
-                if (cf.cfClientId || cf.cfClientSecret) {
-                    const c = conn();
-                    if (cf.extForge === c.extForge && cf.extWake === c.extWake && !c.cfClientId && !c.cfClientSecret) { if (cf.cfClientId) c.cfClientId = cf.cfClientId; if (cf.cfClientSecret) c.cfClientSecret = cf.cfClientSecret; localStorage.setItem(CONN, JSON.stringify(c)); }
+                const changes = new Map();
+                const incoming = Object.entries(p.settings).filter(([k]) => partOfKey(k) === 'settings');
+                // A legacy favourites-only file has an empty Settings section.
+                if (incoming.length) {
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const k = localStorage.key(i);
+                        if (k && partOfKey(k) === 'settings') changes.set(k, null);
+                    }
+                    for (const [k, v] of incoming) changes.set(k, v);
+                }
+                if (changes.get(CONN) != null) {
+                    const c = JSON.parse(changes.get(CONN));
+                    if (!isObj(c)) throw new Error('Invalid connection settings');
+                    if (cf.extForge === c.extForge && cf.extWake === c.extWake && !c.cfClientId && !c.cfClientSecret) {
+                        if (cf.cfClientId) c.cfClientId = cf.cfClientId;
+                        if (cf.cfClientSecret) c.cfClientSecret = cf.cfClientSecret;
+                        changes.set(CONN, JSON.stringify(c));
+                    }
                 }
                 // An older backup kept wildcard and style favourites with the settings.
                 const old = { ...(p.oldExtras || {}) };
                 Object.entries(p.settings).forEach(([k, v]) => { if (/-extra$/.test(partOfKey(k))) old[k] = v; });
                 Object.entries(old).forEach(([k, v]) => {
                     const mine = { 'wildcards-extra': p.wildcardExtras, 'styles-extra': p.styleExtras, 'presets-extra': p.presetExtras }[partOfKey(k)];
-                    if (!(mine && ids.includes(partOfKey(k).replace('-extra', '')) && k in mine)) localStorage.setItem(k, v);
+                    if (!(mine && ids.includes(partOfKey(k).replace('-extra', '')) && k in mine)) changes.set(k, v);
                 });
+                applySettings(changes);
             });
             await part('presets', () => {
                 localStorage.setItem(PRESETS_KEY, JSON.stringify(p.presets));
@@ -448,10 +524,12 @@
                 if (window.Wildcards && !Wildcards.restoreList(p.wildcards)) throw new Error('Wildcard library save failed');
                 if (p.wildcardExtras && Object.keys(p.wildcardExtras).length) { WC_EXTRA.forEach(k => localStorage.removeItem(k)); Object.entries(p.wildcardExtras).forEach(([k, v]) => localStorage.setItem(k, v)); }
             });
-            await part('comfy', async () => {
-                const st = store('comfy_templates', 'readwrite');
-                await req(st.clear());
-                for (const t of p.comfy) await req(store('comfy_templates', 'readwrite').put({ name: t.name, data: t.data, date: t.date || '' }));
+            await part('comfy', () => {
+                if (!validTemplates(p.comfy)) throw new Error('Invalid ComfyUI templates');
+                return writeRecords('comfy_templates', st => {
+                    st.clear();
+                    for (const t of p.comfy) st.put({ name: t.name, data: t.data, date: t.date || '' });
+                });
             });
             await part('favs', () => restoreFavs(p.favs));
             await part('lora', async () => {
@@ -461,7 +539,9 @@
                     Object.entries(p.lora.keys).forEach(([k, v]) => localStorage.setItem(k, v));
                 }
             });
-            await window.appAlert(failed.length ? `Couldn't restore: ${failed.join(', ')}.` : '', { title: 'Restore Complete' });
+            await window.appAlert(failed.length ? `Couldn't restore: ${failed.join(', ')}.` : '', {
+                title: failed.length ? 'Restore Incomplete' : 'Restore Complete', danger: !!failed.length
+            });
             try { sessionStorage.setItem('bojroReturnTo', '.br-btns'); } catch (e) {}
             if (typeof paintNativeBg === 'function') paintNativeBg();
             window.location.reload();
@@ -484,6 +564,9 @@
             const rows = {};
             PARTS.forEach(part => { rows[part.id] = found.parts[part.id] || (part.id === 'styles' && found.parts.coupleStyles) ? true : null; });
             const subs = found.parts.favs ? { favs: `${found.parts.favs.images.length} image${found.parts.favs.images.length === 1 ? '' : 's'}` } : {};
+            if (found.parts.settings) subs.settings = Object.keys(found.parts.settings).some(k => partOfKey(k) === 'settings')
+                ? 'Replaces current app settings' : 'Merge saved favourites only';
+            if (found.parts.comfy) subs.comfy = `Replace saved workflows with ${found.parts.comfy.length} from backup`;
             if (found.parts.keys) subs.keys = `${keysText(found.parts.keys)} · plain text`;
             const when = found.when ? new Date(found.when).toLocaleString() : '';
             openWindow('Restore', `From <b>${esc(file.name)}</b>${when ? `<br>${esc(when)}` : ''}`, rows, 'RESTORE', true, ids => restoreParts(found, ids), subs);

@@ -1,4 +1,6 @@
 import sys
+import ctypes
+import lmstudio
 import os
 import json
 import threading
@@ -11,14 +13,11 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog
 import winreg
-from flask import Flask, request, jsonify, render_template_string, Response, stream_with_context
+from flask import Flask, request, jsonify, render_template_string, Response, stream_with_context, send_file
 from werkzeug.serving import make_server
 
-try:
-    from pystray import Icon as TrayIcon, MenuItem as TrayMenuItem
-    from PIL import Image, ImageDraw
-except ImportError:
-    pass
+from pystray import Icon as TrayIcon, MenuItem as TrayMenuItem
+from PIL import Image
 
 # --- APP CONFIGURATION ---
 APP_NAME = "Bojro Dev Power v6"
@@ -35,7 +34,8 @@ config = {
     "lm_path": "",
     "enable_forge": True,
     "enable_comfy": True,
-    "enable_lm": True,
+    "enable_lm": False,
+    "lm_lan": False,
     "start_on_boot": False,
     "minimize_to_tray": True,
     "dark_mode": True,
@@ -47,6 +47,7 @@ server_instance = None
 server_thread = None
 server_lock = threading.RLock()
 state_lock = threading.RLock()
+settings_lock = threading.Lock()
 
 processes = {name: None for name in SERVICE_NAMES}
 service_states = {name: "STOPPED" for name in SERVICE_NAMES}
@@ -56,17 +57,23 @@ log_history = {name: deque(maxlen=LOG_LIMIT) for name in SERVICE_NAMES}
 log_subscribers = set()
 log_subscribers_lock = threading.Lock()
 tray_icon = None
+LM = "LM Studio"
+lm_owner = None
+dashboard = None
+quitting = threading.Event()
+open_requested = threading.Event()
+server_ready = threading.Event()
 
 api_server_status = "starting"
 api_server_error = ""
 
 # --- PATH & SYSTEM UTILITIES ---
 def resource_path(relative_path):
-    base_path = getattr(sys, "_MEIPASS", os.path.abspath("."))
+    base_path = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_path, relative_path)
 
 def clean_path(path):
-    return os.path.normpath(path) if path else ""
+    return os.path.normpath(path.strip().strip('"')) if path and path.strip() else ""
 
 def get_local_ip():
     try:
@@ -75,18 +82,6 @@ def get_local_ip():
             return connection.getsockname()[0]
     except OSError:
         return "127.0.0.1"
-
-def kill_existing_instance_on_port(port):
-    try:
-        output = subprocess.check_output(f"netstat -ano | findstr :{port}", shell=True).decode()
-        for line in output.strip().split('\n'):
-            if f":{port}" in line and "LISTENING" in line:
-                parts = line.split()
-                pid = parts[-1]
-                if pid != "0":
-                    subprocess.run(f"taskkill /F /PID {pid}", shell=True)
-    except Exception:
-        pass
 
 def get_config_path():
     app_data = os.getenv("APPDATA")
@@ -106,8 +101,12 @@ def get_configured_port():
 def save_config():
     path = get_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2)
+    temporary = path.with_suffix(".tmp")
+    try:
+        temporary.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
     update_startup_registry()
 
 def load_config_at_startup():
@@ -121,6 +120,9 @@ def load_config_at_startup():
                 loaded = json.load(f)
             if isinstance(loaded, dict):
                 config.update(loaded)
+                # In older configs a blank LM path could never launch anything.
+                if not loaded.get("lm_path") and "lm_lan" not in loaded:
+                    config["enable_lm"] = False
         except Exception:
             pass
     config["port"] = get_configured_port()
@@ -191,10 +193,81 @@ def monitor_output(name, process):
             append_log(name, f"--- {name} exited with code {return_code} ---\n")
 
 # --- PROCESS CONTROLS ---
+def set_lm_state(status):
+    with state_lock:
+        if service_states[LM] == status:
+            return
+        service_states[LM] = status
+    publish_event({"type": "status", "service": LM, "status": status})
+
+
+def control_lm(action, all_services=False):
+    """Called under the LM lock. Leave custom scripts on the regular process path."""
+    global lm_owner
+    if processes[LM] is not None:
+        return False
+    cli, gui = lmstudio.resolve(clean_path(config.get("lm_path", "")))
+    if action == "stop" and lm_owner:
+        cli = lm_owner[0]
+    elif cli is None:
+        return False
+    elif not config.get("enable_lm"):
+        set_lm_state("DISABLED")
+        if action == "stop" and not all_services:
+            append_log(LM, "LM Studio control is disabled. Enable it in Service Paths.\n")
+        return True
+    if not cli:
+        if action != "refresh" or service_states[LM] != "ERROR":
+            append_log(LM, "Could not find lms.exe. Open LM Studio once or select its CLI in Service Paths.\n")
+        set_lm_state("ERROR")
+        return True
+
+    if action != "refresh":
+        set_lm_state("PENDING")
+    try:
+        state = lmstudio.status(cli)
+        if lm_owner != (cli, state[1], state[2]) or not state[0]:
+            lm_owner = None
+        if action == "start" and not state[0]:
+            append_log(LM, "Starting LM Studio API...\n")
+            state = lmstudio.start(cli, gui, config.get("lm_lan", False), state)
+            lm_owner = (cli, state[1], state[2])
+        elif action == "stop" and not all_services:
+            append_log(LM, "Quitting LM Studio and releasing loaded models...\n")
+            state = lmstudio.quit_studio(cli, gui, state)
+            lm_owner = None
+        elif action == "stop" and state[0]:
+            if not lm_owner:
+                append_log(LM, "Keeping the independently started API running. Use LM Studio Quit to close it.\n")
+            else:
+                state = lmstudio.stop(cli)
+                lm_owner = None
+        result = "RUNNING" if state[0] else ("API OFF" if state[2] else "STOPPED")
+        if action != "refresh" or service_states[LM] != result:
+            detail = f" on port {state[1]}" if state[0] and state[1] else ""
+            append_log(LM, f"LM Studio {result}{detail}\n")
+        set_lm_state(result)
+    except Exception as exc:
+        if action != "refresh" or service_states[LM] != "ERROR":
+            append_log(LM, f"LM Studio API error: {exc}\n")
+        set_lm_state("ERROR")
+    return True
+
+
+def refresh_lm():
+    if service_locks[LM].acquire(blocking=False):
+        try:
+            control_lm("refresh")
+        finally:
+            service_locks[LM].release()
+
+
 def _start_service(name):
     key = SERVICE_KEYS[name]
     if not config.get(f"enable_{key}", True):
         append_log(name, f"--- {name} is disabled in settings ---\n")
+        return
+    if name == LM and control_lm("start"):
         return
     executable = clean_path(config.get(f"{key}_path", ""))
     if not executable or not os.path.isfile(executable):
@@ -212,9 +285,10 @@ def _start_service(name):
 
     try:
         proc = subprocess.Popen(
-            executable,
+            [executable],
             cwd=os.path.dirname(executable) or None,
-            shell=True,
+            shell=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
@@ -246,7 +320,9 @@ def start_service(name):
     with service_locks[name]:
         _start_service(name)
 
-def _stop_service(name):
+def _stop_service(name, all_services=False):
+    if name == LM and processes[name] is None and control_lm("stop", all_services):
+        return
     with state_lock:
         proc = processes[name]
         if proc is None or proc.poll() is not None:
@@ -284,9 +360,9 @@ def _stop_service(name):
                 service_states[name] = "STOPPED"
         publish_event({"type": "status", "service": name, "status": "STOPPED"})
 
-def stop_service(name):
+def stop_service(name, all_services=False):
     with service_locks[name]:
-        _stop_service(name)
+        _stop_service(name, all_services)
 
 def launch_services():
     for name in SERVICE_NAMES:
@@ -295,7 +371,7 @@ def launch_services():
 def stop_services():
     append_log("Forge", "\n>>> STOPPING ALL SERVICES...\n")
     for name in SERVICE_NAMES:
-        stop_service(name)
+        stop_service(name, all_services=True)
 
 # --- FLASK ROUTING & REST API ---
 def cors_response(data=None, status=200):
@@ -306,6 +382,15 @@ def cors_response(data=None, status=200):
     res.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return res
 
+@app_flask.before_request
+def local_settings_only():
+    # Saving a CLI path can trigger a status check. Only the PC can select programs.
+    if request.method == "POST" and request.endpoint in {"update_settings", "update_port", "pick_file"}:
+        if (request.remote_addr != "127.0.0.1" or
+                request.host.split(":")[0] not in {"127.0.0.1", "localhost"} or
+                request.headers.get("Origin") not in (None, request.host_url.rstrip("/"))):
+            return jsonify(error="Change settings from the dashboard on the PC."), 403
+
 @app_flask.after_request
 def add_cors(response):
     response.headers.setdefault("Access-Control-Allow-Origin", "*")
@@ -313,9 +398,13 @@ def add_cors(response):
     response.headers.setdefault("Access-Control-Allow-Headers", "Content-Type")
     return response
 
+@app_flask.get("/favicon.ico")
+def favicon():
+    return send_file(resource_path("app.ico"), mimetype="image/x-icon")
+
 @app_flask.route("/", methods=["GET"])
 def index():
-    return render_template_string(HTML_TEMPLATE, app_name=APP_NAME, port=get_configured_port())
+    return render_template_string(HTML_TEMPLATE, app_name=APP_NAME, port=get_configured_port(), service_keys=SERVICE_KEYS)
 
 @app_flask.route("/api/state", methods=["GET"])
 def get_state():
@@ -326,7 +415,8 @@ def get_state():
         "localIp": get_local_ip(),
         "serverStatus": api_server_status,
         "serverError": api_server_error,
-        "services": service_status_snapshot()
+        "services": service_status_snapshot(),
+        "lmDetected": bool(lmstudio.default_cli())
     })
 
 @app_flask.route("/api/pick-file", methods=["POST"])
@@ -367,12 +457,15 @@ def clear_logs():
 @app_flask.route("/api/events", methods=["GET"])
 def event_stream():
     sub = queue.Queue(maxsize=256)
-    with log_subscribers_lock:
+    with state_lock, log_subscribers_lock:
+        snapshot = {"type": "snapshot", "services": service_status_snapshot(),
+                    "logs": {name: [entry["text"] for entry in entries]
+                             for name, entries in log_history.items()}}
         log_subscribers.add(sub)
     @stream_with_context
     def stream():
         try:
-            yield "retry: 1500\n\n"
+            yield f"retry: 1500\ndata: {json.dumps(snapshot)}\n\n"
             while True:
                 try:
                     event = sub.get(timeout=15)
@@ -387,10 +480,18 @@ def event_stream():
 @app_flask.route("/api/settings", methods=["POST"])
 def update_settings():
     payload = request.get_json(silent=True) or {}
-    for key, value in payload.items():
-        if key in config:
-            config[key] = clean_path(value) if key.endswith("_path") else bool(value)
-    save_config()
+    with settings_lock:
+        previous = config.copy()
+        for key, value in payload.items():
+            if key in config and key != "port":
+                config[key] = clean_path(value) if key.endswith("_path") else bool(value)
+        try:
+            save_config()
+        except OSError:
+            config.update(previous)
+            return jsonify(error="Unable to save settings on this PC."), 500
+    if any(config[key] != previous[key] for key in ("lm_path", "enable_lm")):
+        threading.Thread(target=refresh_lm, daemon=True).start()
     return jsonify({"status": "saved", "config": config})
 
 @app_flask.route("/api/settings/port", methods=["POST"])
@@ -400,18 +501,47 @@ def update_port():
     if isinstance(port, int) and 1 <= port <= 65535:
         if port == get_configured_port():
             return jsonify({"status": "unchanged", "port": port})
-        config["port"] = port
-        save_config()
+        with settings_lock:
+            config["port"] = port
+            save_config()
         threading.Thread(target=restart_server, daemon=True).start()
         return jsonify({"status": "restarting", "port": port})
     return jsonify({"error": "Invalid port number."}), 400
 
+def lm_response(action):
+    # The Android client treats any 2xx as completion. Never acknowledge
+    # a queued request before the CLI confirms the state.
+    if not service_locks[LM].acquire(timeout=3):
+        return cors_response({"error": "LM Studio is busy. Try again shortly."}, 409)
+    try:
+        if not config.get("enable_lm"):
+            message = "LM Studio is disabled. Turn on LM Studio in Service Paths on the PC."
+            append_log(LM, message + "\n")
+            publish_event({"type": "notice", "message": message})
+            set_lm_state("DISABLED")
+            return cors_response({"error": message, "status": "lm_disabled"}, 409)
+        if action == "start":
+            _start_service(LM)
+        else:
+            _stop_service(LM)
+        expected = "RUNNING" if action == "start" else "STOPPED"
+        if service_status_snapshot()[LM] != expected:
+            return cors_response({"error": "Check the LM Studio console on the PC.", "status": "lm_error"}, 502)
+        return cors_response({"service": LM, "action": action,
+                              "status": "lm_started" if action == "start" else "lm_stopped"})
+    finally:
+        service_locks[LM].release()
+
+
 @app_flask.route("/api/services/<service_key>/<action>", methods=["POST"])
 def control_service_api(service_key, action):
-    key_map = {"forge": "Forge", "comfy": "ComfyUI", "lm": "LM Studio", "comfyui": "ComfyUI"}
+    key_map = {key: name for name, key in SERVICE_KEYS.items()}
+    key_map.update({"lmstudio": LM, "comfyui": "ComfyUI"})
     resolved_name = key_map.get(service_key.lower())
     if not resolved_name or action not in ("start", "stop"):
         return jsonify({"error": "Unknown service or action."}), 404
+    if resolved_name == LM:
+        return lm_response(action)
     target = start_service if action == "start" else stop_service
     threading.Thread(target=target, args=(resolved_name,), daemon=True).start()
     return jsonify({"status": "scheduled", "service": resolved_name, "action": action})
@@ -429,6 +559,8 @@ def stop_all_api():
 # --- LEGACY /POWER ENDPOINTS FOR ANDROID APP ---
 def legacy_power_action(action, service=None):
     if request.method == "OPTIONS": return cors_response()
+    if service == LM:
+        return lm_response(action)
     if service is None:
         target = launch_services if action == "start" else stop_services
         result = "started_all" if action == "start" else "stopped_all"
@@ -468,9 +600,10 @@ def start_server():
     port = get_configured_port()
     try:
         server = make_server("0.0.0.0", port, app_flask, threaded=True)
-    except Exception as e:
+    except (OSError, SystemExit) as e:
         api_server_status = "error"
         api_server_error = str(e)
+        server_ready.set()
         return
 
     with server_lock:
@@ -479,6 +612,7 @@ def start_server():
 
     api_server_status = "online"
     api_server_error = ""
+    server_ready.set()
     print(f"API server listening on http://127.0.0.1:{port}")
     try:
         server.serve_forever()
@@ -497,45 +631,145 @@ def restart_server():
 def run_server_thread():
     threading.Thread(target=start_server, daemon=True, name="flask-server").start()
 
-# --- SYSTEM TRAY INTEGRATION ---
+# --- WINDOWS DASHBOARD AND SYSTEM TRAY ---
+def dashboard_url():
+    return f"http://127.0.0.1:{get_configured_port()}/"
+
+
 def run_tray_icon():
     global tray_icon
-    image_path = resource_path("app.ico")
-    try:
-        image = Image.open(image_path)
-    except Exception:
-        image = Image.new("RGB", (64, 64), color="#18181B")
-        d = ImageDraw.Draw(image)
-        d.ellipse((8, 8, 56, 56), fill="#22C55E", outline="#FAFAFA")
+    with Image.open(resource_path("app.ico")) as ico:
+        image = ico.ico.getimage((32, 32)).convert("RGBA")
 
     def open_window(_icon, _item):
-        launch_edge_app(f"http://127.0.0.1:{get_configured_port()}")
+        threading.Thread(target=refresh_lm, daemon=True).start()
+        if dashboard is None:
+            open_requested.set()
+        else:
+            dashboard.restore()
+            dashboard.show()
 
     def quit_app(icon, _item):
+        quitting.set()
         icon.stop()
-        os._exit(0)
+        open_requested.set()
+        if dashboard is not None:
+            dashboard.destroy()
 
     tray_icon = TrayIcon(
-        "BojroDevPower-v6",
-        image,
-        APP_NAME,
+        "BojroDevPower-v6", image, APP_NAME,
         (TrayMenuItem("Open Dashboard", open_window, default=True), TrayMenuItem("Quit", quit_app))
     )
     tray_icon.run()
 
-# --- MS EDGE APP LAUNCHER ---
-def launch_edge_app(url):
-    edge_paths = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
-    ]
-    for exe in edge_paths:
-        if os.path.exists(exe):
-            subprocess.Popen([exe, f"--app={url}", "--name=BojroDevPower"])
-            return True
-    import webbrowser
-    webbrowser.open(url)
-    return False
+
+def tray_worker():
+    try:
+        run_tray_icon()
+    finally:
+        # If Explorer cannot create the tray icon, do not leave a hidden server.
+        open_requested.set()
+
+
+def run_dashboard(url, check=False):
+    import webview
+    global dashboard
+    window = webview.create_window(
+        APP_NAME, url, width=1140, height=850, min_size=(860, 580),
+        background_color="#09090b", text_select=True, hidden=check
+    )
+    dashboard = window
+
+    def keep_in_tray():
+        if not quitting.is_set() and tray_icon and tray_icon.visible:
+            window.hide()
+            return False
+
+    def minimize():
+        if config.get("minimize_to_tray"):
+            keep_in_tray()
+
+    if not check:
+        window.events.closing += keep_in_tray
+        window.events.minimized += minimize
+    # Private WebView2 data is discarded on close. Keep any crash leftovers
+    # in the dedicated cache folder the Windows uninstaller knows about.
+    cache = Path(os.environ["LOCALAPPDATA"]) / "BojroDevPower-v6" / "WebView2"
+    webview.start(gui="edgechromium", icon=resource_path("app.ico"),
+                  storage_path=None if check else str(cache),
+                  func=check_window if check else None, args=(window,) if check else None)
+
+
+def check_window(window):
+    # Smoke test for the windowed PyInstaller build. No saved settings or service actions.
+    try:
+        if not window.events.loaded.wait(25):
+            os._exit(2)
+        if not window.native.Icon or not window.native.ShowInTaskbar:
+            os._exit(3)
+        if not window.evaluate_js("document.querySelector('.brand-mark').naturalWidth > 0 && typeof initEvents === 'function'"):
+            os._exit(4)
+        # Exercise the actual buttons without sending power requests.
+        paths = window.evaluate_js("""(() => {
+            const paths = [];
+            req = (url, method) => paths.push(method + ' ' + url);
+            document.getElementById('en-lm').checked = true;
+            const row = document.querySelector('[data-service="LM Studio"]');
+            row.querySelector('.start-btn').click();
+            row.querySelector('.stop-btn').click();
+            return paths;
+        })()""")
+        if paths != ["POST /api/services/lm/start", "POST /api/services/lm/stop"]:
+            os._exit(6)
+    except Exception:
+        os._exit(5)
+    window.destroy()
+
+
+def main():
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Bojro.DevPower.v6")
+    if "--check-package" in sys.argv:
+        server = make_server("127.0.0.1", 0, app_flask, threaded=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        run_dashboard(f"http://127.0.0.1:{server.server_port}/", check=True)
+        return
+
+    # Keep the handle until process exit. Setup checks this before replacing files.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    mutex = kernel.CreateMutexW(None, False, r"Local\BojroDevPower-v6")
+    if mutex and ctypes.get_last_error() == 183:
+        ctypes.windll.user32.MessageBoxW(None, "Already running. Open the dashboard from the system tray.", APP_NAME, 0x40)
+        return
+    load_config_at_startup()
+    if not config.get("lm_path"):
+        # Prefill the running desktop's verified path even on non-default drives.
+        # Persist it with the next settings save, never from a power command.
+        config["lm_path"] = lmstudio.detect_desktop(lmstudio.default_cli())
+    run_server_thread()
+    if not server_ready.wait(10) or api_server_status != "online":
+        # Never terminate another process to take its port.
+        ctypes.windll.user32.MessageBoxW(None, f"Cannot open port {get_configured_port()}. "
+                                         "Check the system tray for a running copy.", APP_NAME, 0x10)
+        return
+    threading.Thread(target=tray_worker, daemon=True, name="system-tray").start()
+    threading.Thread(target=refresh_lm, daemon=True).start()
+    if "--startup" in sys.argv:
+        open_requested.wait()
+    if quitting.is_set():
+        return
+    try:
+        run_dashboard(dashboard_url())
+    except Exception:
+        # Keep the dashboard usable if the WebView2 runtime is unavailable.
+        global dashboard
+        dashboard = None
+        import webbrowser
+        while not quitting.is_set():
+            open_requested.clear()
+            webbrowser.open(dashboard_url())
+            open_requested.wait()
+
 
 # --- EMBEDDED VERCEL HTML/CSS/JS TEMPLATE ---
 HTML_TEMPLATE = """<!doctype html>
@@ -544,6 +778,7 @@ HTML_TEMPLATE = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ app_name }}</title>
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
   <style>
     :root {
       font-family: Inter, "Segoe UI", sans-serif;
@@ -624,7 +859,7 @@ HTML_TEMPLATE = """<!doctype html>
   <main>
     <header class="topline">
       <div class="brand">
-        <div class="brand-mark">B</div>
+        <img class="brand-mark" src="/favicon.ico" alt="">
         <div><h1>{{ app_name }}</h1><p class="subtitle">Local AI Services Control Center</p></div>
       </div>
       <div class="api-badge"><span id="api-dot" class="dot"></span><span id="api-label">Connecting...</span></div>
@@ -642,7 +877,7 @@ HTML_TEMPLATE = """<!doctype html>
         <div id="services">
           <div class="service" data-service="Forge"><span>Forge</span><span class="state"><i class="dot"></i> <span>STOPPED</span></span><button class="mini start-btn">Start</button><button class="mini stop-btn">Stop</button></div>
           <div class="service" data-service="ComfyUI"><span>ComfyUI</span><span class="state"><i class="dot"></i> <span>STOPPED</span></span><button class="mini start-btn">Start</button><button class="mini stop-btn">Stop</button></div>
-          <div class="service" data-service="LM Studio"><span>LM Studio</span><span class="state"><i class="dot"></i> <span>STOPPED</span></span><button class="mini start-btn">Start</button><button class="mini stop-btn">Stop</button></div>
+          <div class="service" data-service="LM Studio"><span>LM Studio</span><span class="state"><i class="dot"></i> <span>STOPPED</span></span><button class="mini start-btn">Start</button><button class="mini stop-btn">Quit</button></div>
         </div>
       </article>
       <article class="card wide">
@@ -672,11 +907,15 @@ HTML_TEMPLATE = """<!doctype html>
           <button class="mini save-path-btn">Save</button>
         </div>
         <div class="path-row" data-key="lm">
-          <span>LM Studio</span><input type="text" id="path-lm" placeholder="Select executable path">
+          <span>LM Studio</span><input type="text" id="path-lm" placeholder="Auto-detect lms.exe">
           <button class="mini browse-btn">Browse...</button>
           <label><input type="checkbox" id="en-lm"> On</label>
           <button class="mini save-path-btn">Save</button>
         </div>
+        <label><input type="checkbox" id="lm-lan"> Allow LM Studio API on the local network</label>
+        <p class="hint" id="lm-help"></p>
+        <p class="hint" id="lm-save" role="status"></p>
+        <p class="hint">Tick On to allow phone controls. Settings save automatically. Quit and the phone's LM Studio KILL close the app and unload models, including active work. Enable LAN only on trusted networks. Changes apply on the next API start.</p>
       </article>
       <article class="card wide">
         <h2>App Preferences</h2><p class="hint">API server and startup preferences.</p>
@@ -706,7 +945,12 @@ HTML_TEMPLATE = """<!doctype html>
         method, headers: { "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : null
       });
-      return res.json();
+      const data = await res.json();
+      if (!res.ok) {
+        toast(data.error || "Request failed");
+        throw new Error(data.error || res.statusText);
+      }
+      return data;
     }
 
     function renderLogs() {
@@ -728,33 +972,47 @@ HTML_TEMPLATE = """<!doctype html>
       document.getElementById("en-forge").checked = data.config.enable_forge;
       document.getElementById("en-comfy").checked = data.config.enable_comfy;
       document.getElementById("en-lm").checked = data.config.enable_lm;
+      document.getElementById("lm-lan").checked = data.config.lm_lan;
+      document.getElementById("path-lm").placeholder = data.lmDetected ? "Auto-detected: lms.exe" : "Select lms.exe";
+      document.getElementById("lm-help").textContent = data.lmDetected ?
+        "CLI detected. Use LM Studio.exe to reopen the desktop app. An empty path starts the headless server." :
+        "Open LM Studio once to install its CLI, or browse to lms.exe.";
 
       const online = data.serverStatus === "online";
       document.getElementById("api-dot").className = "dot " + (online ? "running" : "");
       document.getElementById("api-label").textContent = online ? `API: http://${data.localIp}:${data.port}/power` : "Offline";
 
       for (const name of serviceNames) {
-        const row = document.querySelector(`.service[data-service="${name}"]`);
-        const st = data.services[name] || "STOPPED";
-        row.querySelector(".dot").className = "dot " + (st === "RUNNING" ? "running" : st === "PENDING" ? "pending" : "");
-        row.querySelector(".state span").textContent = st;
+        showService(name, data.services[name] || "STOPPED");
       }
     }
 
-    async function refresh() {
-      try { renderState(await req("/api/state")); } catch(e){}
+    function showService(name, st) {
+      const row = document.querySelector(`.service[data-service="${name}"]`);
+      row.querySelector(".dot").className = "dot " + (st === "RUNNING" ? "running" : st === "PENDING" ? "pending" : "");
+      row.querySelector(".state span").textContent = st;
     }
 
     function initEvents() {
       const es = new EventSource("/api/events");
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
-        if (ev.type === "log") {
+        if (ev.type === "snapshot") {
+          Object.assign(logs, ev.logs);
+          for (const name of serviceNames) showService(name, ev.services[name]);
+          renderLogs();
+        } else if (ev.type === "log") {
           logs[ev.service].push(ev.text);
           if (logs[ev.service].length > 2000) logs[ev.service].shift();
           if (ev.service === activeTab) renderLogs();
+        } else if (ev.type === "clear") {
+          for (const name of serviceNames) if (!ev.service || name === ev.service) logs[name] = [];
+          renderLogs();
+        } else if (ev.type === "notice") {
+          toast(ev.message);
         } else if (ev.type === "status") {
-          refresh();
+          showService(ev.service, ev.status);
+          if (ev.status === "ERROR") toast(ev.service + " failed. Check Live Console.");
         }
       };
     }
@@ -763,9 +1021,17 @@ HTML_TEMPLATE = """<!doctype html>
     document.getElementById("stop-all").onclick = () => req("/api/services/stop", "POST");
 
     document.querySelectorAll(".service").forEach(row => {
-      const key = row.dataset.service.toLowerCase().replace(" ", "");
-      row.querySelector(".start-btn").onclick = () => req(`/api/services/${key}/start`, "POST");
-      row.querySelector(".stop-btn").onclick = () => req(`/api/services/${key}/stop`, "POST");
+      const key = {{ service_keys | tojson }}[row.dataset.service];
+      for (const action of ["start", "stop"]) {
+        row.querySelector("." + action + "-btn").onclick = async () => {
+          if (key === "lm" && lmPending && !(await lmPending)) return;
+          if (action === "start" && !document.getElementById("en-" + key).checked) {
+            toast("Enable " + row.dataset.service + " in Service Paths first.");
+            return;
+          }
+          return req(`/api/services/${key}/${action}`, "POST");
+        };
+      }
     });
 
     document.querySelectorAll(".tab").forEach(btn => {
@@ -777,12 +1043,34 @@ HTML_TEMPLATE = """<!doctype html>
       };
     });
 
+    let lmPending;
+    function saveLm() {
+      const feedback = document.getElementById("lm-save");
+      const values = {
+        lm_path: document.getElementById("path-lm").value,
+        enable_lm: document.getElementById("en-lm").checked,
+        lm_lan: document.getElementById("lm-lan").checked
+      };
+      feedback.textContent = "Saving...";
+      // Serialize quick edits so an older checkbox change cannot overwrite a new path.
+      const pending = Promise.resolve(lmPending).then(() => req("/api/settings", "POST", values));
+      lmPending = pending.then(() => {
+        feedback.textContent = values.enable_lm ? "Saved. Phone control enabled." : "Saved. Phone control disabled. Tick On to enable.";
+        return true;
+      }, () => {
+        feedback.textContent = "Not saved. Check the connection and click Save.";
+        return false;
+      });
+      return lmPending;
+    }
+    for (const id of ["path-lm", "en-lm", "lm-lan"]) document.getElementById(id).onchange = saveLm;
     document.querySelectorAll(".browse-btn").forEach(btn => {
       btn.onclick = async () => {
         const res = await req("/api/pick-file", "POST");
         if (res.path) {
           const input = btn.closest(".path-row").querySelector("input[type='text']");
           input.value = res.path;
+          if (input.id === "path-lm") await saveLm();
         }
       };
     });
@@ -791,12 +1079,12 @@ HTML_TEMPLATE = """<!doctype html>
       btn.onclick = async () => {
         const row = btn.closest(".path-row");
         const key = row.dataset.key;
+        if (key === "lm") return saveLm();
         await req("/api/settings", "POST", {
           [`${key}_path`]: row.querySelector("input[type='text']").value,
           [`enable_${key}`]: row.querySelector("input[type='checkbox']").checked
         });
         toast("Path saved");
-        refresh();
       };
     });
 
@@ -813,35 +1101,23 @@ HTML_TEMPLATE = """<!doctype html>
       dark_mode: document.getElementById("dark-mode").checked,
       start_on_boot: document.getElementById("start-boot").checked,
       minimize_to_tray: document.getElementById("minimize-tray").checked
-    }).then(refresh);
+    }).then(data => {
+      document.documentElement.dataset.theme = data.config.dark_mode ? "dark" : "light";
+    });
 
     document.getElementById("dark-mode").onchange = updatePrefs;
     document.getElementById("start-boot").onchange = updatePrefs;
     document.getElementById("minimize-tray").onchange = updatePrefs;
 
-    document.getElementById("clear-logs").onclick = () => { logs[activeTab] = []; renderLogs(); };
+    document.getElementById("clear-logs").onclick = () => req("/api/logs/clear", "POST", {service: activeTab});
     document.getElementById("copy-logs").onclick = () => { navigator.clipboard.writeText(logs[activeTab].join("")); toast("Copied!"); };
 
-    refresh(); initEvents();
+    // Populate editable fields only once. Status events must never replace a path.
+    req("/api/state").then(data => { renderState(data); initEvents(); });
   </script>
 </body>
 </html>
 """
 
-# --- MAIN APPLICATION ENTRY ---
 if __name__ == "__main__":
-    load_config_at_startup()
-    kill_existing_instance_on_port(get_configured_port())
-    run_server_thread()
-
-    # Launch System Tray
-    threading.Thread(target=run_tray_icon, daemon=True, name="system-tray").start()
-
-    # If launched on Windows boot, run quietly in tray without popping up Edge window
-    if "--startup" not in sys.argv:
-        time.sleep(0.5)
-        launch_edge_app(f"http://127.0.0.1:{get_configured_port()}")
-
-    # Keep main process alive
-    while True:
-        time.sleep(1)
+    main()

@@ -1,0 +1,6 @@
+{
+  "version": "3.5",
+  "isNativeRequired": true,
+  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.5",
+  "note": "Resolver 3.5 improves Magic Prompt connections, Describe, small-screen controls and generation recovery. This APK also enables version-specific web updates.\n\nInstall Resolver-v3.5.apk over your existing app to keep settings and images."
+}

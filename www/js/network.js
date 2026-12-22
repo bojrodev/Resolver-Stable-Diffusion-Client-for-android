@@ -835,8 +835,7 @@ async function showServerVram() {
 // The bin beside GENERATE / UPSCALE. Asks first unless Confirm Clear VRAM is off.
 window.confirmUnloadModels = async function() {
     if (localStorage.getItem('bojroConfirmClearVram') !== 'false') {
-        const pending = window.appConfirm('Unloads the checkpoint and other models.', { title: 'Clear VRAM?', okText: 'CLEAR', danger: true, checkbox: "Don't ask again" });
-        showServerVram();
+        const pending = window.appConfirm('Unloads the checkpoint and other models.', { title: 'Clear VRAM?', okText: 'CLEAR', danger: true, checkbox: "Don't ask again", onShow: showServerVram });
         const ok = await pending;
         if (!ok) return;
         if (window.appConfirmChecked()) {
@@ -962,14 +961,16 @@ window.generateLlmPrompt = async function() {
         if (!model) {
             if (!await connectToLlmService()) return;
             const linked = getLlmConfig();
-            if (linked.baseUrl !== baseUrl || !linked.model || (source && !source.current())) return;
+            if (linked.baseUrl !== baseUrl || !linked.model || state.input.trim() !== idea || (source && !source.current())) return;
             model = linked.model;
         }
         const user = { role: 'user', content: idea };
         const previous = remember && state.history === history &&
             state.server === baseUrl && state.model === model ? history : [];
         const result = await requestLlmPrompt(mode, { baseUrl, model, key }, user, previous);
-        if (source && !source.current()) return;
+        const current = getLlmConfig();
+        if ((source && !source.current()) || state.input.trim() !== idea ||
+            current.baseUrl !== baseUrl || current.model !== model) return;
         state.output = result;
         // A reset or opt-out during generation replaces the array. Never restore discarded context.
         if (remember && state.persistent && state.history === history) {

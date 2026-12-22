@@ -1,7 +1,7 @@
 // Resolver docs: the site map. Every page (in reading order), the sidebar's groups, and the search index.
 // A page with ready: false is listed in the sidebar as coming soon and left out of search and prev / next.
 window.SITE = {
-    version: '3.4',
+    version: '3.5',
     groups: [
         { name: 'Start', pages: ['index', 'getting-started'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
@@ -35,7 +35,7 @@ window.SITE = {
     // Search: one entry per section. t: title, p: page, h: heading id, k: words people might search for.
     index: [
         { t: 'Welcome to Resolver', p: 'index', h: '', k: 'home overview what is resolver android client forge comfyui stable diffusion' },
-        { t: 'What’s new in 3.4', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
+        { t: 'What’s new in 3.5', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },
@@ -159,9 +159,9 @@ window.SITE = {
         { t: 'Switching on ComfyUI', p: 'comfyui', h: 'enable', k: 'comfyui comfy connect port 8188 visible tabs' },
         { t: 'ComfyUI templates (workflows)', p: 'comfyui', h: 'template', k: 'template workflow api format export load saved json' },
         { t: 'ComfyUI controls', p: 'comfyui', h: 'controls', k: 'ksampler clip text encode load image mask power lora loader extra nodes' },
-        { t: 'Running a ComfyUI workflow', p: 'comfyui', h: 'run', k: 'live monitor finished outputs save' },
+        { t: 'Running a ComfyUI workflow', p: 'comfyui', h: 'run', k: 'live monitor finished outputs save check again partial download cached images recovery' },
         // Dev Power
-        { t: 'Bojro Dev Power PC app', p: 'dev-power', h: 'pc-app', k: 'dev power pc app server windows tray paths port 5000 start on boot' },
+        { t: 'Bojro Dev Power PC app', p: 'dev-power', h: 'pc-app', k: 'dev power pc app server windows tray paths port 5000 start on boot installer uninstall firewall LM Studio CLI' },
         { t: 'Dev Power buttons: Power, PWK, KILL!', p: 'dev-power', h: 'buttons', k: 'power wake kill pwk partial control start stop forge comfyui lm studio' },
         { t: 'Using Resolver away from home', p: 'dev-power', h: 'remote', k: 'remote away tunnel ngrok cloudflare zero trust' },
         // Background

@@ -55,7 +55,7 @@ Browse Civitai and Hugging Face in **Config → Advanced Control → Interface �
 - **Build prompts** with LoRAs, variants, styles, and wildcards. Lock wildcard picks for reuse or import wildcard packs from Civitai.
 - **Edit and reuse images** with inpainting, img2img, and upscaling. Browse History, copy generation settings with Analyze → Use In, and back up your setup.
 - **Keep jobs running in the background** with live previews and Android progress notifications. Enable Background Mode for screen-off use.
-- **Choose Simple or Advanced Control.** Manage ADetailer, ControlNet, and Forge Couple by model family. Bojro Dev Power is an optional Windows helper for starting and stopping backend services.
+- **Choose Simple or Advanced Control.** Manage ADetailer, ControlNet, and Forge Couple by model family. Install the optional [Bojro Dev Power](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest) Windows companion with `BojroDevPower-v6-Setup.exe` to start and stop Forge, ComfyUI and the LM Studio API from your phone.
 
 ## Magic Prompt and PromptMaster v3
 

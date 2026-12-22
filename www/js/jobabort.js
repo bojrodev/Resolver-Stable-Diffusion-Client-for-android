@@ -10,7 +10,7 @@
     const RETRY_MS = 5000, GIVE_UP_MS = 10 * 60 * 1000;
 
     const enabled = () => localStorage.getItem(ENABLED_KEY) === 'true';
-    const busyHere = () => isQueueRunning || isSingleJobRunning || activeJobs.size > 0;
+    const busyHere = () => isQueueRunning || isSingleJobRunning || isUpscaleRunning || activeJobs.size > 0;
 
     // While a job runs: the server the native side stops if the app is swiped away.
     function tellNative(running) {
@@ -20,13 +20,16 @@
     }
 
     // Retries until Forge answers, for up to 10 minutes. Gives up if a job is started here meanwhile, as that's what it would stop.
-    let retrying = false;
-    async function interruptWhenReachable() {
-        if (retrying) return;
-        retrying = true;
+    let generation = 0;
+    async function interruptWhenReachable(id) {
+        if (id !== generation) return;
+        const saved = localStorage.getItem(RUNNING_KEY);
+        if (!saved) return;
+        // Older releases only stored a flag. Never follow a changed address during retries.
+        const host = saved === '1' ? HOST : saved;
         try {
             for (const end = Date.now() + GIVE_UP_MS; Date.now() < end;) {
-                if (busyHere()) return;
+                if (id !== generation || host !== HOST || busyHere() || !enabled()) return;
                 try {
                     const { res } = await timedFetch(`${HOST}/sdapi/v1/interrupt`, { method: 'POST', headers: getHeaders() }, RETRY_MS);
                     if (res.ok) return;
@@ -34,26 +37,26 @@
                 await new Promise(r => setTimeout(r, RETRY_MS));
             }
         } finally {
-            retrying = false;
-            localStorage.removeItem(RUNNING_KEY);
+            if (id === generation) localStorage.removeItem(RUNNING_KEY);
         }
     }
 
     window.JobAbort = {
         started() {
-            localStorage.setItem(RUNNING_KEY, '1');
+            generation++;
+            localStorage.setItem(RUNNING_KEY, HOST);
             tellNative(true);
         },
         // connectionLost: the job failed because the connection dropped, so Forge may still be running it.
         ended(connectionLost) {
             tellNative(false);
             // After the job's own clean-up (it's still marked as running here).
-            if (connectionLost && enabled()) setTimeout(interruptWhenReachable);
+            if (connectionLost && enabled()) setTimeout(interruptWhenReachable, 0, generation);
             else localStorage.removeItem(RUNNING_KEY);
         },
         checkOnLaunch() {
             if (!localStorage.getItem(RUNNING_KEY)) return;
-            if (enabled()) interruptWhenReachable();
+            if (enabled()) interruptWhenReachable(++generation);
             else localStorage.removeItem(RUNNING_KEY);
         }
     };
