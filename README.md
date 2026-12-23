@@ -9,6 +9,7 @@
 [Resolver](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/) is a free, open-source Android client for Stable Diffusion WebUI Forge Neo and ComfyUI. Generate, queue, edit, and review images while your PC runs the models.
 
 [![Download APK and total downloads](https://img.shields.io/github/downloads/bojrodev/Resolver-Stable-Diffusion-Client-for-android/total?style=for-the-badge&label=Download%20APK&logo=android&color=3DDC84)](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest)
+[![Add to Obtainium](https://img.shields.io/badge/Add%20to-Obtainium-673AB7?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android)
 [![Read the docs](https://img.shields.io/badge/Read%20the-Docs-FF9800?style=for-the-badge&logo=readthedocs&logoColor=white)](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/)
 [![Support the developer](https://img.shields.io/badge/SUPPORT-Donate-00C853?style=for-the-badge&logo=tether&logoColor=white)](https://bojrodev.github.io)
 
@@ -22,7 +23,9 @@
 
 ## Get started
 
-Install the APK from the latest release on Android 10 or newer. On your PC, start one of these backends on a trusted local network.
+On Android 10 or newer, install the latest APK directly or [track APK releases with Obtainium](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html#obtainium). Resolver handles OTA patches in the app.
+
+On your PC, start one of these backends on a trusted local network.
 
 **Forge Neo (port 7860)** — add these flags to `COMMANDLINE_ARGS` in `webui-user.bat`, then restart Forge.
 

@@ -39,11 +39,20 @@
 
 <h2 id="install">Install the app</h2>
 <ol class="steps">
-    <li id="s-install"><b>Download the APK</b>Get the APK from the <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest" target="_blank" rel="noopener">latest GitHub release</a>. For 3.5, install <code>Resolver-v3.5.apk</code> over your existing app. The optional <a href="resolver-bridge.html">resolver-bridge.zip</a> goes on the Forge PC.</li>
+    <li id="s-install"><b>Download the APK</b>Choose the <code>.apk</code> from the <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest" target="_blank" rel="noopener">latest GitHub release</a> or <a href="#obtainium">use Obtainium</a>. The optional <a href="resolver-bridge.html">resolver-bridge.zip</a> goes on the Forge PC.</li>
     <li><b>Install it</b>Open the file on your phone. Android may ask you to allow installing apps from your browser or file manager; allow it for that app.</li>
     <li><b>Updating later?</b>Install the new APK <b>over</b> the old one. Don’t uninstall first: uninstalling deletes your History, settings, LoRA data, styles and wildcards.</li>
 </ol>
 <div class="callout warn"><i data-lucide="triangle-alert"></i><div><b>Never uninstall to update</b><p>Android stores the app’s data with the app. Installing over it keeps everything; uninstalling removes it all. To be safe, make a backup first in <span class="ui plain">Config → System Settings → BACK UP</span>.</p></div></div>
+
+<h3 id="obtainium">Track APK updates with Obtainium</h3>
+<p>With <a href="https://obtainium.imranr.dev/">Obtainium</a> installed on Android, tap below and confirm the GitHub source for <b>bojrodev</b>. You can keep your existing Resolver installation.</p>
+<div class="btn-row">
+    <a class="btn primary" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android"><i data-lucide="plus"></i>Add Resolver to Obtainium</a>
+</div>
+<p>If the link doesn’t open the app, choose <b>Add App</b> in Obtainium and paste this source URL.</p>
+<div class="code"><span class="label">GitHub source</span><pre>https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android</pre></div>
+<p>Leave ZIP files disabled. Obtainium tracks signed APK releases for <code>com.resolver.client</code>. For smaller OTA patches, use <b>Check for updates</b> inside Resolver. The APK version in Obtainium can stay the same after a patch.</p>
 
 <h2 id="forge">Set up Forge on your PC</h2>
 <p>By default Forge only accepts connections from the PC itself. Three launch options let your phone in:</p>

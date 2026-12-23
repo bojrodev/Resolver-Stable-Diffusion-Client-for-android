@@ -49,6 +49,7 @@ window.SITE = {
         { t: 'Resolver guides', p: 'index', h: 'next', k: 'learn guide pages' },
         { t: 'What you need', p: 'getting-started', h: 'requirements', k: 'requirements android 10 pc gpu forge neo comfyui wifi network' },
         { t: 'Install the app', p: 'getting-started', h: 'install', k: 'install apk download github releases update over' },
+        { t: 'Track APK updates with Obtainium', p: 'getting-started', h: 'obtainium', k: 'add app github source link install download android releases ota patches' },
         { t: 'Set up Forge on your PC', p: 'getting-started', h: 'forge', k: 'forge webui neo setup listen api cors-allow-origins webui-user.bat commandline_args flags' },
         { t: 'Set up ComfyUI (optional)', p: 'getting-started', h: 'comfy', k: 'comfyui listen enable-cors-header port 8188' },
         { t: "Find your PC's IP address", p: 'getting-started', h: 'ip', k: 'ip address ipconfig ifconfig ip addr ipv4 192.168 local network lan' },
