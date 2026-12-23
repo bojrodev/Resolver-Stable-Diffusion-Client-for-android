@@ -251,8 +251,21 @@ function buildLlmUrl() {
 
 // Bojro Dev Power's URL: Wake keeps a remote/tunnel equivalent since the companion app can be tunnelled.
 function buildWakeUrl() {
-    if (connectionConfig.isRemote) return connectionConfig.extWake || "";
-    return constructLocalUrl(connectionConfig.portWake || 5000);
+    const remote = connectionConfig.isRemote;
+    const raw = (remote ? connectionConfig.extWake : connectionConfig.baseIp)?.trim();
+    if (!raw) return "";
+    try {
+        const url = new URL(/^https?:\/\//i.test(raw) ? raw : (remote ? "https://" : "http://") + raw);
+        if (url.username || url.password || url.search || url.hash) return "";
+        if (remote) {
+            if (url.protocol !== "https:") return "";
+        } else {
+            const port = Number(connectionConfig.portWake || 5000);
+            if (url.pathname !== "/" || !Number.isInteger(port) || port < 1 || port > 65535) return "";
+            url.port = String(port);
+        }
+        return url.href.replace(/\/+$/, "");
+    } catch { return ""; }
 }
 
 function constructLocalUrl(port) {

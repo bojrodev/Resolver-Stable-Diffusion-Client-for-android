@@ -29,11 +29,13 @@ function Test-FirewallMigration {
     $seen = [Collections.Generic.List[string]]::new()
     function Get-NetFirewallApplicationFilter {
         @(
-            @{Program='C:\Other\main.exe';Name='unrelated';DisplayName='main';Direction='Inbound'}
-            @{Program='D:\BojroDevPower-v6-win64\main\main.exe';Name='portable';DisplayName='main';Direction='Inbound'}
-            @{Program='D:\BojroPowerV5Portable.exe';Name='old';DisplayName='BojroPowerV5Portable';Direction='Inbound'}
-            @{Program=$program;Name='BojroDevPower-v6-S-1-5-21';Direction='Inbound'}
-            @{Program=$program;Name='custom';DisplayName='Company policy';Direction='Inbound'}
+            @{Program='C:\Other\main.exe';Name='unrelated';DisplayName='main';Direction='Inbound';Action='Allow'}
+            @{Program='D:\BojroDevPower-v6-win64\main\main.exe';Name='portable';DisplayName='main';Direction='Inbound';Action='Allow'}
+            @{Program='D:\BojroPowerV5Portable.exe';Name='old';DisplayName='BojroPowerV5Portable';Direction='Inbound';Action='Allow'}
+            @{Program=$program;Name='BojroDevPower-v6-S-1-5-21';Direction='Inbound';Action='Allow'}
+            @{Program=$program;Name='custom';DisplayName='Company policy';Direction='Inbound';Action='Allow'}
+            @{Program='C:\Legacy\desktop-app\dist\bojroresolver_debug.exe';Name='retired';DisplayName='bojroresolver_debug';Direction='Inbound';Action='Allow'}
+            @{Program='C:\Legacy\desktop-app\dist\bojroresolver_debug.exe';Name='blocked';DisplayName='bojroresolver_debug';Direction='Inbound';Action='Block'}
             @{Program=$program;Name='out';DisplayName='BojroDevPower';Direction='Outbound'}
         )
     }
@@ -45,7 +47,7 @@ function Test-FirewallMigration {
     }
     $exePath = $program
     & $fn.Body.GetScriptBlock() $program 'S-1-5-21' 'Install'
-    if (($seen -join ',') -ne 'portable,old,BojroDevPower-v6-S-1-5-21,new') { throw "Unexpected install rules $seen" }
+    if (($seen -join ',') -ne 'portable,old,BojroDevPower-v6-S-1-5-21,retired,new') { throw "Unexpected install rules $seen" }
     $seen.Clear()
     & $fn.Body.GetScriptBlock() $program 'S-1-5-21' 'Remove'
     if (($seen -join ',') -ne 'BojroDevPower-v6-S-1-5-21') { throw "Unexpected uninstall rules $seen" }
@@ -62,7 +64,12 @@ Write-Output 'Install and Windows registration passed'
 [void][IO.Directory]::CreateDirectory("$local\WebView2")
 [IO.File]::WriteAllText("$roaming\config.json",'{"start_on_boot":true,"port":49999}')
 [IO.File]::WriteAllText("$local\WebView2\test-cache",'test')
+[IO.File]::WriteAllText("$root\_internal\obsolete-test.txt",'old')
+[IO.File]::WriteAllText("$roaming\jobs.id",'test')
 Invoke-TestSetup $installer
+if ((Get-ItemProperty -LiteralPath $arp).DisplayVersion -ne '7.0.0') { throw 'Incorrect display version' }
+if (Test-Path -LiteralPath "$root\_internal\obsolete-test.txt") { throw 'Stale runtime survived upgrade' }
+if (!(Test-Path -LiteralPath "$roaming\jobs.id")) { throw 'Job identity lost on upgrade' }
 if ((Get-ItemProperty -LiteralPath $run -Name $title).$title -ne ('"' + $root + '\BojroDevPower.exe" --startup')) { throw 'Startup migration failed' }
 Write-Output 'Reinstall and startup passed'
 Invoke-TestSetup "$root\Uninstall.exe"

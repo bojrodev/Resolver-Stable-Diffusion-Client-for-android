@@ -1,5 +1,6 @@
 """Windows LM Studio API control. The CLI is short-lived, the server is not."""
 import json
+import ipaddress
 import os
 from pathlib import Path
 import subprocess
@@ -85,6 +86,23 @@ def status(cli):
     return data["running"], data.get("port"), daemon.get("pid")
 
 
+def check_binding(port, lan):
+    """Verify the actual listener, including desktop auto-start and reused APIs."""
+    if not isinstance(port, int) or not 0 < port <= 65535:
+        raise RuntimeError("LM Studio did not report its API port.")
+    for attempt in range(5):
+        listeners = [c.laddr.ip for c in psutil.net_connections(kind="tcp")
+                     if c.status == psutil.CONN_LISTEN and c.laddr.port == port]
+        if listeners:
+            exposed = any(not ipaddress.ip_address(ip).is_loopback for ip in listeners)
+            if exposed != bool(lan):
+                raise RuntimeError("API network mode differs from Service Paths. "
+                                   "Stop the API in LM Studio and press Start again.")
+            return
+        time.sleep(0.3)
+    raise RuntimeError("No LM Studio API listener was found.")
+
+
 def start(cli, gui, lan, before):
     if before[2] is None:
         if gui:
@@ -101,7 +119,12 @@ def start(cli, gui, lan, before):
         # The desktop app may have auto-started its own API.
         current = status(cli)
         if current[0]:
-            return current
+            try:
+                check_binding(current[1], lan)
+                return current
+            except RuntimeError:
+                # Only rebind an API that this very launch auto-started.
+                stop(cli)
     run(cli, "server", "start", "--bind", "0.0.0.0" if lan else "127.0.0.1", timeout=45)
     return wait_for(cli, True)
 
@@ -161,7 +184,12 @@ def quit_studio(cli, gui, before):
             stop(cli)
         if json.loads(run(cli, "ps", "--json")):
             run(cli, "unload", "--all", timeout=30)
-        close_desktop(proc)
+        # Never close a different session after a restart during the unload.
+        current = json.loads(run(cli, "daemon", "status", "--json"))
+        if current.get("status") == "running" and current.get("pid") != info["pid"]:
+            raise RuntimeError("LM Studio restarted while unloading.")
+        if proc.is_running():
+            close_desktop(proc)
     else:
         raise RuntimeError("Cannot identify the LM Studio session.")
     for _ in range(10):

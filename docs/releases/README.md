@@ -1,5 +1,12 @@
 # Publishing Resolver
 
+## Dev Power 7 and the Resolver 3.5.1 web patch
+
+1. Run the Windows and phone checks in the desktop workflow. Build the optional web patch from the same checkout with `python desktop_server/package_phone.py`. Only the ZIP gets the 3.5.1 web version. The installed APK stays at 3.5.
+2. On a test PC, upgrade v6, check direct control from the original 3.5 APK and run both shutdown buttons with a disposable model. Verify that the process exits and GPU memory returns. Check a fresh install and uninstall. Test the phone patch on Android including recovery from an interrupted download.
+3. Once approved, attach `BojroDevPower-v7-Setup.exe` and `Resolver-v3.5.1.zip` to the existing v3.5 release. The manual desktop workflow takes a target tag and builds the selected branch. Verify both downloads before enabling the update.
+4. Compare the generated `dist/v3.5.1-feed.json` with the live feed. Publish just the nested `ota` offer after the assets are available. Keep the original APK notice for earlier versions. See [Dev Power 7 notes](dev-power-v7.md).
+
 ## 3.5 release checklist
 
 1. Sync the final web assets with `npx cap sync android`. Sign a fresh **Resolver-v3.5.apk** with the existing Android release key. Verify package `com.resolver.client`, version 3.5, version code 15 and the certificate. Check the bundled web files against `www` and test an upgrade from 3.4.

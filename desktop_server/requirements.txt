@@ -1,6 +1,7 @@
-flask
-pystray
-pillow
-pyinstaller
+Flask==3.1.3
+Werkzeug==3.1.9
+pystray==0.19.5
+pillow==13.0.0
+pyinstaller==6.22.3
 pywebview==6.2.1
 psutil==7.2.2

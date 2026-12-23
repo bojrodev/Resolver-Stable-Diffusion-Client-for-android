@@ -116,7 +116,7 @@ async function fetchImageBlob(url, options) {
 window.fetch = async function(input, init) {
     
     const target = input?.url || String(input);
-    if (window.ForgeAuth) {
+    if (window.ForgeAuth && !init?.devPower) {
         const options = input?.headers && !init?.headers ? { ...init, headers: input.headers } : init;
         init = ForgeAuth.addTo(target, options);
     }
@@ -2032,173 +2032,66 @@ function img2imgPresetsFromFile(text) {
     return entries.length && entries.every(looksLikePreset) ? presets : null;
 }
 
-// BOJRO DEV POWER (PC Server companion app: wake/kill signals)
-// Requires the separate "Bojro Dev Power" PC Server app running and reachable; plain POST requests matching its routes (bojro_app.py).
+// Bojro Dev Power controls
+(() => {
+    const labels = { forge: 'Forge', comfy: 'ComfyUI', lm: 'LM Studio' };
+    const notify = text => typeof Toast !== 'undefined' && Toast ? Toast.show({ text, duration: 'long' }) : window.appAlert(text);
+    const missing = () => connectionConfig.isRemote
+        ? 'Set an HTTPS Dev Power (Wake) URL in Connection.'
+        : 'Check the local IP and Wake port in Connection.';
+    let busy = false;
 
-window.sendPowerSignal = async function() {
-    const btn = document.getElementById('power-btn-mini');
-
-    // Use centralized configuration if available
-    let serverUrl;
-    if (connectionConfig.baseIp) {
-        serverUrl = buildWakeUrl();
-    } else {
-        serverUrl = localStorage.getItem('bojro_power_ip');
-    }
-
-    if (!serverUrl) {
-        await window.appAlert("Please set the PC Server IP in settings first!");
-        if (typeof switchTab === 'function') switchTab('cfg');
-        return;
-    }
-
-    if (btn) btn.classList.add('active');
-
-    if (Toast) Toast.show({
-        text: 'Sending Wake Signal...',
-        duration: 'short'
-    });
-
-    try {
-        const targetUrl = `${serverUrl}/power`;
-
-        const res = await fetch(targetUrl, {
-            method: 'POST'
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        if (Toast) Toast.show({
-            text: 'Signal Sent! Starting Services...',
-            duration: 'long'
-        });
-
-        setTimeout(() => {
-            if (btn) btn.classList.remove('active');
-        }, 3000);
-
-    } catch (error) {
-        console.error(error);
-        if (Toast) Toast.show({
-            text: /^HTTP \d+/.test(error?.message) ? `The PC server answered ${error.message}` : 'Signal Sent (Or Check Connection)',
-            duration: 'short'
-        });
-        if (btn) btn.classList.remove('active');
-    }
-}
-
-window.sendStopSignal = async function() {
-    const btn = document.getElementById('kill-btn-mini');
-
-    // Resolve URL using exact same priority as Wake button
-    let serverUrl;
-    if (connectionConfig.baseIp) {
-        serverUrl = buildWakeUrl();
-    } else {
-        serverUrl = localStorage.getItem('bojro_power_ip');
-    }
-
-    if (!serverUrl) {
-        await window.appAlert("Please set the PC Server IP in settings first!");
-        if (typeof switchTab === 'function') switchTab('cfg');
-        return;
-    }
-
-    if (btn) btn.classList.add('active');
-
-    if (Toast) Toast.show({
-        text: 'Sending KILL Signal...',
-        duration: 'short'
-    });
-
-    try {
-        // Simple POST to /power/off (bojro_app.py) with no headers, so there is no CORS preflight.
-        const targetUrl = `${serverUrl}/power/off`;
-
-        const res = await fetch(targetUrl, {
-            method: 'POST'
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        if (Toast) Toast.show({
-            text: 'System Halted Successfully',
-            duration: 'short'
-        });
-
-        setTimeout(() => {
-            if (btn) btn.classList.remove('active');
-        }, 1000);
-
-    } catch (error) {
-        console.error(error);
-        if (Toast) Toast.show({
-            text: /^HTTP \d+/.test(error?.message) ? `The PC server answered ${error.message}` : 'Signal Sent (Or Check Connection)',
-            duration: 'short'
-        });
-        if (btn) btn.classList.remove('active');
-    }
-}
-
-// PWK (Partial Wake/Kill): starts or kills one service (Forge/ComfyUI/LM Studio) rather than the whole machine.
-window.sendServiceSignal = async function(service, action) {
-    let serverUrl;
-    if (typeof buildWakeUrl === 'function' && connectionConfig.baseIp) {
-        serverUrl = buildWakeUrl();
-    } else {
-        serverUrl = localStorage.getItem('bojro_power_ip');
-    }
-
-    if (!serverUrl) {
-        await window.appAlert("Please set the PC Server IP in settings first!");
-        if (typeof switchTab === 'function') switchTab('cfg');
-        return;
-    }
-
-    // Targets IDs like: btn-forge-on, btn-comfy-off
-    const btnId = `btn-${service}-${action}`;
-    const btn = document.getElementById(btnId);
-    if (btn) {
-        btn.classList.add('active');
-        btn.style.opacity = "0.5";
-    }
-
-    const serviceNames = {
-        'forge': 'SD Forge',
-        'comfy': 'ComfyUI',
-        'lm': 'LM Studio'
-    };
-    const displayName = serviceNames[service] || service.toUpperCase();
-    const displayAction = action === 'on' ? 'STARTING' : 'KILLING';
-
-    if (Toast) Toast.show({
-        text: `${displayAction} ${displayName}...`,
-        duration: 'short'
-    });
-
-    try {
-        // Matches Python routes: /power/forge/on, /power/lm/off, etc.
-        const endpoint = `${serverUrl}/power/${service}/${action}`;
-
-        const res = await fetch(endpoint, {
-            method: 'POST'
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        if (Toast) Toast.show({
-            text: `${displayName} ${action === 'on' ? 'Started' : 'Killed'}`,
-            duration: 'short'
-        });
-    } catch (error) {
-        console.error(error);
-        if (Toast) Toast.show({
-            text: /^HTTP \d+/.test(error && error.message) ? `The PC server answered ${error.message}` : 'Signal Sent (Or Check Connection)',
-            duration: 'short'
-        });
-    } finally {
-        setTimeout(() => {
-            if (btn) {
-                btn.classList.remove('active');
-                btn.style.opacity = "1";
+    async function send(path, button, service, action) {
+        if (busy) return notify('A Dev Power request is still running.');
+        const base = buildWakeUrl();
+        if (!base) return notify(missing());
+        const btn = document.getElementById(button);
+        const controller = new AbortController();
+        const timeout = 125000;
+        const timer = setTimeout(() => controller.abort(), timeout);
+        busy = true;
+        if (btn) { btn.classList.add('active'); btn.disabled = true; }
+        try {
+            const res = await fetch(base + path, {
+                method: 'POST', redirect: 'error', cache: 'no-store', preferNative: true, devPower: true,
+                signal: controller.signal, connectTimeout: 10000, readTimeout: timeout
+            });
+            let data;
+            try {
+                data = await res.json();
+                if (typeof data === 'string') data = JSON.parse(data);
+            } catch { data = null; }
+            if (!res.ok) {
+                if (res.status === 401 || res.status === 403) return notify('Access denied. Check the network or tunnel login.');
+                const failed = Object.keys(labels).map(k => labels[k]).filter(n => data?.results?.[n] === 'ERROR');
+                if (failed.length) return notify('Check the PC console for ' + failed.join(', ') + '.');
+                if (res.status === 409) return notify('Dev Power is busy or the service is disabled. Check the PC.');
+                return notify('Dev Power could not confirm the command (HTTP ' + res.status + ').');
             }
-        }, 1000);
+            const verb = action === 'on' ? 'started' : 'stopped';
+            const expected = service ? service + '_' + verb : verb + '_all';
+            if (data?.status !== expected) return notify('Unexpected response. Check the Wake address or tunnel login.');
+            if (data.version !== 7) return notify('Command sent. Check the older PC server for completion.');
+            const names = service ? [labels[service]] : Object.values(labels);
+            const state = action === 'on' ? 'RUNNING' : 'STOPPED';
+            const done = names.filter(n => data.results?.[n] === state);
+            if (!done.length || names.some(n => ![state, 'disabled'].includes(data.results?.[n]))) {
+                return notify('Dev Power did not confirm completion. Check the PC.');
+            }
+            return notify(done.join(', ') + ' ' + verb + '.');
+        } catch {
+            return notify(controller.signal.aborted ? 'Dev Power timed out. Check the PC before retrying.' : 'Could not confirm Dev Power. Check the address and connection.');
+        } finally {
+            clearTimeout(timer);
+            busy = false;
+            if (btn) { btn.classList.remove('active'); btn.disabled = false; }
+        }
     }
-}
+    window.sendPowerSignal = () => send('/power', 'power-btn-mini', null, 'on');
+    window.sendStopSignal = () => send('/power/off', 'kill-btn-mini', null, 'off');
+    window.sendServiceSignal = (service, action) => {
+        if (Object.prototype.hasOwnProperty.call(labels, service) && ['on','off'].includes(action)) {
+            return send('/power/' + service + '/' + action, 'btn-' + service + '-' + action, service, action);
+        }
+    };
+})();

@@ -1,0 +1,12 @@
+VSVersionInfo(
+    ffi=FixedFileInfo(filevers=(7, 0, 0, 0), prodvers=(7, 0, 0, 0),
+                      mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
+    kids=[StringFileInfo([StringTable('040904B0', [
+        StringStruct('CompanyName', 'Bojrodev'),
+        StringStruct('ProductName', 'Bojro Dev Power'),
+        StringStruct('FileDescription', 'Bojro Dev Power v7'),
+        StringStruct('FileVersion', '7.0.0'),
+        StringStruct('ProductVersion', '7.0.0'),
+        StringStruct('OriginalFilename', 'BojroDevPower.exe')
+    ])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])]
+)

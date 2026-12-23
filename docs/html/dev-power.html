@@ -20,19 +20,19 @@
 <div class="split">
     <div>
         <ol class="steps">
-            <li><b>Install BojroDevPower-v6-Setup.exe</b><span class="muted">On 64-bit Windows 10 or 11, download the installer from the Resolver <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases" target="_blank" rel="noopener">GitHub releases</a>. Setup asks before closing an old copy. Approve the Windows Firewall prompt for phone access on a trusted private network. Open Bojro Dev Power from Start or the system tray.</span></li>
+            <li><b>Install BojroDevPower-v7-Setup.exe</b><span class="muted">On 64-bit Windows 10 or 11, download the installer from the Resolver <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases" target="_blank" rel="noopener">GitHub releases</a>. Setup asks before closing an old copy. Approve the Windows Firewall prompt for phone access on a trusted private network. Open Bojro Dev Power from Start or the system tray.</span></li>
             <li><b>Set the paths</b><span class="muted">Under <b>Service Paths</b>, <b>Browse…</b> to the file that starts each one (for Forge, <code>webui-user.bat</code>), tick <b>On</b> for the ones to start, and <b>Save</b>.</span></li>
             <li><b>Connect LM Studio</b><span class="muted">Open LM Studio before launching Dev Power so it can detect <code>LM Studio.exe</code>, or select the file with <b>Browse</b>. Leaving the path blank uses the headless server. Tick <b>On</b> to enable phone controls. For phone access on trusted Wi-Fi, tick <b>Allow LM Studio API on the local network</b>. LM Studio settings save automatically. Wait for the saved confirmation and tap <b>Start</b>. Network changes apply on the next API start.</span></li>
             <li><b>Check the port</b><span class="muted"><b>API Port</b> is 5000 by default; it must match <span class="ui plain">Config → Connection → Local ports → Wake</span>.</span></li>
             <li><b>Optional</b><span class="muted"><b>Start on Boot</b> (runs at Windows login), <b>Minimize to Tray</b>, <b>Dark Mode</b>.</span></li>
         </ol>
         <p>If another program uses the Wake port, setup offers a free one. Enter that same number in Resolver. Run setup again to repair startup or Windows Firewall.</p>
-        <p>To remove the app, quit it from the tray and choose <b>Uninstall</b> in Windows Settings under <b>Apps</b>. This removes shared v6 settings too. Your models, Forge, ComfyUI, LM Studio and previously extracted portable folders stay in place.</p>
+        <p>To remove the app, quit it from the tray and choose <b>Uninstall</b> in Windows Settings under <b>Apps</b>. This removes settings shared with v6. Your models, Forge, ComfyUI, LM Studio and previously extracted portable folders stay in place.</p>
         <p>Its window also has <b>START ALL</b> / <b>STOP ALL</b>, a Start / Stop per service with its state, and a <b>Live Console</b> showing each service’s output.</p>
     </div>
     <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/power-info.webp" alt="Dev Power info in the app" loading="lazy" width="412" height="892"></div></div><figcaption>The book button: where to get the PC app.</figcaption></figure>
 </div>
-<div class="callout warn"><i data-lucide="shield"></i><div><b>Keep it on your network</b><p>Anyone who can reach port 5000 can start and stop these programs. Don’t open that port to the internet; away from home, use a tunnel with access control (see <a href="#remote">below</a>).</p></div></div>
+<div class="callout warn"><i data-lucide="shield"></i><div><b>Keep it on your network</b><p>Anyone who can reach the Wake port can control enabled services. Use trusted Wi-Fi or an HTTPS tunnel with access controls. Keep the dashboard and Wake port off the public internet.</p></div></div>
 
 <h2 id="buttons">The buttons in the app</h2>
 <p>At the top of <b>Generate</b>, the <b>Use Bojro Dev Power</b> row:</p>
@@ -71,7 +71,7 @@
             <dl class="opt"><dt><i data-lucide="book-open" style="width:16px;height:16px;vertical-align:-3px"></i> Book</dt><dd>What Dev Power is and where to download the PC app.</dd></dl>
             <dl class="opt"><dt><i data-lucide="power" style="width:16px;height:16px;vertical-align:-3px"></i> Power</dt><dd>Starts every service ticked On. Give Forge a minute to load, then tap INITIALIZE ENGINE.</dd></dl>
             <dl class="opt"><dt>PWK</dt><dd><b>Partial Control</b> starts or stops one service. LM Studio <b>KILL</b> unloads models and quits the desktop app or headless server. Save your work first. The next <b>ON</b> uses the saved path to reopen it and start the API. If the phone reports HTTP 409, check that LM Studio is enabled and idle in Dev Power.</dd></dl>
-            <dl class="opt"><dt>KILL!</dt><dd>Stops services started by Dev Power. If you started the LM Studio API separately, stop it with the individual <b>PWK</b> control. The PC stays on.</dd></dl>
+            <dl class="opt"><dt>KILL!</dt><dd>Stops enabled Forge and ComfyUI processes managed by Dev Power, unloads models and quits enabled LM Studio, even if you opened it yourself or its API is off. Save your work first. The PC stays on.</dd></dl>
         </div>
         <p>Hide the row with <span class="ui plain">Config → Interface → Show Dev Power</span>.</p>
     </div>
@@ -82,7 +82,7 @@
 <p>At home the phone reaches the PC by its local address. Away from home it needs a <b>tunnel</b>: a public address that leads to your PC, such as <b>ngrok</b> or <b>Cloudflare Tunnel</b>. Set-up steps are in <a href="getting-started.html#remote">Getting Started → Remote mode</a>. In short:</p>
 <ol class="steps">
     <li><b>Run a tunnel to Forge’s port</b><span class="muted">For example <code>ngrok http 7860</code>, and one to port 5000 if you use Dev Power.</span></li>
-    <li><b>Switch to REMOTE</b><span class="muted"><span class="ui plain">Config → Connection → Connection mode → REMOTE</span>, then paste the public addresses into <b>Forge URL</b> and <b>Dev Power (Wake) URL</b>.</span></li>
+    <li><b>Switch to REMOTE</b><span class="muted"><span class="ui plain">Config → Connection → Connection mode → REMOTE</span>, then paste the HTTPS addresses into <b>Forge URL</b> and <b>Dev Power (Wake) URL</b>.</span></li>
     <li><b>Behind Cloudflare Access?</b><span class="muted">Turn on <b>Cloudflare Zero Trust</b> and paste a service token’s <b>Client ID</b> and <b>Client secret</b>: they’re sent with every request.</span></li>
 </ol>
 <div class="callout tip"><i data-lucide="smartphone"></i><div><b>On mobile data</b><p>Live Preview is off on mobile data unless you allow it (<span class="ui plain">Config → Live Preview</span>), and the <a href="help.html#diagnostics">Data usage tracker</a> shows what each job costs.</p></div></div>

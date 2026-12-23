@@ -680,7 +680,7 @@
         const set = (k, on) => { svc[k].textContent = on ? 'RUNNING' : 'STOPPED'; svc[k].classList.toggle('run', on); };
         const ACT = {
             power: ['/power', 'Starts every service ticked “On” in the PC app.', () => Object.keys(svc).forEach(k => set(k, true))],
-            kill: ['/power/off', 'Stops all three services (the PC itself stays on).', () => Object.keys(svc).forEach(k => set(k, false))],
+            kill: ['/power/off', 'Stops managed services and quits LM Studio, including a manually opened session. All three are enabled in this demo.', () => Object.keys(svc).forEach(k => set(k, false))],
         };
         $$('[data-act]', el).forEach(b => b.onclick = () => {
             const a = b.dataset.act;

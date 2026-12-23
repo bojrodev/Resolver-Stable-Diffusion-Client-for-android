@@ -5,7 +5,10 @@ import os
 import json
 import threading
 import socket
-import subprocess
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from ipaddress import ip_address, ip_network
+from jobs import Job
 import time
 import queue
 from collections import deque
@@ -14,13 +17,18 @@ import tkinter as tk
 from tkinter import filedialog
 import winreg
 from flask import Flask, request, jsonify, render_template_string, Response, stream_with_context, send_file
-from werkzeug.serving import make_server
+from werkzeug.serving import make_server, ThreadedWSGIServer
 
 from pystray import Icon as TrayIcon, MenuItem as TrayMenuItem
 from PIL import Image
 
 # --- APP CONFIGURATION ---
-APP_NAME = "Bojro Dev Power v6"
+APP_NAME = "Bojro Dev Power v7"
+# Trust only local peers. A local tunnel must enforce its own access controls.
+POWER_NETWORKS = tuple(map(ip_network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+control_lock = threading.Lock()
+job_id = secrets.token_hex(16)
+dashboard_port = None
 DEFAULT_PORT = 5000
 SERVICE_NAMES = ("Forge", "ComfyUI", "LM Studio")
 SERVICE_KEYS = {"Forge": "forge", "ComfyUI": "comfy", "LM Studio": "lm"}
@@ -44,8 +52,6 @@ config = {
 
 # --- GLOBAL STATE ---
 server_instance = None
-server_thread = None
-server_lock = threading.RLock()
 state_lock = threading.RLock()
 settings_lock = threading.Lock()
 
@@ -58,11 +64,9 @@ log_subscribers = set()
 log_subscribers_lock = threading.Lock()
 tray_icon = None
 LM = "LM Studio"
-lm_owner = None
 dashboard = None
 quitting = threading.Event()
 open_requested = threading.Event()
-server_ready = threading.Event()
 
 api_server_status = "starting"
 api_server_error = ""
@@ -111,9 +115,6 @@ def save_config():
 
 def load_config_at_startup():
     config_path = get_config_path()
-    legacy_path = config_path.parent.parent / "BojroResolver" / "config.json"
-    if not config_path.exists() and legacy_path.exists():
-        config_path = legacy_path
     if config_path.exists():
         try:
             with open(config_path, "r", encoding="utf-8") as f:
@@ -183,16 +184,42 @@ def monitor_output(name, process):
     except Exception as e:
         append_log(name, f"!!! Read error: {e}\n")
     finally:
+        # A rapid restart can reuse this job's name before a monitor wakes.
+        if process.stdout:
+            process.stdout.close()
+        while process.poll() is None:
+            with state_lock:
+                if processes[name] is not process:
+                    return
+            time.sleep(0.5)
         return_code = process.wait()
         with state_lock:
-            if processes[name] is process:
-                processes[name] = None
-                service_states[name] = "STOPPED"
-        publish_event({"type": "status", "service": name, "status": "STOPPED"})
+            if processes[name] is not process:
+                return
+            processes[name] = None
+            service_states[name] = "STOPPED"
+            publish_event({"type": "status", "service": name, "status": "STOPPED"})
         if return_code and return_code not in (-15, 1):
             append_log(name, f"--- {name} exited with code {return_code} ---\n")
 
-# --- PROCESS CONTROLS ---
+
+def watch_process(name, proc):
+    with state_lock:
+        processes[name] = proc
+        service_states[name] = "RUNNING"
+        publish_event({"type": "status", "service": name, "status": "RUNNING"})
+    threading.Thread(target=monitor_output, args=(name, proc), daemon=True,
+                     name=f"{name}-output").start()
+
+
+def recover_jobs():
+    for name in SERVICE_NAMES:
+        proc = Job(job_id, SERVICE_KEYS[name])
+        if proc.poll() is None:
+            watch_process(name, proc)
+            append_log(name, "Reconnected to the running service. Earlier output is unavailable.\n")
+
+
 def set_lm_state(status):
     with state_lock:
         if service_states[LM] == status:
@@ -201,20 +228,15 @@ def set_lm_state(status):
     publish_event({"type": "status", "service": LM, "status": status})
 
 
-def control_lm(action, all_services=False):
+def control_lm(action):
     """Called under the LM lock. Leave custom scripts on the regular process path."""
-    global lm_owner
     if processes[LM] is not None:
         return False
     cli, gui = lmstudio.resolve(clean_path(config.get("lm_path", "")))
-    if action == "stop" and lm_owner:
-        cli = lm_owner[0]
-    elif cli is None:
+    if cli is None:
         return False
-    elif not config.get("enable_lm"):
+    if not config.get("enable_lm"):
         set_lm_state("DISABLED")
-        if action == "stop" and not all_services:
-            append_log(LM, "LM Studio control is disabled. Enable it in Service Paths.\n")
         return True
     if not cli:
         if action != "refresh" or service_states[LM] != "ERROR":
@@ -226,22 +248,14 @@ def control_lm(action, all_services=False):
         set_lm_state("PENDING")
     try:
         state = lmstudio.status(cli)
-        if lm_owner != (cli, state[1], state[2]) or not state[0]:
-            lm_owner = None
         if action == "start" and not state[0]:
             append_log(LM, "Starting LM Studio API...\n")
             state = lmstudio.start(cli, gui, config.get("lm_lan", False), state)
-            lm_owner = (cli, state[1], state[2])
-        elif action == "stop" and not all_services:
+        elif action == "stop":
             append_log(LM, "Quitting LM Studio and releasing loaded models...\n")
             state = lmstudio.quit_studio(cli, gui, state)
-            lm_owner = None
-        elif action == "stop" and state[0]:
-            if not lm_owner:
-                append_log(LM, "Keeping the independently started API running. Use LM Studio Quit to close it.\n")
-            else:
-                state = lmstudio.stop(cli)
-                lm_owner = None
+        if action in ("start", "refresh") and state[0]:
+            lmstudio.check_binding(state[1], config.get("lm_lan", False))
         result = "RUNNING" if state[0] else ("API OFF" if state[2] else "STOPPED")
         if action != "refresh" or service_states[LM] != result:
             detail = f" on port {state[1]}" if state[0] and state[1] else ""
@@ -262,141 +276,115 @@ def refresh_lm():
             service_locks[LM].release()
 
 
-def _start_service(name):
+def poll_lm():
+    while not quitting.wait(15):
+        if config.get("enable_lm"):
+            refresh_lm()
+
+
+def control_service(name, action):
     key = SERVICE_KEYS[name]
-    if not config.get(f"enable_{key}", True):
-        append_log(name, f"--- {name} is disabled in settings ---\n")
-        return
-    if name == LM and control_lm("start"):
-        return
-    executable = clean_path(config.get(f"{key}_path", ""))
-    if not executable or not os.path.isfile(executable):
-        append_log(name, f"!!! {name} path is invalid or missing.\n")
-        return
-
-    with state_lock:
-        if processes[name] is not None and processes[name].poll() is None:
-            append_log(name, f"--- {name} is already running ---\n")
-            return
-        service_states[name] = "PENDING"
-
-    publish_event({"type": "status", "service": name, "status": "PENDING"})
-    append_log(name, f">>> Starting {name}: {executable}\n")
-
-    try:
-        proc = subprocess.Popen(
-            [executable],
-            cwd=os.path.dirname(executable) or None,
-            shell=False,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1
-        )
-    except Exception as e:
-        with state_lock:
-            service_states[name] = "STOPPED"
-        publish_event({"type": "status", "service": name, "status": "STOPPED"})
-        append_log(name, f"!!! Error launching {name}: {e}\n")
-        return
-
-    with state_lock:
-        processes[name] = proc
-        service_states[name] = "RUNNING"
-    publish_event({"type": "status", "service": name, "status": "RUNNING"})
-
-    threading.Thread(
-        target=monitor_output,
-        args=(name, proc),
-        daemon=True,
-        name=f"{name}-output"
-    ).start()
-
-def start_service(name):
     with service_locks[name]:
-        _start_service(name)
-
-def _stop_service(name, all_services=False):
-    if name == LM and processes[name] is None and control_lm("stop", all_services):
-        return
-    with state_lock:
-        proc = processes[name]
-        if proc is None or proc.poll() is not None:
-            processes[name] = None
-            service_states[name] = "STOPPED"
-            already_stopped = True
-        else:
-            service_states[name] = "PENDING"
-            already_stopped = False
-
-    if already_stopped:
-        publish_event({"type": "status", "service": name, "status": "STOPPED"})
-        return
-
-    publish_event({"type": "status", "service": name, "status": "PENDING"})
-    append_log(name, f">>> Stopping {name}...\n")
-
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], check=False, capture_output=True)
-        else:
-            proc.terminate()
         try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
-        append_log(name, f">>> {name} terminated.\n")
-    except Exception as e:
-        append_log(name, f"!!! Error stopping {name}: {e}\n")
-    finally:
-        with state_lock:
-            if processes[name] is proc:
+            if not config.get(f"enable_{key}"):
+                return "disabled"
+            proc = processes[name]
+            if proc and proc.poll() is not None:
+                with state_lock:
+                    processes[name] = None
+                proc = None
+            if name == LM and proc is None and control_lm(action):
+                return service_states[name]
+            if action == "start":
+                if proc is None:
+                    path = clean_path(config.get(f"{key}_path", ""))
+                    if not path or not os.path.isfile(path):
+                        raise RuntimeError("Set a valid service path first.")
+                    append_log(name, f">>> Starting {name}: {path}\n")
+                    proc = Job(job_id, key)
+                    proc.launch(path)
+                    watch_process(name, proc)
+                    # Catch launchers that immediately fail without a child.
+                    time.sleep(0.4)
+                    if proc.poll() is not None:
+                        raise RuntimeError("Launcher exited. Check the service console.")
+                return "RUNNING"
+            if proc:
+                append_log(name, f">>> Stopping {name}...\n")
+                proc.stop()
+                if proc.poll() is None:
+                    raise RuntimeError("Process is still running.")
+            with state_lock:
                 processes[name] = None
                 service_states[name] = "STOPPED"
-        publish_event({"type": "status", "service": name, "status": "STOPPED"})
+                publish_event({"type": "status", "service": name, "status": "STOPPED"})
+            return "STOPPED"
+        except Exception as exc:
+            append_log(name, f"!!! {action} failed: {exc}\n")
+            with state_lock:
+                service_states[name] = "ERROR"
+            publish_event({"type": "status", "service": name, "status": "ERROR"})
+            return "ERROR"
 
-def stop_service(name, all_services=False):
-    with service_locks[name]:
-        _stop_service(name, all_services)
 
-def launch_services():
-    for name in SERVICE_NAMES:
-        start_service(name)
+def command(action, name=None):
+    # Reject overlapping requests, including an individual action during Stop All.
+    if not control_lock.acquire(blocking=False):
+        return jsonify(error="Another power command is still running."), 409
+    try:
+        targets = [name] if name else list(SERVICE_NAMES)
+        if not name:
+            append_log("Forge", f">>> {action.upper()} ALL enabled services\n")
+        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            tasks = {n: pool.submit(control_service, n, action) for n in targets}
+            results = {n: task.result() for n, task in tasks.items()}
+        expected = "RUNNING" if action == "start" else "STOPPED"
+        failed = [n for n, state in results.items() if state not in (expected, "disabled")]
+        if failed:
+            return jsonify(status="lm_error" if name == LM else "failed", results=results,
+                           error="Check the PC console for " + ", ".join(failed) + "."), 502
+        if expected not in results.values():
+            return jsonify(status="lm_disabled" if name == LM else "disabled", results=results,
+                           error="Enable the service in Dev Power on the PC."), 409
+        verb = "started" if action == "start" else "stopped"
+        status = f"{SERVICE_KEYS[name]}_{verb}" if name else verb + "_all"
+        return jsonify(status=status, results=results, version=7)
+    finally:
+        control_lock.release()
 
-def stop_services():
-    append_log("Forge", "\n>>> STOPPING ALL SERVICES...\n")
-    for name in SERVICE_NAMES:
-        stop_service(name, all_services=True)
 
 # --- FLASK ROUTING & REST API ---
-def cors_response(data=None, status=200):
-    res = jsonify(data if data is not None else {"status": "ok"})
-    res.status_code = status
-    res.headers["Access-Control-Allow-Origin"] = "*"
-    res.headers["Access-Control-Allow-Methods"] = "POST, GET, OPTIONS"
-    res.headers["Access-Control-Allow-Headers"] = "Content-Type"
-    return res
-
 @app_flask.before_request
-def local_settings_only():
-    # Saving a CLI path can trigger a status check. Only the PC can select programs.
-    if request.method == "POST" and request.endpoint in {"update_settings", "update_port", "pick_file"}:
-        if (request.remote_addr != "127.0.0.1" or
-                request.host.split(":")[0] not in {"127.0.0.1", "localhost"} or
-                request.headers.get("Origin") not in (None, request.host_url.rstrip("/"))):
-            return jsonify(error="Change settings from the dashboard on the PC."), 403
+def guard():
+    origin = request.headers.get("Origin")
+    if request.path == "/power" or request.path.startswith("/power/"):
+        if not request.remote_addr or not any(ip_address(request.remote_addr) in net for net in POWER_NETWORKS):
+            return jsonify(error="Use a trusted LAN or a protected tunnel on the PC."), 403
+        if origin not in (None, "http://localhost", "https://localhost"):
+            return jsonify(error="Unsupported phone origin."), 403
+        if request.method == "OPTIONS":
+            return "", 204
+        if request.method != "POST":
+            return jsonify(error="POST required."), 405
+        return
+    if (request.environ.get("power.phone") or request.remote_addr != "127.0.0.1"
+            or request.host.split(":")[0] not in {"127.0.0.1", "localhost"}
+            or origin not in (None, request.host_url.rstrip("/"))
+            or request.headers.get("Sec-Fetch-Site") == "cross-site"):
+        return jsonify(error="Use the local dashboard."), 403
+
 
 @app_flask.after_request
-def add_cors(response):
-    response.headers.setdefault("Access-Control-Allow-Origin", "*")
-    response.headers.setdefault("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-    response.headers.setdefault("Access-Control-Allow-Headers", "Content-Type")
+def protect(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Frame-Options"] = "DENY"
+    origin = request.headers.get("Origin")
+    if request.path.startswith("/power") and origin in ("http://localhost", "https://localhost"):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
     return response
+
 
 @app_flask.get("/favicon.ico")
 def favicon():
@@ -433,7 +421,10 @@ def pick_file():
 
     result_queue = queue.Queue()
     threading.Thread(target=lambda: result_queue.put(open_dialog()), daemon=True).start()
-    chosen_path = result_queue.get(timeout=60)
+    try:
+        chosen_path = result_queue.get(timeout=120)
+    except queue.Empty:
+        return jsonify(error="File selection timed out. Please browse again."), 408
     return jsonify({"path": clean_path(chosen_path) if chosen_path else None})
 
 @app_flask.route("/api/logs", methods=["GET"])
@@ -490,7 +481,7 @@ def update_settings():
         except OSError:
             config.update(previous)
             return jsonify(error="Unable to save settings on this PC."), 500
-    if any(config[key] != previous[key] for key in ("lm_path", "enable_lm")):
+    if any(config[key] != previous[key] for key in ("lm_path", "enable_lm", "lm_lan")):
         threading.Thread(target=refresh_lm, daemon=True).start()
     return jsonify({"status": "saved", "config": config})
 
@@ -498,142 +489,90 @@ def update_settings():
 def update_port():
     payload = request.get_json(silent=True) or {}
     port = payload.get("port")
-    if isinstance(port, int) and 1 <= port <= 65535:
-        if port == get_configured_port():
+    if type(port) is int and 1 <= port <= 65535:
+        if port == get_configured_port() and server_instance is not None:
             return jsonify({"status": "unchanged", "port": port})
         with settings_lock:
-            config["port"] = port
-            save_config()
-        threading.Thread(target=restart_server, daemon=True).start()
-        return jsonify({"status": "restarting", "port": port})
-    return jsonify({"error": "Invalid port number."}), 400
-
-def lm_response(action):
-    # The Android client treats any 2xx as completion. Never acknowledge
-    # a queued request before the CLI confirms the state.
-    if not service_locks[LM].acquire(timeout=3):
-        return cors_response({"error": "LM Studio is busy. Try again shortly."}, 409)
-    try:
-        if not config.get("enable_lm"):
-            message = "LM Studio is disabled. Turn on LM Studio in Service Paths on the PC."
-            append_log(LM, message + "\n")
-            publish_event({"type": "notice", "message": message})
-            set_lm_state("DISABLED")
-            return cors_response({"error": message, "status": "lm_disabled"}, 409)
-        if action == "start":
-            _start_service(LM)
-        else:
-            _stop_service(LM)
-        expected = "RUNNING" if action == "start" else "STOPPED"
-        if service_status_snapshot()[LM] != expected:
-            return cors_response({"error": "Check the LM Studio console on the PC.", "status": "lm_error"}, 502)
-        return cors_response({"service": LM, "action": action,
-                              "status": "lm_started" if action == "start" else "lm_stopped"})
-    finally:
-        service_locks[LM].release()
+            try:
+                replace_listener(port)
+            except (OSError, SystemExit):
+                return jsonify(error="Cannot use that port. The previous port is still active."), 409
+        return jsonify(status="online", port=port)
+    return jsonify(error="Invalid port number."), 400
 
 
-@app_flask.route("/api/services/<service_key>/<action>", methods=["POST"])
+@app_flask.post("/api/services/<service_key>/<action>")
 def control_service_api(service_key, action):
     key_map = {key: name for name, key in SERVICE_KEYS.items()}
     key_map.update({"lmstudio": LM, "comfyui": "ComfyUI"})
-    resolved_name = key_map.get(service_key.lower())
-    if not resolved_name or action not in ("start", "stop"):
-        return jsonify({"error": "Unknown service or action."}), 404
-    if resolved_name == LM:
-        return lm_response(action)
-    target = start_service if action == "start" else stop_service
-    threading.Thread(target=target, args=(resolved_name,), daemon=True).start()
-    return jsonify({"status": "scheduled", "service": resolved_name, "action": action})
+    name = key_map.get(service_key.lower())
+    if not name or action not in ("start", "stop"):
+        return jsonify(error="Unknown service or action."), 404
+    return command(action, name)
 
-@app_flask.route("/api/services/start", methods=["POST"])
-def start_all_api():
-    threading.Thread(target=launch_services, daemon=True).start()
-    return jsonify({"status": "scheduled"})
 
-@app_flask.route("/api/services/stop", methods=["POST"])
-def stop_all_api():
-    threading.Thread(target=stop_services, daemon=True).start()
-    return jsonify({"status": "scheduled"})
+@app_flask.post("/api/services/<action>")
+def control_all_api(action):
+    if action not in ("start", "stop"):
+        return jsonify(error="Unknown action."), 404
+    return command(action)
 
-# --- LEGACY /POWER ENDPOINTS FOR ANDROID APP ---
-def legacy_power_action(action, service=None):
-    if request.method == "OPTIONS": return cors_response()
-    if service == LM:
-        return lm_response(action)
-    if service is None:
-        target = launch_services if action == "start" else stop_services
-        result = "started_all" if action == "start" else "stopped_all"
-    else:
-        target = start_service if action == "start" else stop_service
-        result = f"{SERVICE_KEYS[service]}_{'started' if action == 'start' else 'stopped'}"
-    threading.Thread(target=target, args=() if service is None else (service,), daemon=True).start()
-    return cors_response({"status": result})
 
-@app_flask.route('/power', methods=['GET', 'POST', 'OPTIONS'])
-def remote_power_on(): return legacy_power_action("start")
+@app_flask.post("/power", defaults={"service": None, "direction": "on"})
+@app_flask.post("/power/off", defaults={"service": None, "direction": "off"})
+@app_flask.post("/power/<service>/<direction>")
+def phone_command(service, direction):
+    names = {key: name for name, key in SERVICE_KEYS.items()}
+    if (service and service not in names) or direction not in ("on", "off"):
+        return jsonify(error="Unknown service or action."), 404
+    return command("start" if direction == "on" else "stop", names.get(service))
 
-@app_flask.route('/power/off', methods=['POST', 'OPTIONS'])
-def remote_power_off(): return legacy_power_action("stop")
 
-@app_flask.route('/power/forge/on', methods=['POST', 'OPTIONS'])
-def remote_forge_on(): return legacy_power_action("start", "Forge")
+def phone_only(app):
+    def serve(environ, start_response):
+        # The Wake port never serves the dashboard, even behind a local tunnel.
+        environ["power.phone"] = True
+        return app(environ, start_response)
+    return serve
 
-@app_flask.route('/power/forge/off', methods=['POST', 'OPTIONS'])
-def remote_forge_off(): return legacy_power_action("stop", "Forge")
 
-@app_flask.route('/power/comfy/on', methods=['POST', 'OPTIONS'])
-def remote_comfy_on(): return legacy_power_action("start", "ComfyUI")
+class WakeServer(ThreadedWSGIServer):
+    # Windows SO_REUSEADDR can accept a second bind to an occupied port.
+    allow_reuse_address = False
 
-@app_flask.route('/power/comfy/off', methods=['POST', 'OPTIONS'])
-def remote_comfy_off(): return legacy_power_action("stop", "ComfyUI")
+    def server_bind(self):
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
-@app_flask.route('/power/lm/on', methods=['POST', 'OPTIONS'])
-def remote_lm_on(): return legacy_power_action("start", "LM Studio")
 
-@app_flask.route('/power/lm/off', methods=['POST', 'OPTIONS'])
-def remote_lm_off(): return legacy_power_action("stop", "LM Studio")
-
-# --- SERVER LIFECYCLE ---
-def start_server():
-    global server_instance, server_thread, api_server_status, api_server_error
-    port = get_configured_port()
+def replace_listener(port):
+    global server_instance, api_server_status
+    # Bind first. A busy port or failed save must leave the old listener in place.
+    new = WakeServer("0.0.0.0", port, phone_only(app_flask))
+    old, original = server_instance, get_configured_port()
     try:
-        server = make_server("0.0.0.0", port, app_flask, threaded=True)
-    except (OSError, SystemExit) as e:
-        api_server_status = "error"
-        api_server_error = str(e)
-        server_ready.set()
-        return
-
-    with server_lock:
-        server_instance = server
-        server_thread = threading.current_thread()
-
+        if port != original:
+            config["port"] = port
+        threading.Thread(target=new.serve_forever, daemon=True).start()
+        if port != original:
+            try:
+                save_config()
+            except OSError:
+                new.shutdown()
+                raise
+    except BaseException:
+        config["port"] = original
+        new.server_close()
+        raise
+    server_instance = new
     api_server_status = "online"
-    api_server_error = ""
-    server_ready.set()
-    print(f"API server listening on http://127.0.0.1:{port}")
-    try:
-        server.serve_forever()
-    finally:
-        server.server_close()
-        with server_lock:
-            server_instance = None
-            server_thread = None
+    if old:
+        old.shutdown()
+        old.server_close()
 
-def restart_server():
-    with server_lock:
-        if server_instance:
-            server_instance.shutdown()
-    start_server()
 
-def run_server_thread():
-    threading.Thread(target=start_server, daemon=True, name="flask-server").start()
-
-# --- WINDOWS DASHBOARD AND SYSTEM TRAY ---
 def dashboard_url():
-    return f"http://127.0.0.1:{get_configured_port()}/"
+    return f"http://127.0.0.1:{dashboard_port}/"
 
 
 def run_tray_icon():
@@ -727,7 +666,8 @@ def check_window(window):
 
 
 def main():
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Bojro.DevPower.v6")
+    global dashboard_port, job_id, api_server_status
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Bojro.DevPower.v7")
     if "--check-package" in sys.argv:
         server = make_server("127.0.0.1", 0, app_flask, threaded=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -746,12 +686,25 @@ def main():
         # Prefill the running desktop's verified path even on non-default drives.
         # Persist it with the next settings save, never from a power command.
         config["lm_path"] = lmstudio.detect_desktop(lmstudio.default_cli())
-    run_server_thread()
-    if not server_ready.wait(10) or api_server_status != "online":
-        # Never terminate another process to take its port.
-        ctypes.windll.user32.MessageBoxW(None, f"Cannot open port {get_configured_port()}. "
-                                         "Check the system tray for a running copy.", APP_NAME, 0x10)
-        return
+    folder = get_config_path().parent
+    folder.mkdir(parents=True, exist_ok=True)
+    identity = folder / "jobs.id"
+    saved_id = identity.read_bytes().strip() if identity.is_file() else b""
+    if len(saved_id) == 32 and saved_id.isalnum():
+        job_id = saved_id.decode("ascii")
+    else:
+        identity.write_text(job_id, encoding="ascii")
+    recover_jobs()
+    # The dashboard stays local and remains usable if the Wake port is busy.
+    admin = make_server("127.0.0.1", 0, app_flask, threaded=True)
+    dashboard_port = admin.server_port
+    threading.Thread(target=admin.serve_forever, daemon=True).start()
+    try:
+        replace_listener(get_configured_port())
+    except (OSError, SystemExit):
+        api_server_status = "error"
+        open_requested.set()
+    threading.Thread(target=poll_lm, daemon=True).start()
     threading.Thread(target=tray_worker, daemon=True, name="system-tray").start()
     threading.Thread(target=refresh_lm, daemon=True).start()
     if "--startup" in sys.argv:
@@ -846,7 +799,7 @@ HTML_TEMPLATE = """<!doctype html>
     .tab { border: 0; background: transparent; color: var(--muted); padding: 6px 12px; }
     .tab.active { color: var(--text); background: var(--soft); font-weight: 600; }
     .path-row { display: grid; grid-template-columns: 100px 1fr auto auto auto; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
-    .pref-row { display: flex; align-items: center; gap: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .pref-row { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding-top: 12px; border-top: 1px solid var(--border); }
     .toast {
       position: fixed; right: 24px; bottom: 24px; padding: 12px 18px; border-radius: 10px;
       background: var(--card); border: 1px solid var(--border); font-size: 13px;
@@ -866,7 +819,7 @@ HTML_TEMPLATE = """<!doctype html>
     </header>
     <section class="grid">
       <article class="card">
-        <h2>Master Control</h2><p class="hint">Start or stop all enabled services simultaneously.</p>
+        <h2>Master Control</h2><p class="hint">STOP ALL quits enabled LM Studio sessions and unloads models, including active work.</p>
         <div class="master-actions">
           <button class="action start" id="start-all">START ALL</button>
           <button class="action stop" id="stop-all">STOP ALL</button>
@@ -915,10 +868,10 @@ HTML_TEMPLATE = """<!doctype html>
         <label><input type="checkbox" id="lm-lan"> Allow LM Studio API on the local network</label>
         <p class="hint" id="lm-help"></p>
         <p class="hint" id="lm-save" role="status"></p>
-        <p class="hint">Tick On to allow phone controls. Settings save automatically. Quit and the phone's LM Studio KILL close the app and unload models, including active work. Enable LAN only on trusted networks. Changes apply on the next API start.</p>
+        <p class="hint">Tick On to allow phone controls. LM Studio saves automatically. Click Save for Forge and ComfyUI. Quit and the phone's LM Studio KILL close the app and unload models, including active work. Enable LAN only on trusted networks. Changes apply on the next API start.</p>
       </article>
       <article class="card wide">
-        <h2>App Preferences</h2><p class="hint">API server and startup preferences.</p>
+        <h2>App Preferences</h2><p class="hint">Anyone who can reach the Wake port can control enabled services. Use trusted Wi-Fi or an access-controlled tunnel.</p>
         <div class="pref-row">
           <label>API Port: <input type="number" id="port" style="width: 80px;" value="{{ port }}"></label>
           <button class="mini" id="apply-port">Apply</button>
@@ -980,7 +933,7 @@ HTML_TEMPLATE = """<!doctype html>
 
       const online = data.serverStatus === "online";
       document.getElementById("api-dot").className = "dot " + (online ? "running" : "");
-      document.getElementById("api-label").textContent = online ? `API: http://${data.localIp}:${data.port}/power` : "Offline";
+      document.getElementById("api-label").textContent = online ? `API: http://${data.localIp}:${data.port}/power` : "Wake port unavailable. Change API Port below.";
 
       for (const name of serviceNames) {
         showService(name, data.services[name] || "STOPPED");
@@ -1017,8 +970,12 @@ HTML_TEMPLATE = """<!doctype html>
       };
     }
 
-    document.getElementById("start-all").onclick = () => req("/api/services/start", "POST");
-    document.getElementById("stop-all").onclick = () => req("/api/services/stop", "POST");
+    async function allServices(action) {
+      if (lmPending && !(await lmPending)) return;
+      await req("/api/services/" + action, "POST");
+    }
+    document.getElementById("start-all").onclick = () => allServices("start");
+    document.getElementById("stop-all").onclick = () => allServices("stop");
 
     document.querySelectorAll(".service").forEach(row => {
       const key = {{ service_keys | tojson }}[row.dataset.service];
@@ -1089,11 +1046,16 @@ HTML_TEMPLATE = """<!doctype html>
     });
 
     document.getElementById("apply-port").onclick = async () => {
-      const port = parseInt(document.getElementById("port").value);
-      const res = await req("/api/settings/port", "POST", { port });
-      if (res.status === "restarting") {
-        toast(`Restarting API on port ${port}...`);
-        setTimeout(() => window.location.port = port, 1500);
+      const field = document.getElementById("port");
+      try {
+        await req("/api/settings/port", "POST", {port:Number(field.value)});
+        toast("Wake port applied. Update the phone to match.");
+      } finally {
+        const data = await req("/api/state");
+        field.value = data.port;
+        document.getElementById("api-dot").className = "dot " + (data.serverStatus === "online" ? "running" : "");
+        document.getElementById("api-label").textContent = data.serverStatus === "online"
+          ? "API: http://" + data.localIp + ":" + data.port + "/power" : "Wake port unavailable";
       }
     };
 

@@ -12,20 +12,21 @@ SetCompressor /SOLID lzma
   !define FLAGS "-Sandbox"
   OutFile "dist\InstallerTest.exe"
 !else
+  ; Keep the installed ID, mutex and data location stable for in-place upgrades.
   !define ID "BojroDevPower-v6"
-  !define TITLE "Bojro Dev Power v6"
+  !define TITLE "Bojro Dev Power v7"
   !define FLAGS ""
-  OutFile "dist\BojroDevPower-v6-Setup.exe"
+  OutFile "dist\BojroDevPower-v7-Setup.exe"
 !endif
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 Name "${TITLE}"
 InstallDir "$LOCALAPPDATA\Programs\${ID}"
 BrandingText "Bojrodev"
-VIProductVersion "6.1.1.0"
+VIProductVersion "7.0.0.0"
 VIAddVersionKey "ProductName" "${TITLE}"
 VIAddVersionKey "CompanyName" "Bojrodev"
 VIAddVersionKey "FileDescription" "${TITLE} Setup"
-VIAddVersionKey "FileVersion" "6.1.1"
+VIAddVersionKey "FileVersion" "7.0.0"
 VIAddVersionKey "LegalCopyright" "Bojrodev"
 !define MUI_ICON "app.ico"
 !define MUI_UNICON "app.ico"
@@ -34,7 +35,7 @@ VIAddVersionKey "LegalCopyright" "Bojrodev"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BojroDevPower.exe"
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "Quit Bojro Dev Power from the tray first. This removes its program, shortcuts, saved v6 settings (shared with portable v6), startup entry, cache and firewall rule. Your AI programs, models and separately extracted portable copies stay in place."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Quit Bojro Dev Power from the tray first. This removes its program, shortcuts, settings shared with v6, startup entry, cache and firewall rule. Your AI programs, models and separately extracted portable copies stay in place."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -71,13 +72,46 @@ Section "Bojro Dev Power"
     Abort
   ${EndIf}
   SetOutPath "$INSTDIR"
+  ; Extract before replacing the previous runtime.
+  SetOutPath "$INSTDIR\_staging"
   File /r "dist\BojroDevPower\*"
+  SetOutPath "$INSTDIR"
+  ClearErrors
+  IfFileExists "$INSTDIR\BojroDevPower.exe" 0 +2
+    Rename "$INSTDIR\BojroDevPower.exe" "$INSTDIR\_previous.exe"
+  IfErrors installFailed
+  IfFileExists "$INSTDIR\_internal\*.*" 0 +2
+    Rename "$INSTDIR\_internal" "$INSTDIR\_previous"
+  IfErrors restoreExe
+  Rename "$INSTDIR\_staging\_internal" "$INSTDIR\_internal"
+  IfErrors restoreRuntime
+  Rename "$INSTDIR\_staging\BojroDevPower.exe" "$INSTDIR\BojroDevPower.exe"
+  IfErrors 0 installed
+  Rename "$INSTDIR\_internal" "$INSTDIR\_staging\_internal"
+  restoreRuntime:
+    Rename "$INSTDIR\_previous" "$INSTDIR\_internal"
+  restoreExe:
+    Rename "$INSTDIR\_previous.exe" "$INSTDIR\BojroDevPower.exe"
+  installFailed:
+    RMDir /r "$INSTDIR\_staging"
+    MessageBox MB_OK|MB_ICONSTOP "Cannot replace the previous version. Close Dev Power and try again." /SD IDOK
+    SetErrorLevel 4
+    Abort
+  installed:
+  RMDir "$INSTDIR\_staging"
+  Delete "$INSTDIR\_previous.exe"
+  RMDir /r "$INSTDIR\_previous"
+  !ifndef TESTBUILD
+    Delete "$SMPROGRAMS\Bojro Dev Power v6\Bojro Dev Power v6.lnk"
+    Delete "$SMPROGRAMS\Bojro Dev Power v6\Uninstall.lnk"
+    RMDir "$SMPROGRAMS\Bojro Dev Power v6"
+  !endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${TITLE}"
   CreateShortcut "$SMPROGRAMS\${TITLE}\${TITLE}.lnk" "$INSTDIR\BojroDevPower.exe"
   CreateShortcut "$SMPROGRAMS\${TITLE}\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${ARP}" "DisplayName" "${TITLE}"
-  WriteRegStr HKCU "${ARP}" "DisplayVersion" "6.1.1"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "7.0.0"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\BojroDevPower.exe"
   WriteRegStr HKCU "${ARP}" "Publisher" "Bojrodev"
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
@@ -114,13 +148,23 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${TITLE}\${TITLE}.lnk"
   Delete "$SMPROGRAMS\${TITLE}\Uninstall.lnk"
   RMDir "$SMPROGRAMS\${TITLE}"
+  Delete "$APPDATA\${ID}\jobs.id"
+  Delete "$APPDATA\${ID}\config.tmp"
   Delete "$APPDATA\${ID}\config.json"
   RMDir "$APPDATA\${ID}"
   RMDir /r "$LOCALAPPDATA\${ID}\WebView2"
   RMDir "$LOCALAPPDATA\${ID}"
   Delete "$INSTDIR\BojroDevPower.exe"
   RMDir /r "$INSTDIR\_internal"
+  IfFileExists "$INSTDIR\BojroDevPower.exe" cleanupFailed
+  IfFileExists "$INSTDIR\_internal\*.*" cleanupFailed
+  IfFileExists "$APPDATA\${ID}\config.json" cleanupFailed
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${ARP}"
+  Goto cleanupDone
+  cleanupFailed:
+    SetErrorLevel 4
+    MessageBox MB_OK|MB_ICONSTOP "Some files are in use. Close Dev Power and try uninstalling again." /SD IDOK
+  cleanupDone:
 SectionEnd

@@ -1,12 +1,10 @@
-name: Build Desktop App v6
+name: Build Desktop App v7
 
 on:
   push:
     branches:
       - "main"
       - "dev"
-    tags:
-      - "v*"
   release:
     types: [published]
   workflow_dispatch:
@@ -47,8 +45,11 @@ jobs:
         run: python -m unittest -v test_power
         working-directory: ./desktop_server
 
+      - name: Test phone controls
+        run: node --test desktop_server/test_phone.cjs
+
       - name: Build onedir application
-        run: pyinstaller --noconfirm --onedir --windowed --name BojroDevPower --icon="app.ico" --add-data "app.ico;." --hidden-import=pystray._win32 main.py
+        run: pyinstaller --noconfirm --onedir --windowed --version-file version_info.txt --name BojroDevPower --icon="app.ico" --add-data "app.ico;." --hidden-import=pystray._win32 main.py
         working-directory: ./desktop_server
 
       - name: Check packaged dashboard assets
@@ -60,6 +61,9 @@ jobs:
           if (!(Get-ChildItem .\dist\BojroDevPower -Recurse -Filter WebView2Loader.dll)) {
             throw "Missing WebView2 loader"
           }
+
+          $smoke = Start-Process -FilePath ".\dist\BojroDevPower\BojroDevPower.exe" -ArgumentList '--check-package' -WindowStyle Hidden -PassThru -Wait
+          if ($smoke.ExitCode) { throw "Dashboard smoke check failed ($($smoke.ExitCode))" }
 
       - name: Build and test Windows installer
         working-directory: ./desktop_server
@@ -82,13 +86,13 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BojroDevPower-v6-Setup
-          path: desktop_server/dist/BojroDevPower-v6-Setup.exe
+          name: BojroDevPower-v7-Setup
+          path: desktop_server/dist/BojroDevPower-v7-Setup.exe
           if-no-files-found: error
 
       - name: Determine Target Release Tag
         id: get_tag
-        if: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -98,8 +102,6 @@ jobs:
             TAG="$INPUT_TAG"
           elif [ "${{ github.event_name }}" = "release" ]; then
             TAG="${{ github.event.release.tag_name }}"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
           else
             TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || echo "")
           fi
@@ -113,10 +115,10 @@ jobs:
           echo "Target release tag: $TAG"
 
       - name: Attach Windows installer to GitHub Release
-        if: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.get_tag.outputs.target_tag }}
-          files: desktop_server/dist/BojroDevPower-v6-Setup.exe
+          files: desktop_server/dist/BojroDevPower-v7-Setup.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

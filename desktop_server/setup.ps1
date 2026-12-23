@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $id = if ($Sandbox) { 'BojroDevPower-Test' } else { 'BojroDevPower-v6' }
-$title = if ($Sandbox) { 'Bojro Dev Power Test' } else { 'Bojro Dev Power v6' }
+$title = if ($Sandbox) { 'Bojro Dev Power Test' } else { 'Bojro Dev Power v7' }
 $exe = Join-Path $env:LOCALAPPDATA "Programs\$id\BojroDevPower.exe"
 $settings = Join-Path $env:APPDATA "$id\config.json"
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -42,6 +42,8 @@ function Update-PowerFirewall {
         $sid -notmatch '^S-1-[0-9-]+$') { throw 'Unexpected firewall target' }
     $ruleName = "BojroDevPower-v6-$sid"
     $old = '\\(?:BojroPower(?:v?[2-5])?(?:portable)?\.exe|BojroDevPower-v6-win64\\main\\main\.exe|BojroDevPower\\BojroDevPower\.exe)$'
+    # Only clean obsolete Resolver allow rules for missing files in known legacy locations.
+    $retired = '\\(?:Bojro Dev Resolver|desktop-app\\dist)\\bojroresolver_(?:final|finalfix|fix|fixed|native|debug|v2|v3)\.exe$'
     if ($action -eq 'Audit') {
         return @((New-Object -ComObject HNetCfg.FwPolicy2).Rules | Where-Object {
             $_.Direction -eq 1 -and ($_.ApplicationName -eq $program -or $_.ApplicationName -match $old)
@@ -49,12 +51,19 @@ function Update-PowerFirewall {
     }
     # Work with individual local rule IDs. Windows often gives unrelated programs the same display name.
     $rules = @(Get-NetFirewallApplicationFilter -PolicyStore PersistentStore |
-        Where-Object { $_.Program -eq $program -or ($action -eq 'Install' -and $_.Program -match $old) } |
-        ForEach-Object { Get-NetFirewallRule -PolicyStore PersistentStore -AssociatedNetFirewallApplicationFilter $_ } |
         Where-Object {
-            $_.Direction -eq 'Inbound' -and ($_.Name -eq $ruleName -or
-                (!$_.Group -and
-                 $_.DisplayName -match '^(main|BojroPower(v?[2-5])?(portable)?|BojroDevPower)(\.exe)?$'))
+            $_.Program -eq $program -or ($action -eq 'Install' -and
+                ($_.Program -match $old -or ($_.Program -match $retired -and
+                 $_.Program -match '^[A-Za-z]:\\' -and !(Test-Path -LiteralPath $_.Program))))
+        } | ForEach-Object {
+            $file = $_.Program
+            Get-NetFirewallRule -PolicyStore PersistentStore -AssociatedNetFirewallApplicationFilter $_ |
+                Where-Object {
+                    $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and (
+                        ($file -eq $program -and $_.Name -eq $ruleName) -or
+                        (!$_.Group -and ($_.DisplayName -eq [IO.Path]::GetFileName($file) -or
+                                        $_.DisplayName -eq [IO.Path]::GetFileNameWithoutExtension($file))))
+                }
         })
     foreach ($rule in $rules) {
         Remove-NetFirewallRule -PolicyStore PersistentStore -Name ([WildcardPattern]::Escape($rule.Name))
@@ -97,7 +106,6 @@ try {
     $port = if ($Sandbox) { 49999 } else { 5000 }
     $config = $null
     $source = $settings
-    if (!(Test-Path -LiteralPath $source) -and !$Sandbox) { $source = Join-Path $env:APPDATA 'BojroResolver\config.json' }
     if (Test-Path -LiteralPath $source) {
         $config = Get-Content -LiteralPath $source -Encoding UTF8 -Raw | ConvertFrom-Json
         if ($config.port -ge 1 -and $config.port -le 65535) { $port = [int]$config.port }
@@ -134,7 +142,7 @@ try {
     }
     if (!$Sandbox) {
         $previous = (Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue)
-        foreach ($key in 'Bojro Dev Power v5','Bojro Dev Power v6') {
+        foreach ($key in 'Bojro Dev Power v5','Bojro Dev Power v6','Bojro Dev Power v7') {
             $path = ([string]$previous.$key -replace '\s+--startup\s*$','').Trim('"')
             if ($path -match $legacy) { Remove-ItemProperty -LiteralPath $runKey -Name $key }
         }
