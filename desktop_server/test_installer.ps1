@@ -8,9 +8,9 @@ $start = Join-Path ([Environment]::GetFolderPath('Programs')) 'Bojro Dev Power T
 $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BojroDevPower-Test'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $title = 'Bojro Dev Power Test'
-function Invoke-TestSetup([string]$file) {
+function Invoke-TestSetup([string]$file, [int]$expectedExit = 0) {
     $process = Start-Process -FilePath $file -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
-    if ($process.ExitCode) { throw "$file exited with $($process.ExitCode)" }
+    if ($process.ExitCode -ne $expectedExit) { throw "$file exited with $($process.ExitCode), expected $expectedExit" }
 }
 function Assert-Clean {
     foreach ($p in $root,$roaming,$local,$start,$arp) {
@@ -55,14 +55,30 @@ function Test-FirewallMigration {
 }
 Test-FirewallMigration
 Assert-Clean
+# Port 49999 may already be occupied on a Windows runner. Exercise both
+# conflict and success paths with a port allocated by the OS for this test.
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+try {
+    $listener.ExclusiveAddressUse = $true
+    $listener.Start()
+    $testPort = $listener.LocalEndpoint.Port
+    [void][IO.Directory]::CreateDirectory($roaming)
+    $configPath = Join-Path $roaming 'config.json'
+    [IO.File]::WriteAllText($configPath, (@{port=$testPort} | ConvertTo-Json))
+    Write-Output "Checking silent install with occupied port $testPort"
+    Invoke-TestSetup $installer 2
+    if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $arp)) { throw 'Installed despite port conflict' }
+} finally {
+    $listener.Stop()
+}
+Write-Output "Installing with released port $testPort"
 Invoke-TestSetup $installer
 foreach ($p in "$root\BojroDevPower.exe","$root\_internal\app.ico","$root\Uninstall.exe","$start\$title.lnk","$start\Uninstall.lnk",$arp) {
     if (!(Test-Path -LiteralPath $p)) { throw "Missing $p" }
 }
 Write-Output 'Install and Windows registration passed'
-[void][IO.Directory]::CreateDirectory($roaming)
 [void][IO.Directory]::CreateDirectory("$local\WebView2")
-[IO.File]::WriteAllText("$roaming\config.json",'{"start_on_boot":true,"port":49999}')
+[IO.File]::WriteAllText($configPath, (@{start_on_boot=$true;port=$testPort} | ConvertTo-Json))
 [IO.File]::WriteAllText("$local\WebView2\test-cache",'test')
 [IO.File]::WriteAllText("$root\_internal\obsolete-test.txt",'old')
 [IO.File]::WriteAllText("$roaming\jobs.id",'test')
