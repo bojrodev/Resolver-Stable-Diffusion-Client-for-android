@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Background &amp; Notifications · Resolver Docs</title>
-<meta name="description" content="Keep generating with the screen off: background mode, battery optimization, the progress and Generation Complete notifications, Live Updates and polling.">
+<title>Stable Diffusion Background Generation on Android | Resolver</title>
+<meta name="description" content="Keep collecting images on Android with the screen off. Check notifications, battery settings and interrupted jobs in Resolver.">
+<link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/background.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Stable Diffusion Background Generation on Android | Resolver">
+<meta property="og:description" content="Keep collecting images on Android with the screen off. Check notifications, battery settings and interrupted jobs in Resolver.">
+<meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/background.html">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/img/favicon.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
@@ -13,7 +20,7 @@
 <main class="content">
 
 <p class="crumbs"><a href="index.html">Docs</a> / Advanced</p>
-<h1>Background &amp; Notifications</h1>
+<h1>Run Stable Diffusion with your Android screen off</h1>
 <p class="lead">Start a big batch, lock the phone, put it in your pocket. Resolver keeps collecting your images in the background and tells you when they’re done.</p>
 
 <h2 id="how">How it keeps going</h2>
@@ -33,6 +40,12 @@
     <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/battery.webp" alt="Enable Background Mode" loading="lazy" width="412" height="892"></div></div><figcaption>Asked on first start.</figcaption></figure>
 </div>
 
+<h2 id="test">Check background generation</h2>
+<ol class="steps">
+    <li><b>Start one image on Wi-Fi</b>Keep the PC awake and allow Resolver notifications. Wait for the progress notification, then lock the phone.</li>
+    <li><b>Check the result</b>When the completion notification arrives, open <a href="history.html">History</a> to confirm the image was collected before starting a longer <a href="queue.html">queue</a>.</li>
+    <li><b>If progress stopped</b>Check the PC first. If the job finished there, check battery restrictions and network access on the phone. For an interrupted ComfyUI job, use <a href="comfyui.html#run">Check Again</a> before submitting another copy.</li>
+</ol>
 <h2 id="notifications">Notifications</h2>
 <div class="opts">
     <dl class="opt"><dt>Progress<small>while a job runs</small></dt><dd>A quiet notification with the job and its steps (“Generating: Step 42 / 50”) and a progress bar. Tap it to open the app.</dd></dl>

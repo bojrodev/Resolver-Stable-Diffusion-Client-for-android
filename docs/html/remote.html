@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Forge and ComfyUI on Android with Cloudflare or ngrok | Resolver</title>
+<meta name="description" content="Connect Resolver to a remote Forge Neo or ComfyUI server with Cloudflare Access, ngrok or a hosted GPU. Test queue access and live previews on mobile data.">
+<link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/remote.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Remote Forge and ComfyUI on Android with Cloudflare or ngrok | Resolver">
+<meta property="og:description" content="Connect Resolver to a remote Forge Neo or ComfyUI server with Cloudflare Access, ngrok or a hosted GPU. Test queue access and live previews on mobile data.">
+<meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/remote.html">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="assets/img/favicon.png">
+<script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
+<link rel="stylesheet" href="assets/css/docs.css">
+</head>
+<body data-page="remote">
+<main class="content">
+
+<p class="crumbs"><a href="index.html">Resolver</a> / Guides</p>
+<h1>Use Forge Neo or ComfyUI away from home</h1>
+<p class="lead">You can start a render on mobile data and collect it on Android while your PC stays at home. A hosted ComfyUI server works too. Connect only the backend you use.</p>
+
+<h2 id="address">Choose the server address</h2>
+<p>At home, first run a single image on <a href="getting-started.html#forge">Forge Neo</a> or <a href="comfyui.html#enable">ComfyUI</a>. Keep the PC awake. On a hosted GPU, find the provider’s direct HTTPS endpoint for the running instance.</p>
+<div class="callout warn"><i data-lucide="shield"></i><div><b>Restrict access before connecting</b><p>A public URL can let strangers submit jobs. Use a protected tunnel or a private network. Keep the Dev Power dashboard, Wake port and Bridge pairing screen private.</p></div></div>
+<ul>
+    <li><b>Cloudflare Access</b> — Point the tunnel at the local service. Create a <a href="https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/">service token</a> and allow it in a <b>Service Auth</b> policy. Keep the secret on your phone.</li>
+    <li><b>ngrok with ComfyUI</b> — Protect the endpoint with <a href="https://ngrok.com/docs/gateway/traffic-policy/actions/basic-auth/">Basic Auth</a> and point it at ComfyUI, usually port <code>8188</code>. Use the HTTPS forwarding address in Resolver.</li>
+    <li><b>Hosted ComfyUI</b> — Use the API base, such as <code>https://gpu.example.com/comfy</code>. Keep the path prefix. Remove trailing routes such as <code>/prompt</code> or <code>/ws</code>. A provider dashboard that requires an interactive login won’t work as the API address.</li>
+</ul>
+
+<h2 id="phone">Connect from Android</h2>
+<p>Open <b>Config → Connection → Remote</b>. Each service has its own URL and credentials.</p>
+<div class="grid cols-2">
+    <div class="feature"><b>Forge Neo</b><span>Set <b>Forge URL</b>. For Cloudflare Access, enable Cloudflare Zero Trust and enter the client ID and secret. Return to Generate and tap <b>Initialize Engine</b>. Check that your PC’s checkpoint names appear.</span></div>
+    <div class="feature"><b>ComfyUI</b><span>Set <b>ComfyUI URL</b> and choose the matching authentication method. Enter credentials after setting the URL. Tap <b>Test ComfyUI</b> to check queue access without starting a job. You can leave Forge blank.</span></div>
+</div>
+<h2 id="check">Test on mobile data</h2>
+<ol class="steps">
+    <li><b>Disconnect Wi-Fi for one test</b>Run a single small image. If it only works on Wi-Fi, check that Remote is selected and the URL points to a reachable HTTPS service.</li>
+    <li><b>Watch progress</b>For ComfyUI, a successful HTTP test with no live previews can mean the proxy needs WebSocket forwarding on <code>/ws</code>. Keep the same URL prefix for every route.</li>
+    <li><b>Verify the result</b>If the connection drops, use <b>Check Again</b> in ComfyUI to look up that job before submitting another. Check that the queue, history and image endpoints all reach the same instance.</li>
+</ol>
+<p>If the server returns a login page or denies access, check the token and policy for that specific URL. When you get home, switch to Local to use your Wi-Fi address again.</p>
+<p><a href="comfyui.html#template">Load your first ComfyUI workflow</a> · <a href="background.html">Run a batch with the screen off</a></p>
+
+</main>
+<script src="assets/js/lucide.js"></script>
+<script src="assets/js/site.js"></script>
+<script src="assets/js/docs.js"></script>
+</body>
+</html>

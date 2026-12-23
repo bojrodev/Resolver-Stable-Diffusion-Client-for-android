@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ComfyUI · Resolver Docs</title>
-<meta name="description" content="Run your own ComfyUI workflows from the phone: templates, the controls Resolver builds for them, masking, the live monitor and outputs.">
+<title>ComfyUI on Android – Import and Run Workflows | Resolver</title>
+<meta name="description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import API workflows, adjust LoRAs and monitor jobs from your phone.">
+<link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ComfyUI on Android – Import and Run Workflows | Resolver">
+<meta property="og:description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import API workflows, adjust LoRAs and monitor jobs from your phone.">
+<meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/img/favicon.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
@@ -13,10 +20,11 @@
 <main class="content">
 
 <p class="crumbs"><a href="index.html">Docs</a> / Advanced</p>
-<h1>ComfyUI</h1>
+<h1>Run ComfyUI workflows on Android</h1>
 <p class="lead">If you build workflows in ComfyUI, Resolver can run them. Load a workflow as a template and the app makes phone-sized controls for its prompts, models, sampler, size and input images.</p>
 
-<h2 id="enable">Switching it on</h2>
+<p>ComfyUI works independently of Forge and Resolver Bridge. For a hosted server, start with the <a href="remote.html">remote connection guide</a>.</p>
+<h2 id="enable">Connect your phone to ComfyUI</h2>
 <ol class="steps">
     <li><b>Choose how to connect</b><span class="muted">On Wi-Fi, <a href="getting-started.html#comfy">set up local ComfyUI</a> and check <span class="ui plain">Config → Connection → Local ports → Comfy</span> (usually 8188). For a tunnel or hosted server, use <a href="#remote">Remote mode</a>.</span></li>
     <li><b>Show the tab</b><span class="muted"><span class="ui plain">Config → Interface → Visible tabs → COMFY</span>. A <i data-lucide="workflow" style="width:16px;height:16px;vertical-align:-3px"></i> appears in the dock.</span></li>
@@ -64,7 +72,8 @@
     <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-controls.webp" alt="Controls for a workflow" loading="lazy" width="412" height="892"></div></div><figcaption>Text, sampler and size controls.</figcaption></figure>
 </div>
 
-<h2 id="run">Running it</h2>
+<h2 id="run">Run your first workflow</h2>
+<p>Start with a text-to-image workflow that already runs on your server. Export it in API format, tap <b>Load New Template</b> and change only the positive prompt. Keep the checkpoint, seed and sampler unchanged for the first test. If the template won’t open, check that you exported the API JSON rather than the editor layout.</p>
 <ul>
     <li><span class="ui">GENERATE</span> sends the workflow with your values; <i data-lucide="square" style="width:16px;height:16px;vertical-align:-3px"></i> stops it.</li>
     <li><b>LIVE MONITOR</b> shows progress and previews. If updates stop, Resolver checks the server’s job history and queue.</li>

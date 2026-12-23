@@ -35,7 +35,7 @@
 
     // ---------- shell ----------
     const main = $('main.content');
-    const pageInfo = S.pages[page] || { title: document.title };
+    const home = page === 'index';
     const nav = S.groups.map(g => `<div class="nav-group"><h4>${esc(g.name)}</h4>${g.pages.map(p => {
         const P = S.pages[p];
         return P.ready
@@ -49,6 +49,7 @@
         <button class="icon-btn menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false">${icon('menu')}</button>
         <a class="brand" href="index.html"><img src="assets/img/logo.webp" alt=""><b>RESOLVER</b><small>Docs · v${esc(S.version)}</small></a>
         <div class="spacer"></div>
+        ${home ? '<nav class="home-links" aria-label="Overview"><a href="#tour">App tour</a><a href="#next">Guides</a><a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android">GitHub</a></nav>' : ''}
         <button class="search-btn" id="searchBtn" aria-label="Search">${icon('search')}<span class="lbl">Search the docs</span><kbd>Ctrl K</kbd></button>
         <div class="accent-pick" role="group" aria-label="Accent color (as the app's model tabs)">${ACCENTS.map(([a, n, c]) => `<button data-a="${a}" style="--c:${c}" title="${n} accent" aria-label="${n} accent" aria-pressed="false"></button>`).join('')}</div>
         <button class="icon-btn" id="themeBtn" aria-label="Theme"></button>`;
@@ -74,7 +75,7 @@
     main.appendChild(pager);
     const foot = document.createElement('footer');
     foot.className = 'site-foot';
-    foot.innerHTML = `<span>Resolver v${esc(S.version)} documentation</span><span>GPLv3 License</span><a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases" target="_blank" rel="noopener">Download</a>`;
+    foot.innerHTML = `<span>Resolver v${esc(S.version)} documentation</span><a href="https://bojrodev.github.io/">Bojrodev</a><span>GPLv3 License</span><a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases" target="_blank" rel="noopener">Download</a>`;
     main.appendChild(foot);
 
     // Mobile menu.
@@ -99,7 +100,7 @@
         h.appendChild(a);
     });
     const toc = $('.toc');
-    if (heads.length > 1) {
+    if (!home && heads.length > 1) {
         toc.innerHTML = '<h4>On this page</h4>' + heads.map(h => `<a href="#${h.id}" class="${h.tagName === 'H3' ? 'sub' : ''}" data-id="${h.id}">${esc(h.firstChild.textContent.trim())}</a>`).join('');
         const links = $$('a', toc);
         const spy = () => {
@@ -112,7 +113,7 @@
         addEventListener('scroll', spy, { passive: true });
         spy();
     } else toc.remove();
-    document.title = (pageInfo.title === 'Welcome' ? 'Resolver Docs' : pageInfo.title + ' · Resolver Docs');
+
 
     // ---------- code blocks: copy ----------
     $$('.code').forEach(box => {

@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Getting Started · Resolver Docs</title>
-<meta name="description" content="Install Resolver, set up Forge on your PC, connect the app and make your first image.">
+<title>Connect Android to Stable Diffusion WebUI Forge Neo | Resolver</title>
+<meta name="description" content="Install the Resolver APK, configure Forge Neo launch flags, connect your Android phone over Wi-Fi and generate a first image.">
+<link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Connect Android to Stable Diffusion WebUI Forge Neo | Resolver">
+<meta property="og:description" content="Install the Resolver APK, configure Forge Neo launch flags, connect your Android phone over Wi-Fi and generate a first image.">
+<meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/img/favicon.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
@@ -13,8 +20,8 @@
 <main class="content">
 
 <p class="crumbs"><a href="index.html">Docs</a> / Start</p>
-<h1>Getting Started</h1>
-<p class="lead">From nothing to your first image in about ten minutes: install the app, let Forge on your PC accept the phone, connect, and generate.</p>
+<h1>Set up Forge Neo on Android with Resolver</h1>
+<p class="lead">Start Forge on your PC and connect over Wi-Fi to generate your first image. Using ComfyUI alone? <a href="comfyui.html">Follow the ComfyUI guide</a> and skip the Forge checklist.</p>
 
 <div class="card" style="margin:24px 0">
     <b>Your setup progress</b> <span class="muted" data-count-for="setup" style="font-size:14px;margin-left:6px"></span>
@@ -143,7 +150,7 @@
 </div>
 
 <h2 id="remote">Connect from anywhere (Remote mode)</h2>
-<p>Away from home, your phone can’t see your PC’s home address. A <b>tunnel</b> gives Forge a public <code>https://</code> address instead. Run one on the PC, then switch the app to <span class="ui">REMOTE</span>.</p>
+<p>First, <a href="remote.html#address">set up access controls</a>. The example commands below create public endpoints and provide no authentication on their own. A <b>tunnel</b> gives Forge a public <code>https://</code> address instead. Run one on the PC, then switch the app to <span class="ui">REMOTE</span>.</p>
 <div class="tabs" data-remember="tunnel">
     <div class="tablist"><button data-tab="ngrok">Ngrok</button><button data-tab="cf">Cloudflare Tunnel</button></div>
     <div class="tabpanel" data-tab="ngrok">
@@ -159,7 +166,7 @@
 </div>
 <ol class="steps">
     <li><b>Switch to Remote</b>In <span class="ui plain">Config → Connection</span>, tap <span class="ui">REMOTE</span>.</li>
-    <li><b>Paste the address into Forge URL</b>The whole thing, starting with <code>https://</code>. If you also use Dev Power remotely, tunnel port <code>5000</code> the same way and paste it into <b>Dev Power (Wake) URL</b>.</li>
+    <li><b>Paste the address into Forge URL</b>The whole thing, starting with <code>https://</code>. Keep Dev Power on your private network unless you have a separate <a href="dev-power.html#remote">access-controlled Wake URL</a>.</li>
     <li><b>Behind Cloudflare Access?</b>If your tunnel is protected by Cloudflare Zero Trust, turn on <b>Cloudflare Zero Trust</b> and paste your service token’s <b>Client ID</b> and <b>Client secret</b>. The app sends them with every request.</li>
 </ol>
 <div class="callout note"><i data-lucide="info"></i><div><b>Using ComfyUI remotely?</b><p>Forward its own port (usually <code>8188</code>) or use a hosted ComfyUI server. Set <b>ComfyUI URL</b> and its separate authentication, then tap <b>Test ComfyUI</b>. Forge and Dev Power are optional. <a href="comfyui.html#remote">Remote ComfyUI setup</a>.</p></div></div>

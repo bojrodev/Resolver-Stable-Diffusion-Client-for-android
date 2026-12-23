@@ -3,7 +3,7 @@
 window.SITE = {
     version: '3.5',
     groups: [
-        { name: 'Start', pages: ['index', 'getting-started'] },
+        { name: 'Start', pages: ['index', 'getting-started', 'remote', 'model-downloads'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
         { name: 'Edit', pages: ['inpaint'] },
         { name: 'Review', pages: ['queue', 'history', 'analyze'] },
@@ -12,7 +12,9 @@ window.SITE = {
         { name: 'Help', pages: ['help'] },
     ],
     pages: {
-        'index': { title: 'Welcome', icon: 'house', ready: true },
+        'remote': { title: 'Remote connections', icon: 'globe', ready: true },
+        'model-downloads': { title: 'Model downloads', icon: 'download', ready: true },
+        'index': { title: 'Overview', icon: 'house', ready: true },
         'getting-started': { title: 'Getting Started', icon: 'rocket', ready: true },
         'generate': { title: 'Generate', icon: 'zap', ready: true },
         'prompting': { title: 'Prompting', icon: 'text-cursor-input', ready: true },
@@ -39,7 +41,12 @@ window.SITE = {
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },
-        { t: 'Where to go next', p: 'index', h: 'next', k: 'learn guide pages' },
+        { t: 'Remote Forge and ComfyUI', p: 'remote', h: 'phone', k: 'mobile data HTTPS ngrok Cloudflare Access hosted GPU wifi tunnel' },
+        { t: 'Test remote generation', p: 'remote', h: 'check', k: 'login connection failed websocket preview' },
+        { t: 'Download models to your PC', p: 'model-downloads', h: 'browse', k: 'Civitai Hugging Face download LoRA checkpoint browser' },
+        { t: 'Find a missing download', p: 'model-downloads', h: 'missing', k: 'missing PC model folders' },
+        { t: 'Test screen-off generation', p: 'background', h: 'test', k: 'lock screen battery stopped progress' },
+        { t: 'Resolver guides', p: 'index', h: 'next', k: 'learn guide pages' },
         { t: 'What you need', p: 'getting-started', h: 'requirements', k: 'requirements android 10 pc gpu forge neo comfyui wifi network' },
         { t: 'Install the app', p: 'getting-started', h: 'install', k: 'install apk download github releases update over' },
         { t: 'Set up Forge on your PC', p: 'getting-started', h: 'forge', k: 'forge webui neo setup listen api cors-allow-origins webui-user.bat commandline_args flags' },

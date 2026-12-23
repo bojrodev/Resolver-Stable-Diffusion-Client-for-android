@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dev Power &amp; Remote · Resolver Docs</title>
+<title>Control Forge, ComfyUI and LM Studio with Bojro Dev Power | Resolver</title>
 <meta name="description" content="Start and stop Forge, ComfyUI and LM Studio from the phone with the Bojro Dev Power PC app, and use Resolver away from home.">
+<link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/dev-power.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Control Forge, ComfyUI and LM Studio with Bojro Dev Power | Resolver">
+<meta property="og:description" content="Start and stop Forge, ComfyUI and LM Studio from the phone with the Bojro Dev Power PC app, and use Resolver away from home.">
+<meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/dev-power.html">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/img/favicon.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
@@ -79,9 +86,9 @@
 </div>
 
 <h2 id="remote">Using Resolver away from home</h2>
-<p>At home the phone reaches the PC by its local address. Away from home it needs a <b>tunnel</b>: a public address that leads to your PC, such as <b>ngrok</b> or <b>Cloudflare Tunnel</b>. Set-up steps are in <a href="getting-started.html#remote">Getting Started → Remote mode</a>. In short:</p>
+<p>At home the phone reaches the PC by its local address. Away from home it needs a <b>tunnel</b>: a public address that leads to your PC, such as <b>ngrok</b> or <b>Cloudflare Tunnel</b>. See <a href="remote.html">remote access setup</a> before connecting.</p>
 <ol class="steps">
-    <li><b>Run a tunnel to Forge’s port</b><span class="muted">For example <code>ngrok http 7860</code>, and one to port 5000 if you use Dev Power.</span></li>
+    <li><b>Run a tunnel to Forge’s port</b><span class="muted">Protect the endpoint before use. Only configure remote Wake through a separate access-controlled tunnel. Never expose port 5000 directly.</span></li>
     <li><b>Switch to REMOTE</b><span class="muted"><span class="ui plain">Config → Connection → Connection mode → REMOTE</span>, then paste the HTTPS addresses into <b>Forge URL</b> and <b>Dev Power (Wake) URL</b>.</span></li>
     <li><b>Behind Cloudflare Access?</b><span class="muted">Turn on <b>Cloudflare Zero Trust</b> and paste a service token’s <b>Client ID</b> and <b>Client secret</b>: they’re sent with every request.</span></li>
 </ol>

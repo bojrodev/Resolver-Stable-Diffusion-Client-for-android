@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Civitai and Hugging Face Models to a PC from Android | Resolver</title>
+<meta name="description" content="Search Civitai and Hugging Face on Android and send checkpoints or LoRAs to your Forge Neo PC with Resolver Bridge.">
+<link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/model-downloads.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Download Civitai and Hugging Face Models to a PC from Android | Resolver">
+<meta property="og:description" content="Search Civitai and Hugging Face on Android and send checkpoints or LoRAs to your Forge Neo PC with Resolver Bridge.">
+<meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/model-downloads.html">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="assets/img/favicon.png">
+<script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
+<link rel="stylesheet" href="assets/css/docs.css">
+</head>
+<body data-page="model-downloads">
+<main class="content">
+
+<p class="crumbs"><a href="index.html">Resolver</a> / Guides</p>
+<h1>Download Civitai models to your PC from Android</h1>
+<p class="lead">Browse models in Resolver and send a checkpoint or LoRA straight to Forge Neo. The PC downloads the file, so you don’t need to copy several gigabytes through your phone.</p>
+<h2 id="browse">Find a model in Resolver</h2>
+<div class="split">
+    <div>
+        <ol class="steps">
+            <li><b>Enable Advanced Control</b>Open Config → Mode selector and hold the CPU icon. Under Interface, turn on <b>Show browser</b>.</li>
+            <li><b>Open the browser in the dock</b>Choose Civitai or Hugging Face. You can search public listings before connecting Resolver Bridge.</li>
+            <li><b>Check the model family</b>For example, if your checkpoint is SDXL, choose an SDXL LoRA. Check the version and file size before sending a download.</li>
+        </ol>
+        <p>For an account-restricted file, enter the provider’s read key or token under <b>Connection</b>. Accept any required terms on the model page first.</p>
+    </div>
+    <div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-browser.webp" width="412" height="892" alt="Resolver’s model browser on Android"></div></div>
+</div>
+<h2 id="save">Save the file on the Forge PC</h2>
+<p>Install <a href="resolver-bridge.html#install">Resolver Bridge</a> inside Forge Neo and <a href="resolver-bridge.html#pair">pair your phone</a> once. You can leave extension management and permanent deletion disabled.</p>
+<ol class="steps">
+    <li><b>Check the folder</b>Open Connection → Model folders. Match the destination to the model type. A LoRA belongs in the LoRA folder, separate from full checkpoints.</li>
+    <li><b>Start the download</b>Select the version and file, confirm the destination and check free space. Follow the transfer in <b>Downloads</b>. Keep Forge running until it finishes.</li>
+    <li><b>Use the model</b>Refresh the model list. Select a checkpoint in Generate or add a LoRA through <a href="loras-styles.html">+ LoRA</a>. Use any trigger words listed by the creator.</li>
+</ol>
+<h2 id="missing">If the model doesn’t appear</h2>
+<p>Check the transfer status and the destination on the PC first. If the file exists, confirm the running Forge instance uses that folder. If a public preview opens but the file download fails, check account permissions for that file. For connection errors, see <a href="resolver-bridge.html#trouble">Bridge troubleshooting</a>.</p>
+
+</main>
+<script src="assets/js/lucide.js"></script>
+<script src="assets/js/site.js"></script>
+<script src="assets/js/docs.js"></script>
+</body>
+</html>

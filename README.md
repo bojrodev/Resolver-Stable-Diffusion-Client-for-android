@@ -1,4 +1,4 @@
-# Resolver
+# Resolver · Stable Diffusion for Android
 
 [![Latest release](https://img.shields.io/github/v/release/bojrodev/Resolver-Stable-Diffusion-Client-for-android?label=Release)](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest)
 ![Android 10+](https://img.shields.io/badge/Platform-Android%2010+-green.svg)
@@ -6,7 +6,7 @@
 ![ComfyUI](https://img.shields.io/badge/Backend-ComfyUI-blue)
 [![GPLv3 license](https://img.shields.io/badge/License-GPLv3-red.svg)](LICENSE)
 
-Control Forge Neo and ComfyUI from your Android phone. Generate, queue, edit, and review images while your PC runs the models.
+[Resolver](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/) is a free, open-source Android client for Stable Diffusion WebUI Forge Neo and ComfyUI. Generate, queue, edit, and review images while your PC runs the models.
 
 [![Download APK and total downloads](https://img.shields.io/github/downloads/bojrodev/Resolver-Stable-Diffusion-Client-for-android/total?style=for-the-badge&label=Download%20APK&logo=android&color=3DDC84)](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest)
 [![Read the docs](https://img.shields.io/badge/Read%20the-Docs-FF9800?style=for-the-badge&logo=readthedocs&logoColor=white)](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/)
@@ -38,11 +38,11 @@ Install the APK from the latest release on Android 10 or newer. On your PC, star
 
 Enter your PC’s LAN address in **Config → Connection**, then initialize Forge or tap **Connect** on the ComfyUI tab. [Setup and troubleshooting](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html)
 
-**Remote ComfyUI** — In **Config → Connection → Remote**, enter your hosted server or tunnel’s HTTPS base URL, choose ComfyUI authentication, then tap **Test ComfyUI**. Works independently of Forge and Resolver Bridge. [Cloudflare Access, ngrok and hosted setup](docs/html/comfyui.html#remote)
+**Remote ComfyUI** — In **Config → Connection → Remote**, enter your hosted server or tunnel’s HTTPS base URL, choose ComfyUI authentication, then tap **Test ComfyUI**. Works independently of Forge and Resolver Bridge. [Cloudflare Access, ngrok and hosted setup](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/remote.html)
 
 ## Resolver Bridge · optional for Forge Neo
 
-Browse Civitai and Hugging Face in **Config → Advanced Control → Interface → Show browser**. Pair your PC to download and manage models. You can also grant permission to manage Forge extensions and restart Forge.
+[Browse Civitai and Hugging Face](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/model-downloads.html) in **Config → Advanced Control → Interface → Show browser**. Pair your PC to download and manage models. You can also grant permission to manage Forge extensions and restart Forge.
 
 1. Stop Forge and [download Resolver Bridge](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest/download/resolver-bridge.zip) from the latest release. Extract the ZIP into Forge’s `extensions` folder and restart Forge.
 2. On the PC, open **Resolver Bridge → Pair a phone**. In Resolver 3.3+, enable **Advanced Control** and open **Connection → Scan QR**.
@@ -54,7 +54,7 @@ Browse Civitai and Hugging Face in **Config → Advanced Control → Interface �
 - **Generate and queue** with SDXL, Anima, Qwen/Z-Image, Flux, or Krea on Forge Neo. Import ComfyUI API workflows and adjust their inputs on your phone.
 - **Build prompts** with LoRAs, variants, styles, and wildcards. Lock wildcard picks for reuse or import wildcard packs from Civitai.
 - **Edit and reuse images** with inpainting, img2img, and upscaling. Browse History, copy generation settings with Analyze → Use In, and back up your setup.
-- **Keep jobs running in the background** with live previews and Android progress notifications. Enable Background Mode for screen-off use.
+- **[Keep jobs running in the background](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/background.html)** with live previews and Android progress notifications. Enable Background Mode for screen-off use.
 - **Choose Simple or Advanced Control.** Manage ADetailer, ControlNet, and Forge Couple by model family. Install the optional [Bojro Dev Power](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest) Windows companion with `BojroDevPower-v7-Setup.exe` to control Forge, ComfyUI and LM Studio. [Set the Wake port](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/dev-power.html) under **Config → Connection**.
 
 ## Magic Prompt and PromptMaster v3

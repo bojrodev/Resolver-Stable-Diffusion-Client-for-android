@@ -3,56 +3,82 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Resolver Docs</title>
-<meta name="description" content="The complete guide to Resolver, the Android app for Stable Diffusion with Forge and ComfyUI.">
+<title>Resolver – Stable Diffusion Android Client for Forge Neo &amp; ComfyUI</title>
+<meta name="description" content="Control Forge Neo and ComfyUI from Android. Queue Stable Diffusion images, edit masks and manage models on your PC. Get the free Resolver APK and setup guides.">
+<link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Resolver – Stable Diffusion Android Client for Forge Neo &amp; ComfyUI">
+<meta property="og:description" content="Control Forge Neo and ComfyUI from Android. Queue Stable Diffusion images, edit masks and manage models on your PC. Get the free Resolver APK and setup guides.">
+<meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Resolver",
+  "url": "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/",
+  "description": "Control Forge Neo and ComfyUI from Android. Queue Stable Diffusion images, edit masks and manage models on your PC. Get the free Resolver APK and setup guides.",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Android 10 or later",
+  "softwareRequirements": "A Forge Neo or ComfyUI server",
+  "installUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest",
+  "isAccessibleForFree": true,
+  "image": "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp",
+  "screenshot": "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/shots/gen-sdxl.webp",
+  "sameAs": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android",
+  "author": {
+    "@type": "Person",
+    "name": "Bojrodev",
+    "url": "https://bojrodev.github.io/"
+  },
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
 <link rel="icon" href="assets/img/favicon.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
+<link rel="stylesheet" href="assets/css/home.css">
 </head>
 <body data-page="index">
 <main class="content">
 
-<section class="hero">
+<section class="intro">
     <div>
-        <p class="eyebrow">Resolver v3.5 · Documentation</p>
-        <h1>Learn <span class="wm">RESOLVER</span>,<br>feature by feature.</h1>
-        <p class="lead">Resolver turns your Android phone into a full remote control for Stable Diffusion running on your PC, through <b>Forge</b> or <b>ComfyUI</b>. These docs walk you through every tab, button and setting, with screenshots from the app.</p>
+        <p class="eyebrow">Resolver · Free and open source</p>
+        <h1>Stable Diffusion<br><em>on Android</em></h1>
+        <p class="lead">Control Forge Neo and ComfyUI from your phone. Write prompts, edit masks and queue images while your PC or hosted server runs the models.</p>
         <div class="btn-row">
-            <a class="btn primary" href="getting-started.html"><i data-lucide="rocket"></i>Get started</a>
-            <a class="btn" href="#tour"><i data-lucide="smartphone"></i>Take the tour</a>
+            <a class="btn primary" href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest"><i data-lucide="download"></i>Get the APK</a>
+            <a class="btn" href="getting-started.html"><i data-lucide="book-open"></i>Setup guide</a>
         </div>
-        <div class="stats">
-            <div><b>5</b><span>model tabs</span></div>
-            <div><b>8</b><span>app tabs</span></div>
-            <div><b>14</b><span>Config sections</span></div>
-            <div><b>114</b><span>Config entries</span></div>
-        </div>
+        <p class="fine">Android 10+ · Download from GitHub · <a href="#tour">Try the tour</a></p>
     </div>
-    <div class="phone"><div class="screen"><img class="zoomable" src="assets/img/shots/gen-sdxl.webp" alt="Resolver's Generate tab on SDXL" width="412" height="892"></div></div>
+    <div class="devices">
+        <div class="phone rear"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-controls.webp" alt="ComfyUI checkpoint and LoRA controls in Resolver" width="412" height="892"></div></div>
+        <div class="phone front"><div class="screen"><img class="zoomable" fetchpriority="high" src="assets/img/shots/gen-sdxl.webp" alt="Forge Neo SDXL checkpoint and prompt in Resolver" width="412" height="892"></div></div>
+    </div>
 </section>
 
-<h2 id="whats-new">What’s new in 3.5</h2>
-<ul>
-    <li><a href="magic-prompt.html#setup">Magic Prompt</a> checks the local server when you open it. Prompt and Describe share the connection indicator.</li>
-    <li><a href="comfyui.html#remote">ComfyUI</a> can check an interrupted job again without submitting another generation.</li>
-    <li><a href="config.html">Advanced Control</a> fits smaller screens and reduces animation work.</li>
-    <li><a href="dev-power.html#pc-app">Bojro Dev Power</a> has a Windows installer, a dashboard icon and LM Studio API controls.</li>
-</ul>
-<p>Install the full Android APK over your current app. <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest">Latest APK and release notes</a></p>
+<nav class="paths" aria-label="Quick starts">
+    <a href="getting-started.html#forge"><b>Set up Forge Neo <i data-lucide="arrow-up-right"></i></b><span>Connect over Wi-Fi and generate your first image.</span></a>
+    <a href="comfyui.html"><b>Run a ComfyUI workflow <i data-lucide="arrow-up-right"></i></b><span>Import an API workflow and adjust its inputs on your phone.</span></a>
+    <a href="remote.html"><b>Connect away from home <i data-lucide="arrow-up-right"></i></b><span>Use Cloudflare, ngrok or a hosted GPU server.</span></a>
+</nav>
 
 <h2 id="what">What is Resolver?</h2>
-<p>Image generation needs a strong graphics card, so it runs on your PC. Resolver is the part you hold in your hand: you write prompts, choose models and settings, and watch images arrive on your phone. Your PC does the work; the app sends it the job and brings back the result.</p>
-<div class="grid cols-3">
-    <div class="feature"><span class="ic"><i data-lucide="smartphone"></i></span><b>On your phone</b><span>Resolver (this app): prompts, settings, your history, and everything you see.</span></div>
-    <div class="feature"><span class="ic"><i data-lucide="wifi"></i></span><b>Over your network</b><span>At home over Wi-Fi, or from anywhere through a tunnel (Remote mode).</span></div>
-    <div class="feature"><span class="ic"><i data-lucide="monitor"></i></span><b>On your PC</b><span>Forge (or ComfyUI) generates the images on your graphics card.</span></div>
-</div>
+<p>Resolver is an Android client for Stable Diffusion. Choose a checkpoint on your PC, send a prompt from your phone and review the result in History. Use <a href="background.html">Background Mode</a> to follow a batch with the screen locked.</p>
+<p>With the optional <a href="resolver-bridge.html">Resolver Bridge extension</a>, you can <a href="model-downloads.html">download Civitai and Hugging Face models to your Forge PC</a>. For local prompt writing, try <a href="https://huggingface.co/bojrodev/BojroPromptMaster_uncensored_v3-8B">Bojro PromptMaster v3</a> with <a href="magic-prompt.html#setup">Magic Prompt</a>.</p>
 
 <h2 id="tour">Tour of the app</h2>
-<p>The app has a dock at the bottom, as on the phone. <b>Tap the icons below the phone</b> to see each tab. On Generate, try the model buttons too: each model tab has its own color, and so do these docs (also from the dots at the top).</p>
+<p>The app has a dock at the bottom, as on the phone. <b>Tap the icons below the phone</b> to see each tab. On Generate, try the model buttons to switch between the five color themes.</p>
 <div class="tour" data-widget="tour">
     <div>
-        <div class="phone"><div class="screen"><img class="zoomable" src="assets/img/shots/gen-sdxl.webp" alt="" width="412" height="892"></div></div>
+        <div class="phone"><div class="screen"><img class="zoomable" loading="lazy" src="assets/img/shots/gen-sdxl.webp" alt="Resolver app tour" width="412" height="892"></div></div>
         <div class="tour-dock" role="group" aria-label="App tabs"></div>
     </div>
     <div class="tour-info" aria-live="polite"></div>
@@ -75,7 +101,17 @@
     <div class="feature"><span class="ic"><i data-lucide="power"></i></span><b>Dev Power</b><span>Start or stop Forge, ComfyUI and LM Studio from your phone.</span></div>
 </div>
 
-<h2 id="next">Where to go next</h2>
+<h2 id="whats-new">What’s new in 3.5</h2>
+<ul>
+    <li><a href="magic-prompt.html#setup">Magic Prompt</a> checks the local server when you open it. Prompt and Describe share the connection indicator.</li>
+    <li><a href="comfyui.html#remote">ComfyUI</a> can check an interrupted job again without submitting another generation.</li>
+    <li><a href="config.html">Advanced Control</a> fits smaller screens and reduces animation work.</li>
+    <li><a href="dev-power.html#pc-app">Bojro Dev Power</a> has a Windows installer, a dashboard icon and LM Studio API controls.</li>
+</ul>
+<p>Already on 3.5? Choose <b>Check for updates</b> in Resolver for the 3.5.1 Dev Power fixes. On older versions, install the latest APK over your existing app. <a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest">Latest APK and release notes</a></p>
+
+<h2 id="next">Resolver guides</h2>
+<p><a href="remote.html">Remote connections</a> · <a href="model-downloads.html">Model downloads</a> · <a href="resolver-bridge.html">Resolver Bridge</a></p>
 <div class="grid cols-2">
     <a class="feature" href="getting-started.html"><span class="ic"><i data-lucide="rocket"></i></span><b>Getting Started →</b><span>Install the app, set up Forge on your PC, connect, and make your first image.</span></a>
     <a class="feature" href="generate.html"><span class="ic"><i data-lucide="zap"></i></span><b>Generate →</b><span>Every part of the main tab: model tabs, checkpoints, settings, Hi-Res Fix and the generate buttons.</span></a>
