@@ -82,6 +82,23 @@ const COMFY = {
     '10': { class_type: 'LoraLoader', _meta: { title: 'Load LoRA' }, inputs: { lora_name: 'detailTweaker_xl.safetensors', strength_model: 0.8, strength_clip: 0.8, model: ['4', 0], clip: ['4', 1] } },
 };
 
+// Simulate the local socket in the isolated screenshot profile. Use the app's
+// connection and import paths so that template actions and node groups render.
+const comfyTab = `
+  document.getElementById('dock-comfy').classList.remove('hidden');
+  connectionConfig.portComfy = connectionConfig.portWebUI;
+  ComfyRemote.socket = async (session, url, opened) => { opened(); return true; };
+  ${tab('comfy')}
+  await connectToComfy();
+  ${wait(550)}
+  if (!comfyConnection?.ready) throw Error('ComfyUI fixture failed to connect');
+`;
+const comfyLoaded = comfyTab + `
+  await loadWorkflowFile({ target: { files: [new File([${JSON.stringify(JSON.stringify(COMFY))}], 'Portrait_SDXL.json')] } });
+  ${wait(450)}
+  window.scrollTo(0, 0);
+`;
+
 export const SHOTS = [
     // ---- not connected ----
     { name: 'tab-inpaint', setup: tab('inp') },
@@ -94,7 +111,6 @@ export const SHOTS = [
     { name: 'mode-simple', wait: 900, setup: tab('cfg') + cfgClosed + 'AdvControl.open();' },
     { name: 'mode-charging', wait: 600, setup: tab('cfg') + cfgClosed + "AdvControl.open(); document.getElementById('acBoard').classList.add('charging'); document.getElementById('acCpuFill').style.width = '60%'; document.getElementById('acCpuHint').textContent = 'CHARGING...';" },
     { name: 'mode-active', wait: 900, setup: tab('cfg') + adv + cfgClosed + 'AdvControl.open();' },
-    { name: 'tab-comfy', setup: `document.getElementById('dock-comfy').classList.remove('hidden'); ${tab('comfy')}` },
     { name: 'cfg-bridge', setup: adv + cfgOpen('cfg-connection') + `document.getElementById('cfgBridgeAdvanced').scrollIntoView({block: 'start'}); window.scrollBy(0, -18);` },
     // Open the PC pane directly without fetching live marketplace results.
     { name: 'tab-browser', setup: adv + on('cfgShowCivitaiSwitch') + `CivitaiTab.opened = () => CivitaiTab.setPane('pc'); ${tab('civ')}` },
@@ -182,8 +198,9 @@ export const SHOTS = [
     { name: 'wc-import', online: true, wait: 900, setup: mode('xl') + 'Wildcards.open(); WcImport.open();' + wait(600) },
     { name: 'mp-prompt', online: true, wait: 900, setup: mode('xl') + "openLlmModal('xl');" + wait(900) + setPrompt('llmInput', 'a futuristic city with flying cars') + "{ const m = document.getElementById('appConfirmModal'); if (m && !m.classList.contains('hidden')) document.getElementById('appConfirmOkBtn').click(); }" + wait(300) + LINK_LLM + "const P = (window.Capacitor = window.Capacitor || { Plugins: {} }).Plugins; const had = 'CapacitorHttp' in P; if (!had) P.CapacitorHttp = {};" + 'generateLlmPrompt();' + wait(2500) + "if (!had) delete P.CapacitorHttp; return 'models ' + document.getElementById('llmModelSelect').options.length + ' alert ' + !document.getElementById('appConfirmModal').classList.contains('hidden') + ' out ' + document.getElementById('llmOutput').value.slice(0, 30);" },
     { name: 'mp-describe', online: true, keep: true, wait: 1000, setup: "Describe.setTab('describe');" + wait(300) + 'if (Describe.useLast) Describe.useLast();' + wait(900) },
-    { name: 'tab-comfy-loaded', online: true, wait: 900, setup: "document.getElementById('dock-comfy').classList.remove('hidden');" + tab('comfy') + 'comfyLoadedWorkflow = ' + JSON.stringify(COMFY) + "; document.getElementById('comfyLoadedFileName').innerText = 'PORTRAIT_SDXL.JSON'; buildComfyUI(comfyLoadedWorkflow);" + wait(600) + 'window.scrollTo(0, 0);' },
-    { name: 'tab-comfy-controls', online: true, keep: true, wait: 700, setup: top('#comfy-dynamic-controls') + 'window.scrollBy(0, -10);' },
+    { name: 'tab-comfy', online: true, setup: comfyTab },
+    { name: 'tab-comfy-loaded', online: true, setup: comfyLoaded },
+    { name: 'tab-comfy-controls', online: true, setup: comfyLoaded + top('#comfy-dynamic-controls') },
     { name: 'power-row', online: true, setup: mode('xl'), clip: '#devPowerSection', pad: 10 },
     { name: 'power-pwk', online: true, wait: 500, setup: mode('xl') + "document.getElementById('pwkModal').classList.remove('hidden');" },
     { name: 'power-info', online: true, wait: 500, setup: mode('xl') + "document.getElementById('powerInfoModal').classList.remove('hidden');" },

@@ -42,6 +42,14 @@ html[data-accent="qwen"]  { --accent: #ff007f; --accent-2: #ff4081; --accent-rgb
 html[data-accent="flux"]  { --accent: #00e5ff; --accent-2: #2979ff; --accent-rgb: 0, 229, 255; --on-accent: #00141a; }
 html[data-accent="krea"]  { --accent: #b026ff; --accent-2: #d500f9; --accent-rgb: 176, 38, 255; --on-accent: #fff; }
 
+/* ComfyUI keeps its own palette, just like the app. */
+html[data-accent="comfy"], .tour-comfy {
+    --accent: #ffe536; --accent-2: #ffca05; --accent-rgb: 255, 229, 54; --on-accent: #101621;
+}
+html[data-accent="comfy"] {
+    --bg: #070b14; --bg-2: #080d17; --panel: #111927; --panel-2: #212d42;
+    --input: #080d17; --border: #2b384c; --border-2: #425675; --muted: #a7b6ce; --faint: #8798b3;
+}
 html[data-theme="light"] {
     --bg: #f2f2f7; --bg-2: #e9e9f0; --panel: #fff; --panel-2: #f4f4f8; --input: #e9e9ee;
     --text: #1c1c1e; --muted: #5f5f68; --faint: #9a9aa3; --border: #dcdce3; --border-2: #c4c4cc;
@@ -56,6 +64,15 @@ html[data-theme="light"] {
         --ok: #00873e; --warn: #b26a00; --info: #0277bd;
         --shadow: 0 8px 24px rgba(20, 20, 40, .10);
         color-scheme: light;
+    }
+}
+
+html[data-accent="comfy"][data-theme="light"], html[data-theme="light"] .tour-comfy {
+    --accent: #795b00; --accent-2: #8e6d00; --accent-rgb: 121, 91, 0; --on-accent: #fff;
+}
+@media (prefers-color-scheme: light) {
+    html[data-accent="comfy"]:not([data-theme="dark"]), html:not([data-theme="dark"]) .tour-comfy {
+        --accent: #795b00; --accent-2: #8e6d00; --accent-rgb: 121, 91, 0; --on-accent: #fff;
     }
 }
 
@@ -576,6 +593,13 @@ a.adv-tag:hover { background: rgba(var(--accent-rgb), .16); text-decoration: non
 .lightbox { position: fixed; inset: 0; z-index: 120; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(0, 0, 0, .86); cursor: zoom-out; }
 .lightbox.open { display: flex; }
 .lightbox img { max-height: 92vh; max-width: 92vw; border-radius: 18px; box-shadow: var(--shadow); }
+
+.comfy-intro { padding-top: 24px; }
+.comfy-intro h1 span { color: var(--accent); }
+.comfy-intro .eyebrow { display: flex; align-items: center; gap: 8px; }
+.comfy-intro .eyebrow svg { width: 17px; height: 17px; fill: currentColor; }
+body[data-page="comfyui"] .phone::before { display: none; }
+.tour-comfy .tour-dock button[aria-pressed="true"] { background: #ffe536; color: #101621; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1240px) {

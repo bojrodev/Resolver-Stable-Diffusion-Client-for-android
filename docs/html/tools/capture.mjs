@@ -71,6 +71,9 @@ async function load() {
     await cmd('Emulation.setDeviceMetricsOverride', { width: VIEWPORT.width, height: VIEWPORT.height, deviceScaleFactor: VIEWPORT.scale, mobile: true });
     await cmd('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await cmd('Page.enable');
+    // Live notices can cover the entire phone, including between shots.
+    await cmd('Network.enable');
+    await cmd('Network.setBlockedURLs', { urls: ['*/ntc.json*'] });
     await cmd('Page.navigate', { url: pathToFileURL(appIndex).href });
     await sleep(5000);
 }

@@ -21,6 +21,8 @@ node docs/html/tools/capture.mjs "prep-images|^history$"   # a pattern: several 
   Queue and Analyze have content; and answers as a small LLM server for Magic Prompt.
 - Config shows `http://192.168.1.20` / `7860` instead of the pretend server's address (on screen only).
 
+- Use `node docs/html/tools/capture.mjs tab-comfy` to refresh the ComfyUI shots. The capture simulates a socket connection and loads a sample portrait workflow through the app's file loader. It blocks live notices so they cannot cover the controls.
+
 ## The docs' own copies of app code
 
 `../assets/js/promptpaint.js` (prompt colors) and `../assets/js/wcengine.js` (the wildcard engine) are copied unchanged

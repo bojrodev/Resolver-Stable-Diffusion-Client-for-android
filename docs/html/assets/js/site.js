@@ -168,7 +168,7 @@ window.SITE = {
         // ComfyUI
         { t: 'Remote ComfyUI', p: 'comfyui', h: 'remote', k: 'hosted ngrok cloudflare tunnel authentication websocket bearer api key' },
         { t: 'Switching on ComfyUI', p: 'comfyui', h: 'enable', k: 'comfyui comfy connect port 8188 visible tabs' },
-        { t: 'ComfyUI templates (workflows)', p: 'comfyui', h: 'template', k: 'template workflow api format export load saved json standard editor import starter' },
+        { t: 'Import and save ComfyUI workflows', p: 'comfyui', h: 'template', k: 'template workflow api format export load saved json standard editor import starter save as copy draft' },
         { t: 'ComfyUI controls', p: 'comfyui', h: 'controls', k: 'ksampler clip text encode load image mask power lora loader extra nodes' },
         { t: 'Running a ComfyUI workflow', p: 'comfyui', h: 'run', k: 'live monitor finished outputs save check again partial download cached images recovery' },
         // Dev Power

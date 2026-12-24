@@ -38,6 +38,9 @@ jobs:
           rm -rf _site/tools
           touch _site/.nojekyll
 
+      - name: Check public URLs and build the plain-text sitemap
+        run: python3 docs/html/tools/sitemap.py _site
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

@@ -10,7 +10,7 @@
 <meta property="og:title" content="Resolver – Stable Diffusion Android Client for Forge Neo &amp; ComfyUI">
 <meta property="og:description" content="Control Forge Neo and ComfyUI from Android. Queue Stable Diffusion images, edit masks and manage models on your PC. Get the free Resolver APK and setup guides.">
 <meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/">
-<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/resolver.png">
 <meta name="twitter:card" content="summary">
 <script type="application/ld+json">
 {
@@ -24,8 +24,11 @@
   "softwareRequirements": "A Forge Neo or ComfyUI server",
   "installUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest",
   "isAccessibleForFree": true,
-  "image": "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp",
-  "screenshot": "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/shots/gen-sdxl.webp",
+  "image": "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/resolver.png",
+  "screenshot": [
+    "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/shots/tab-comfy-loaded.webp",
+    "https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/shots/gen-sdxl.webp"
+  ],
   "sameAs": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android",
   "author": {
     "@type": "Person",
@@ -39,7 +42,7 @@
   }
 }
 </script>
-<link rel="icon" href="assets/img/favicon.png">
+<link rel="icon" type="image/png" sizes="512x512" href="assets/img/resolver.png">
 <script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
 <link rel="stylesheet" href="assets/css/home.css">
@@ -51,7 +54,7 @@
     <div>
         <p class="eyebrow">Resolver · Free and open source</p>
         <h1>Stable Diffusion<br><em>on Android</em></h1>
-        <p class="lead">Control Forge Neo and ComfyUI from your phone. Write prompts, edit masks and queue images while your PC or hosted server runs the models.</p>
+        <p class="lead">Resolver is a free Android client for Forge Neo and ComfyUI. Edit workflows, paint masks and queue images on your phone. Your PC or cloud GPU runs the models.</p>
         <div class="btn-row">
             <a class="btn primary" href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest"><i data-lucide="download"></i>Get the APK</a>
             <a class="btn" href="getting-started.html"><i data-lucide="book-open"></i>Setup guide</a>
@@ -59,14 +62,14 @@
         <p class="fine">Android 10+ · <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android">Add to Obtainium</a> · <a href="#tour">Try the tour</a></p>
     </div>
     <div class="devices">
-        <div class="phone rear"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-controls.webp" alt="ComfyUI checkpoint and LoRA controls in Resolver" width="412" height="892"></div></div>
-        <div class="phone front"><div class="screen"><img class="zoomable" fetchpriority="high" src="assets/img/shots/gen-sdxl.webp" alt="Forge Neo SDXL checkpoint and prompt in Resolver" width="412" height="892"></div></div>
+        <div class="phone rear"><div class="screen"><img class="zoomable" src="assets/img/shots/gen-sdxl.webp" alt="Forge Neo SDXL checkpoint and prompt in Resolver" width="412" height="892"></div></div>
+        <div class="phone front"><div class="screen"><img class="zoomable" fetchpriority="high" src="assets/img/shots/tab-comfy-loaded.webp" alt="Connected ComfyUI workflow with Save, Save As and node search in Resolver" width="412" height="892"></div></div>
     </div>
 </section>
 
 <nav class="paths" aria-label="Quick starts">
     <a href="getting-started.html#forge"><b>Set up Forge Neo <i data-lucide="arrow-up-right"></i></b><span>Connect over Wi-Fi and generate your first image.</span></a>
-    <a href="comfyui.html"><b>Run a ComfyUI workflow <i data-lucide="arrow-up-right"></i></b><span>Import a workflow and adjust its inputs on your phone.</span></a>
+    <a href="comfyui.html"><b>ComfyUI on Android <i data-lucide="arrow-up-right"></i></b><span>Import JSON, edit nodes and save workflow variations.</span></a>
     <a href="remote.html"><b>Connect away from home <i data-lucide="arrow-up-right"></i></b><span>Use Cloudflare, ngrok or a hosted GPU server.</span></a>
 </nav>
 

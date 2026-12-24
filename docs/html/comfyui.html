@@ -1,30 +1,40 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="comfy">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ComfyUI on Android – Import and Run Workflows | Resolver</title>
-<meta name="description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import standard and API workflows, adjust LoRAs and monitor jobs from your phone.">
+<title>ComfyUI Android App – Run and Edit Workflows with Resolver</title>
+<meta name="description" content="Connect the free Resolver Android app to ComfyUI on your PC or cloud GPU. Import workflow JSON, edit nodes, save copies and track generation on your phone.">
 <link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html">
 <meta property="og:type" content="website">
-<meta property="og:title" content="ComfyUI on Android – Import and Run Workflows | Resolver">
-<meta property="og:description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import standard and API workflows, adjust LoRAs and monitor jobs from your phone.">
+<meta property="og:title" content="ComfyUI Android App – Run and Edit Workflows with Resolver">
+<meta property="og:description" content="Connect the free Resolver Android app to ComfyUI on your PC or cloud GPU. Import workflow JSON, edit nodes, save copies and track generation on your phone.">
 <meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html">
-<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
+<meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/resolver.png">
 <meta name="twitter:card" content="summary">
-<link rel="icon" href="assets/img/favicon.png">
-<script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
+<link rel="icon" type="image/png" sizes="512x512" href="assets/img/resolver.png">
+<script>try{var t=localStorage.getItem('rdocs-theme'),a=localStorage.getItem('rdocs-comfy-accent');if(t&&t!=='system')document.documentElement.dataset.theme=t;if(a)document.documentElement.dataset.accent=a;}catch(e){}</script>
 <link rel="stylesheet" href="assets/css/docs.css">
 </head>
 <body data-page="comfyui">
 <main class="content">
 
-<p class="crumbs"><a href="index.html">Docs</a> / Advanced</p>
-<h1>Run ComfyUI workflows on Android</h1>
-<p class="lead">If you build workflows in ComfyUI, Resolver can run them. Load a workflow as a template and the app makes phone-sized controls for its prompts, models, sampler, size and input images.</p>
-
-<p>ComfyUI works independently of Forge and Resolver Bridge. For a hosted server, start with the <a href="remote.html">remote connection guide</a>.</p>
+<p class="crumbs"><a href="./">Docs</a> / Advanced</p>
+<section class="hero comfy-intro">
+    <div>
+        <p class="eyebrow"><i data-lucide="zap"></i> Resolver for Android</p>
+        <h1>Run <span>ComfyUI</span> workflows on Android</h1>
+        <p class="lead">Edit nodes, paint masks and follow each sampling step from your phone. ComfyUI runs on your PC or cloud GPU.</p>
+        <div class="btn-row">
+            <a class="btn primary" href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest"><i data-lucide="download"></i>Get the APK</a>
+            <a class="btn" href="#enable">Connect</a>
+        </div>
+        <p><a href="#template">Import JSON</a> · <a href="#controls">Edit nodes</a> · <a href="#run">Run a job</a></p>
+    </div>
+    <div class="phone sm"><div class="screen"><img class="zoomable" fetchpriority="high" src="assets/img/shots/tab-comfy.webp" alt="ComfyUI connected with buttons to import JSON, pick a starter workflow or load a saved template" width="412" height="892"></div></div>
+</section>
 <h2 id="enable">Connect your phone to ComfyUI</h2>
+<p>Install Resolver on Android and start ComfyUI on your server. You can use ComfyUI without Forge or Resolver Bridge.</p>
 <ol class="steps">
     <li><b>Choose how to connect</b><span class="muted">On Wi-Fi, <a href="getting-started.html#comfy">set up local ComfyUI</a> and check <span class="ui plain">Config → Connection → Local ports → Comfy</span> (usually 8188). For a tunnel or hosted server, use <a href="#remote">Remote mode</a>.</span></li>
     <li><b>Show the tab</b><span class="muted"><span class="ui plain">Config → Interface → Visible tabs → COMFY</span>. A <i data-lucide="workflow" style="width:16px;height:16px;vertical-align:-3px"></i> appears in the dock.</span></li>
@@ -41,7 +51,7 @@
 <p>Tap <b>TEST COMFYUI</b> to check queue access without generating an image. The yellow bolt lights up when ComfyUI connects. With HTTP alone, Resolver checks the submitted job’s history and downloads the finished images. Forward WebSocket upgrades on <code>/ws</code> for step counts and previews. Use the same backend for the queue, history, uploads and results.</p>
 <p>Protect the endpoint before sharing it with your phone. A tunnel address alone gives no access control. ComfyUI credentials stay on the device, outside backups. Changing the URL or authentication method clears them.</p>
 
-<h2 id="template">Templates: your workflows</h2>
+<h2 id="template">Import and save ComfyUI workflows</h2>
 <div class="split">
     <div>
         <p>Copy a standard ComfyUI workflow <code>.json</code> or an API export to your phone and tap <b>Import Workflow · JSON</b>. Connect first for custom nodes so Resolver can look up their inputs. Check the selected models and upload any required images before running.</p>
@@ -55,10 +65,10 @@
             <dl class="opt"><dt><i data-lucide="settings-2" style="width:16px;height:16px;vertical-align:-3px"></i></dt><dd>Opens Config.</dd></dl>
         </div>
     </div>
-    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-loaded.webp" alt="ComfyUI tab with a template" loading="lazy" width="412" height="892"></div></div><figcaption>A template loaded.</figcaption></figure>
+    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-loaded.webp" alt="Active portrait workflow with Save and Save As buttons" loading="lazy" width="412" height="892"></div></div><figcaption>Use Save As to keep the original.</figcaption></figure>
 </div>
 
-<h2 id="controls">The controls it builds</h2>
+<h2 id="controls">Edit nodes, prompts and masks</h2>
 <div class="split flip">
     <div>
         <p>Search by title, type, input name or exact node ID such as <code>#4:9</code>. Tap a linked input to jump to the node that supplies its value. Each section remembers whether you left it open.</p>
@@ -71,7 +81,7 @@
             <dl class="opt"><dt>Custom nodes</dt><dd>Connect for server-provided choices and numeric limits. Unsupported structured values stay read-only so edits preserve the graph.</dd></dl>
         </div>
     </div>
-    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-controls.webp" alt="Controls for a workflow" loading="lazy" width="412" height="892"></div></div><figcaption>Text, sampler and size controls.</figcaption></figure>
+    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-controls.webp" alt="Node search above the positive and negative CLIP text inputs" loading="lazy" width="412" height="892"></div></div><figcaption>Search by node name, ID or input.</figcaption></figure>
 </div>
 
 <h2 id="run">Run your first workflow</h2>

@@ -11,14 +11,15 @@
     };
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const icon = (n, cls = '') => `<i data-lucide="${n}"${cls ? ` class="${cls}"` : ''}></i>`;
-    const href = p => (p === 'index' ? 'index.html' : p + '.html');
+    const href = p => (p === 'index' ? './' : p + '.html');
     const drawIcons = () => { if (window.lucide) lucide.createIcons({ attrs: { 'stroke-width': 2 } }); };
 
     // ---------- accent (one per model, as the app) ----------
     const ACCENTS = [['xl', 'SDXL', '#ff9800'], ['anima', 'Anima', '#00c853'], ['qwen', 'Qwen', '#ff007f'], ['flux', 'Flux', '#00e5ff'], ['krea', 'Krea', '#b026ff']];
+    if (page === 'comfyui') ACCENTS.push(['comfy', 'ComfyUI', '#ffe536']);
     function setAccent(a) {
         document.documentElement.dataset.accent = a;
-        store.set('accent', a);
+        store.set(page === 'comfyui' ? 'comfy-accent' : 'accent', a);
         $$('.accent-pick button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a === a)));
         document.dispatchEvent(new CustomEvent('accent', { detail: a }));
     }
@@ -47,7 +48,7 @@
     top.className = 'topbar';
     top.innerHTML = `
         <button class="icon-btn menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false">${icon('menu')}</button>
-        <a class="brand" href="index.html"><img src="assets/img/logo.webp" alt=""><b>RESOLVER</b><small>Docs · v${esc(S.version)}</small></a>
+        <a class="brand" href="./"><img src="assets/img/resolver.png" width="32" height="32" alt=""><b>RESOLVER</b><small>Docs · v${esc(S.version)}</small></a>
         <div class="spacer"></div>
         ${home ? '<nav class="home-links" aria-label="Overview"><a href="#tour">App tour</a><a href="#next">Guides</a><a href="https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android">GitHub</a></nav>' : ''}
         <button class="search-btn" id="searchBtn" aria-label="Search">${icon('search')}<span class="lbl">Search the docs</span><kbd>Ctrl K</kbd></button>
@@ -88,7 +89,7 @@
     $$('.accent-pick button').forEach(b => b.onclick = () => setAccent(b.dataset.a));
     $('#themeBtn').onclick = () => setTheme(THEMES[(THEMES.indexOf(store.get('theme', 'system')) + 1) % THEMES.length]);
     setTheme(store.get('theme', 'system'));
-    setAccent(store.get('accent', 'xl'));
+    setAccent(page === 'comfyui' ? store.get('comfy-accent', 'comfy') : store.get('accent', 'xl'));
 
     // ---------- headings: ids, anchors, table of contents ----------
     const slug = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -253,7 +254,7 @@
             que: { icon: 'layers', name: 'Queue', shot: 'tab-queue', text: 'Line up many jobs and run them in one go. Each card shows its mode, model and settings; the running one shows its progress.', link: 'queue' },
             gal: { icon: 'image', name: 'History', shot: 'tab-history', text: 'Every image you make, with search, favourites, date sections, multi-select, sharing and comparing.', link: 'history' },
             ana: { icon: 'scan-line', name: 'Analyze', shot: 'tab-analyze', text: "Open any image to read how it was made (prompt, seed, model, LoRAs) and send those settings straight back to Generate.", link: 'analyze' },
-            comfy: { icon: 'workflow', name: 'ComfyUI', shot: 'tab-comfy', text: 'Run your own ComfyUI workflows. Resolver builds controls for the workflow’s inputs. Hidden until you switch it on in Config.', link: 'comfyui' },
+            comfy: { icon: 'workflow', name: 'ComfyUI', shot: 'tab-comfy-loaded', text: 'Open a workflow from ComfyUI or pick a starter. Edit prompts and nodes, then use Save As to keep a variation. Enable Comfy in Config → Interface → Visible tabs.', link: 'comfyui' },
             civ: { icon: 'compass', name: 'Browser', shot: 'tab-browser', text: 'Search Civitai and Hugging Face. Pair with Resolver Bridge for downloads and files on the PC. Turn on Show browser under Interface in Advanced Control.', link: 'resolver-bridge' },
             cfg: { icon: 'settings', name: 'Config', shot: 'tab-config', text: 'Config starts in Simple mode with connection basics, dock style, visible tabs, System Settings and Contributors. The Mode selector at the top switches on Advanced Control for the rest. Search with the icon beside it.', link: 'config' },
         };
@@ -261,13 +262,19 @@
         const img = $('.screen img', el), dock = $('.tour-dock', el), info = $('.tour-info', el);
         dock.innerHTML = Object.entries(TABS).map(([k, t]) => `<button data-k="${k}" aria-label="${t.name}" title="${t.name}" aria-pressed="false">${icon(t.icon)}</button>`).join('');
         let cur = 'gen', model = store.get('accent', 'xl');
+        let requested;
         const swap = src => {
-            if (img.getAttribute('src') === src) return;
+            requested = src;
+            if (img.getAttribute('src') === src) { img.classList.remove('out'); return; }
             img.classList.add('out');
-            const pre = new Image(); pre.onload = () => { img.src = src; img.classList.remove('out'); }; pre.src = src;
+            const pre = new Image();
+            pre.onload = () => { if (requested === src) { img.src = src; img.classList.remove('out'); } };
+            pre.onerror = () => { if (requested === src) img.classList.remove('out'); };
+            pre.src = src;
         };
         function show(k) {
             cur = k;
+            el.classList.toggle('tour-comfy', k === 'comfy');
             const t = TABS[k];
             $$('button', dock).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
             const shot = k === 'gen' ? (MODELS.find(m => m[0] === model) || MODELS[0])[3] : t.shot;

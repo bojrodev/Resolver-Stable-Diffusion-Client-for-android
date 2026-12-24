@@ -121,6 +121,9 @@ const POSTS = {
 };
 
 const ROUTES = {
+    '/object_info/CheckpointLoaderSimple': () => ({ CheckpointLoaderSimple: { input: { required: { ckpt_name: [['juggernautXL_ragnarok.safetensors']] } } } }),
+    '/object_info/LoraLoader': () => ({ LoraLoader: { input: { required: { lora_name: [['detailTweaker_xl.safetensors']] } } } }),
+    '/object_info/KSampler': () => ({ KSampler: { input: { required: { sampler_name: [['euler', 'dpmpp_2m']], scheduler: [['normal', 'karras']] } } } }),
     '/v1/models': () => ({ data: [{ id: 'qwen2.5-vl-7b-instruct', object: 'model' }, { id: 'gemma-3-4b-it', object: 'model' }] }),
     '/sdapi/v1/sd-models': () => CHECKPOINTS,
     '/sdapi/v1/loras': () => LORAS,
