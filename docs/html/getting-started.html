@@ -29,6 +29,15 @@
     <p class="muted" style="font-size:13.5px;margin:6px 0 0">Tick each step in the <a href="#checklist">checklist</a> as you finish it; it’s kept in this browser and marks the steps below as done.</p>
 </div>
 
+<h2 id="find-pc">Find PC and connection profiles</h2>
+<p>On first launch, choose whether to enable background generation. Open <b>Config → Connection → Local</b> to connect.</p>
+<ol>
+    <li>Start the server and put both devices on the same trusted Wi-Fi.</li>
+    <li>Tap <b>Find PC</b> and select your PC. Resolver checks saved addresses, local announcements and the Forge API on port 7860 within your phone’s private Wi-Fi range (up to a /24). For a custom port, sign-in or a different subnet, use <a href="dev-power.html#discovery">Show PC</a> or enter the <a href="#ip">LAN address</a> manually.</li>
+    <li>Check the ports and tap <b>Check servers</b>. “Server found” means at least one service responded. Open Forge or ComfyUI to connect.</li>
+</ol>
+<p>Save local or <a href="remote.html">remote</a> addresses in <b>Connection profiles</b>. Credentials stay separate.</p>
+
 <h2 id="requirements">What you need</h2>
 <div class="grid cols-2">
     <div class="feature"><span class="ic"><i data-lucide="smartphone"></i></span><b>An Android phone</b><span>Android 10 or newer.</span></div>

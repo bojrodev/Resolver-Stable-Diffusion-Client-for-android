@@ -43,6 +43,11 @@ import java.util.Iterator;
 
 @CapacitorPlugin(name = "ResolverDevice")
 public class ResolverDevicePlugin extends Plugin {
+    @PluginMethod
+    public void discoverLan(PluginCall call) {
+        new LanDiscovery(getContext()).start(call);
+    }
+
 
     @PluginMethod
     public void openPromptMaster(PluginCall call) {
@@ -130,41 +135,51 @@ public class ResolverDevicePlugin extends Plugin {
     @PluginMethod()
     public void batteryOptStatus(PluginCall call) {
         JSObject ret = new JSObject();
-        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
-        ret.put("exempt", pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName()));
+        ret.put("exempt", isExempt());
         call.resolve(ret);
     }
 
-    // Asks to be exempt: Android's own request screen, or its battery optimization list where that's blocked.
-    // Resolves { already: true } when there is nothing to ask, else { opened: true/false }.
+    // Keep the first-launch permission queue waiting until Settings returns.
     @PluginMethod()
     public void requestBatteryExemption(PluginCall call) {
-        Context context = getContext();
-        String pkg = context.getPackageName();
-        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        getActivity().runOnUiThread(() -> {
+            String pkg = getContext().getPackageName();
+            if (isExempt()) {
+                finishBatteryRequest(call, true, false);
+                return;
+            }
+            Uri app = Uri.fromParts("package", pkg, null);
+            for (Intent intent : new Intent[] {
+                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app),
+                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)
+            }) {
+                try {
+                    startActivityForResult(call, intent, "batteryRequestFinished");
+                    return;
+                } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+                    // Some OEMs expose only the list or per-app settings.
+                }
+            }
+            finishBatteryRequest(call, false, false);
+        });
+    }
+
+    @ActivityCallback
+    private void batteryRequestFinished(PluginCall call, ActivityResult result) {
+        if (call != null) finishBatteryRequest(call, false, true);
+    }
+
+    private boolean isExempt() {
+        PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+    }
+
+    private void finishBatteryRequest(PluginCall call, boolean already, boolean opened) {
         JSObject ret = new JSObject();
-        if (pm != null && pm.isIgnoringBatteryOptimizations(pkg)) {
-            ret.put("already", true);
-            call.resolve(ret);
-            return;
-        }
-        boolean opened = false;
-        try {
-            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-            intent.setData(Uri.parse("package:" + pkg));
-            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(intent);
-            opened = true;
-        } catch (Exception e) {
-            try {
-                Intent list = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-                list.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(list);
-                opened = true;
-            } catch (Exception e2) { }
-        }
-        ret.put("already", false);
+        ret.put("already", already);
         ret.put("opened", opened);
+        ret.put("exempt", isExempt());
         call.resolve(ret);
     }
 

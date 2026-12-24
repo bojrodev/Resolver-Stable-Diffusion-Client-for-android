@@ -64,7 +64,9 @@ function syncComfyConnection() {
 function disconnectComfy() {
     const session = comfyConnection;
     comfyConnection = null;
+    Recovery.refresh();
     clearTimeout(comfyReconnectTimer);
+    clearTimeout(session?.connectTimer);
     session?.abort.abort();
     session?.close?.();
     for (const name of Object.keys(comfyServerLists)) comfyServerLists[name] = [];
@@ -73,9 +75,13 @@ function disconnectComfy() {
     if (comfyLoadedWorkflow) buildComfyUI(comfyLoadedWorkflow);
 }
 
-async function connectToComfy(test = false) {
+async function connectToComfy(test = false, silent = false) {
     syncComfyConnection();
     if (comfyActiveRun || (comfyConnection && !test)) return;
+    if (comfyConnection && !comfyConnection.ready) {
+        if (!silent) updateComfyStatus('connecting');
+        return;
+    }
     if (comfyConnection) disconnectComfy();
     clearTimeout(comfyReconnectTimer);
     const remote = !!connectionConfig.isRemote;
@@ -84,10 +90,15 @@ async function connectToComfy(test = false) {
         baseUrl, remote, revision: ComfyRemote.revision, abort: new AbortController(),
         ready: false, live: false, clientId: ComfyRemote.newId()
     };
-    updateComfyStatus('connecting');
-    comfyNote('Checking ComfyUI…');
+    updateComfyStatus(silent ? 'pending' : 'connecting');
+    comfyNote('');
+    session.connectTimer = setTimeout(() => {
+        if (session !== comfyConnection || session.ready) return;
+        disconnectComfy();
+        comfyNote('Connection timed out');
+    }, remote ? 15000 : 6500);
     try {
-        if (!baseUrl) throw Error(remote ? 'Set the HTTPS ComfyUI URL in CFG → Connection → Remote.' : 'Set your Local IP and Comfy port in CFG → Connection.');
+        if (!baseUrl) throw Error(remote ? 'Set ComfyUI URL in Connection' : 'Set PC address in Connection');
         if (remote) {
             session.headers = ComfyRemote.headers(baseUrl);
             const res = await ComfyRemote.request(session, '/prompt');
@@ -100,7 +111,8 @@ async function connectToComfy(test = false) {
     } catch (e) {
         if (session !== comfyConnection) return;
         disconnectComfy();
-        comfyNote(e.message);
+        comfyNote(baseUrl ? 'Connection failed' : e.message);
+        if (remote) document.getElementById('comfyTestResult').textContent = e.message;
     }
 }
 
@@ -110,38 +122,54 @@ async function openComfySocket(session) {
         if (session !== comfyConnection) return;
         session.live = true;
         comfyReconnectAttempts = 0;
-        if (session.ready) comfyNote('Remote · Live progress');
+        if (session.ready) {
+            if (comfyActiveRun?.phase === 'Reconnecting') reportComfy(comfyActiveRun,comfyActiveRun.started ? 'Running' : 'Queued');
+            comfyNote('');
+            if (session.remote) document.getElementById('comfyTestResult').textContent = 'Connected';
+        }
         else readyComfy(session);
     };
     const closed = () => {
         if (session !== comfyConnection) return;
         session.live = false;
-        if (session.remote) {
-            comfyNote('Remote · HTTP results only. Live previews unavailable.');
+        // A lost LAN socket does not cancel a job already accepted by the PC.
+        // Keep the same prompt and client IDs while history polling takes over.
+        if (session.remote || comfyActiveRun?.session === session) {
+            comfyNote('HTTP only · No live preview');
+            if (comfyActiveRun) {
+                comfyActiveRun.previewActive = false;
+                reportComfy(comfyActiveRun,'Reconnecting','Checking server history');
+            }
             if (comfyActiveRun?.promptId) scheduleComfyHistory(comfyActiveRun, 0);
         } else {
-            if (comfyActiveRun) finishComfyRun(comfyActiveRun, 'DISCONNECTED');
             disconnectComfy();
-            comfyNote('Connection lost. Reconnecting…');
+            if (!session.ready && !comfyReconnectAttempts) {
+                comfyNote('Server offline');
+                return;
+            }
+            comfyNote('Reconnecting…');
         }
         const delay = Math.min(1000 * 2 ** comfyReconnectAttempts++, MAX_RECONNECT_DELAY);
         comfyReconnectTimer = setTimeout(() => {
-            if (!session.remote && !connectionConfig.isRemote && session.baseUrl === buildComfyUrl()) connectToComfy();
-            else if (session === comfyConnection) openComfySocket(session);
+            if (session === comfyConnection) openComfySocket(session);
+            else if (!session.remote && !connectionConfig.isRemote && session.baseUrl === buildComfyUrl()) connectToComfy(false,true);
         }, delay);
     };
     try {
         const available = await ComfyRemote.socket(session, addr, opened, event => {
             if (session === comfyConnection) handleComfyMessage(event);
         }, closed);
-        if (available === false && session === comfyConnection) comfyNote('Remote · HTTP results only. Use the current APK for authenticated live previews.');
+        if (available === false && session === comfyConnection) comfyNote('HTTP only · No live preview');
     } catch { closed(); }
 }
 
 async function readyComfy(session) {
+    clearTimeout(session.connectTimer);
     session.ready = true;
+    Recovery.refresh();
     updateComfyStatus('connected');
-    comfyNote(session.remote ? 'Remote · HTTP connected' : 'Local · Live progress');
+    comfyNote('');
+    if (session.remote) document.getElementById('comfyTestResult').textContent = 'Connected';
     const nodes = {
         CheckpointLoaderSimple: { ckpt_name: 'checkpoints' },
         LoraLoader: { lora_name: 'loras' },
@@ -179,36 +207,15 @@ function updateComfyStatus(status) {
     const btn = document.getElementById('comfyConnectBtn');
     if(!btn) return;
 
-    // Reset classes
-    btn.classList.remove('connecting', 'active');
-
-    if (status === 'connected') {
-        // Connected: Purple Neon Glow
-        btn.classList.add('active');
-        btn.innerHTML = `<i data-lucide="zap"></i> CONNECTED`;
-        if (comfyLoadedWorkflow && !comfyActiveRun) {
-            document.getElementById('comfyQueueBtn').disabled = false;
-        }
-    } else if (status === 'connecting') {
-        // Connecting: Green Pulse
-        btn.classList.add('connecting');
-        btn.innerHTML = `<i data-lucide="loader-2" class="spin"></i> CONNECTING...`;
-    } else {
-        // Disconnected: Standard Grey
-        btn.innerHTML = `<i data-lucide="plug"></i> CONNECT`;
-        if(document.getElementById('comfyQueueBtn')) document.getElementById('comfyQueueBtn').disabled = true;
-    }
-    
-    if(window.lucide) lucide.createIcons();
+    paintConnector(btn, status === 'disconnected' ? 'idle' : status);
+    document.getElementById('comfyQueueBtn').disabled = status !== 'connected' || !comfyLoadedWorkflow || !!comfyActiveRun;
 }
 
 async function fetchComfyList(nodeType, fields, session) {
     try {
-        const res = await ComfyRemote.request(session, '/object_info/' + nodeType);
-        if (!res.ok) return;
-        const data = await res.json();
+        const info = await comfySchema(session, nodeType);
         if (session !== comfyConnection) return;
-        const inputs = data[nodeType]?.input?.required;
+        const inputs = info?.input?.required;
         for (const [name, target] of Object.entries(fields)) {
             const spec = inputs?.[name];
             const choices = spec?.[0] === 'COMBO' ? spec[1]?.options : spec?.[0];
@@ -219,54 +226,96 @@ async function fetchComfyList(nodeType, fields, session) {
 
 // --- 2. WORKFLOW PARSER & PERSISTENCE ---
 
-// Both file imports and backups must contain the API graph consumed by buildComfyUI.
-function parseComfyWorkflow(text) {
-    const graph = JSON.parse(text);
-    const record = value => value && typeof value === 'object' && !Array.isArray(value);
-    if (!record(graph) || !Object.keys(graph).length || !Object.values(graph).every(node =>
-        record(node) && typeof node.class_type === 'string' && node.class_type.trim() && record(node.inputs))) {
-        throw new Error('Expected a ComfyUI workflow exported in API format.');
-    }
-    return graph;
+// Backups and snapshots always contain API graphs, even for editor imports.
+function parseComfyWorkflow(text) { return ComfyImport.api(JSON.parse(text)); }
+
+let comfyImportId = 0;
+async function readComfyGraph(text) {
+    const session = comfyConnection;
+    return ComfyImport.convert(text, async type => {
+        const info = await comfySchema(session, type);
+        if (session !== comfyConnection) throw Error('Server changed. Import the workflow again.');
+        return info;
+    });
 }
 
-function loadWorkflowFile(event) {
+let comfyTemplateName = '';
+let comfySaveFeedback;
+function showComfyTemplate(name) {
+    comfyTemplateName = name;
+    document.getElementById('comfyLoadedFileName').textContent = name || 'NO TEMPLATE LOADED';
+    document.getElementById('comfySaveActions').classList.toggle('hidden', !name);
+    clearTimeout(comfySaveFeedback);
+    document.querySelector('#comfySave span').textContent = 'Save';
+}
+
+// The session stores the library version and a separate, editable draft.
+function saveComfySession(name, json, starter = false, draft = json) {
+    const keys = ['bojro_comfy_template_name', 'bojro_comfy_template_json', 'bojro_comfy_snapshot', 'bojro_comfy_snapshot_name', 'bojro_comfy_starter'];
+    const previous = keys.map(key => localStorage.getItem(key));
+    try {
+        localStorage.setItem('bojro_comfy_template_name', name);
+        localStorage.setItem('bojro_comfy_template_json', json);
+        localStorage.setItem('bojro_comfy_snapshot', draft);
+        localStorage.setItem('bojro_comfy_snapshot_name', name);
+        if (starter) localStorage.setItem('bojro_comfy_starter', '1');
+        else localStorage.removeItem('bojro_comfy_starter');
+    } catch (error) {
+        // A full WebView store can fail midway through replacing the snapshot.
+        for (const key of keys) localStorage.removeItem(key);
+        keys.forEach((key, i) => {
+            if (previous[i] !== null) localStorage.setItem(key, previous[i]);
+        });
+        throw error;
+    }
+}
+
+function activateComfyGraph(name, graph, starter = false) {
+    const json = JSON.stringify(graph);
+    const old = comfyLoadedWorkflow;
+    try {
+        comfyLoadedWorkflow = graph;
+        buildComfyUI(graph);
+        saveComfySession(name, json, starter);
+    } catch (e) {
+        comfyLoadedWorkflow = old;
+        if (old) buildComfyUI(old);
+        else document.getElementById('comfy-dynamic-controls').replaceChildren();
+        throw e;
+    }
+    showComfyTemplate(name);
+    document.getElementById('comfyQueueBtn').disabled = !!comfyActiveRun || !comfyConnection?.ready;
+    return json;
+}
+
+async function loadWorkflowFile(event) {
     const file = event.target.files[0];
     if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-        try {
-            const jsonStr = e.target.result;
-            comfyLoadedWorkflow = parseComfyWorkflow(jsonStr);
-            const fileName = file.name.toUpperCase();
-            
-            // Update UI
-            document.getElementById('comfyLoadedFileName').innerText = fileName;
-            buildComfyUI(comfyLoadedWorkflow);
-            
-            // 1. Save Base Template
-            saveComfySession(fileName, jsonStr);
-            saveTemplateToDB(fileName, jsonStr);
-            
-            // 2. FORCE SAVE SNAPSHOT (Fixes the issue)
-            // This ensures restoreComfySession() finds this exact state immediately
-            localStorage.setItem('bojro_comfy_snapshot', jsonStr);
-            localStorage.setItem('bojro_comfy_snapshot_name', fileName);
-            
-            if (!comfyActiveRun && comfyConnection?.ready) {
-                document.getElementById('comfyQueueBtn').disabled = false;
-            }
-        } catch (err) {
-            await window.appAlert("Invalid JSON: " + err.message, { title: 'Invalid JSON', danger: true });
-        }
-    };
-    reader.readAsText(file);
+    event.target.value = '';
+    const id = ++comfyImportId;
+    try {
+        const graph = await readComfyGraph(await file.text());
+        if (id !== comfyImportId) return;
+        const name = file.name.toUpperCase();
+        const json = activateComfyGraph(name, graph);
+        try { await saveTemplateToDB(name, json); }
+        catch { comfyNote('Workflow opened, but the template library could not save it. Check free space.'); }
+    } catch (e) {
+        if (id === comfyImportId) await window.appAlert(e.message, {title:'Cannot import workflow', danger:true});
+    }
 }
 
-function saveComfySession(filename, jsonStr) {
-    localStorage.setItem('bojro_comfy_template_name', filename);
-    localStorage.setItem('bojro_comfy_template_json', jsonStr);
+function useComfyStarter(kind) {
+    document.getElementById('comfyStarterModal').classList.add('hidden');
+    const { checkpoints, samplers, schedulers } = comfyServerLists;
+    if (!checkpoints.length) return window.appAlert('Connect to ComfyUI with a checkpoint installed, then pick a starter.');
+    const name = {xl:'SDXL',sd:'SD 1.5',edit:'Image to image'}[kind];
+    const checkpoint = checkpoints.find(c => kind === 'xl' ? /xl/i.test(c) : !/xl/i.test(c)) || checkpoints[0];
+    const pick = (list, value) => list.includes(value) ? value : list[0] || value;
+    ++comfyImportId;
+    try { activateComfyGraph(name, ComfyImport.starter(kind, checkpoint, pick(samplers,'euler'),pick(schedulers,'normal')), true); }
+    catch (e) { return window.appAlert('Cannot open starter workflow. ' + e.message); }
+    comfyNote('Check the selected checkpoint' + (kind === 'edit' ? ' and upload an input image' : '') + ' before generating.');
 }
 
 function restoreComfySession() {
@@ -276,8 +325,7 @@ function restoreComfySession() {
     if (snapshot && snapshotName) {
         try {
             comfyLoadedWorkflow = JSON.parse(snapshot);
-            const label = document.getElementById('comfyLoadedFileName');
-            if(label) label.innerText = snapshotName;
+            showComfyTemplate(snapshotName);
             
             buildComfyUI(comfyLoadedWorkflow);
             console.log("Restored Snapshot:", snapshotName);
@@ -293,19 +341,20 @@ function restoreComfySession() {
     if (savedName && savedJson) {
         try {
             comfyLoadedWorkflow = JSON.parse(savedJson);
-            const label = document.getElementById('comfyLoadedFileName');
-            if(label) label.innerText = savedName;
+            showComfyTemplate(savedName);
             buildComfyUI(comfyLoadedWorkflow);
         } catch(e) { console.warn(e); }
     }
 }
 
 async function unloadComfyTemplate() {
+    ++comfyImportId;
     if (await window.appConfirm("Unload current template?", { title: 'Unload Template', okText: 'UNLOAD' })) {
         localStorage.removeItem('bojro_comfy_template_name');
         localStorage.removeItem('bojro_comfy_template_json');
         localStorage.removeItem('bojro_comfy_snapshot');
         localStorage.removeItem('bojro_comfy_snapshot_name');
+        localStorage.removeItem('bojro_comfy_starter');
         
         comfyLoadedWorkflow = null;
         comfyInputMap = {};
@@ -314,127 +363,19 @@ async function unloadComfyTemplate() {
         const container = document.getElementById('comfy-dynamic-controls');
         if(container) container.innerHTML = '';
         
-        const label = document.getElementById('comfyLoadedFileName');
-        if(label) label.innerText = "NO TEMPLATE LOADED";
+        showComfyTemplate('');
         
         const btn = document.getElementById('comfyQueueBtn');
         if(btn) btn.disabled = true;
     }
 }
 
-function buildComfyUI(workflow) {
-    const container = document.getElementById('comfy-dynamic-controls');
-    if(!container) return;
-    
-    container.innerHTML = ''; 
-    comfyInputMap = {};
-    // Controls use unique DOM keys while the original IDs stay in the workflow and its snapshots.
-    comfyNodeIds = new Map(Object.keys(workflow).map(nodeId => [safeId(nodeId), nodeId]));
-
-    // 1. Create the "Resources" box (Persistent State)
-    const resState = getCollapseClass('resources'); 
-    let resourceBox = document.createElement('div');
-    resourceBox.className = 'glass-box';
-    resourceBox.style.borderLeft = '4px solid var(--accent-secondary)';
-    resourceBox.innerHTML = `
-        <div class="row" onclick="toggleCollapse(this, 'resources')" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <label style="font-size:12px; color:var(--accent-secondary); font-weight:900;">💾 MODELS & RESOURCES</label>
-            <i data-lucide="chevron-down" size="14"></i>
-        </div>
-        <div id="comfy-resource-content" class="col ${resState}" style="gap:15px;"></div>
-    `;
-    let resourceContent = resourceBox.querySelector('#comfy-resource-content');
-    let hasResources = false;
-
-    // 2. Create the "Extra Nodes" box (Always Collapsed by Default)
-    // We hardcode 'hidden' and the rotation (-90deg) so it starts closed.
-    // The onclick toggles it visually but does NOT save to localStorage.
-    let extrasBox = document.createElement('div');
-    extrasBox.className = 'glass-box';
-    extrasBox.style.marginTop = '15px';
-    extrasBox.style.borderLeft = '4px solid #777';
-    extrasBox.innerHTML = `
-        <div class="row" onclick="const c=this.nextElementSibling; c.classList.toggle('hidden'); const i=this.querySelector('svg'); if(i) i.style.transform = c.classList.contains('hidden') ? 'rotate(-90deg)' : 'rotate(0deg)';" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <label style="font-size:12px; color:#ccc; font-weight:900;">🔧 EXTRA NODES</label>
-            <i data-lucide="chevron-down" size="14" style="transition: transform 0.2s; transform: rotate(-90deg);"></i>
-        </div>
-        <div id="comfy-extras-content" class="col hidden" style="gap:15px;"></div>
-    `;
-    let extrasContent = extrasBox.querySelector('#comfy-extras-content');
-    let hasExtras = false;
-
-    // Sort nodes to keep order consistent
-    const nodeIds = Object.keys(workflow).sort((a,b) => parseInt(a) - parseInt(b));
-
-    for (const nodeId of nodeIds) {
-        const node = workflow[nodeId];
-        const type = node.class_type;
-        const title = node._meta ? node._meta.title : type;
-
-        // --- SPECIAL: Power Lora Loader (rgthree) ---
-        if (type === 'Power Lora Loader (rgthree)') {
-            createPowerLora(container, nodeId, node.inputs, title);
-        }
-
-        // --- A. RESOURCE NODES ---
-        else if (type.includes('CheckpointLoader')) {
-            addComfyDropdown(resourceContent, nodeId, 'ckpt_name', 'CHECKPOINT', comfyServerLists.checkpoints, node.inputs.ckpt_name);
-            hasResources = true;
-        }
-        else if (type.includes('LoraLoader')) {
-            addComfyLora(resourceContent, nodeId, title, node.inputs);
-            hasResources = true;
-        }
-        else if (type.includes('VAELoader')) {
-            addComfyDropdown(resourceContent, nodeId, 'vae_name', 'VAE', comfyServerLists.vaes, node.inputs.vae_name);
-            hasResources = true;
-        }
-        else if (type.includes('CLIPLoader')) {
-            addComfyDropdown(resourceContent, nodeId, 'clip_name', 'CLIP / TE', comfyServerLists.clips, node.inputs.clip_name);
-            hasResources = true;
-        }
-        else if (type.includes('UNETLoader')) {
-            addComfyDropdown(resourceContent, nodeId, 'unet_name', 'UNET', comfyServerLists.unets, node.inputs.unet_name);
-            hasResources = true;
-        }
-        
-        // --- B. STANDARD NODES (Main UI) ---
-        else if (type === 'KSampler' || type === 'KSamplerAdvanced') {
-            createComfySampler(container, nodeId, node.inputs, title);
-        }
-        else if (type === 'CLIPTextEncode') {
-            createComfyText(container, nodeId, node.inputs, title);
-        }
-        else if (type === 'LoadImage') {
-            createComfyImageUpload(container, nodeId, node.inputs, title);
-        }
-        else if (type === 'EmptyLatentImage' || type === 'EmptySD3LatentImage') {
-            createComfyResolution(container, nodeId, node.inputs, title);
-        }
-        
-        // --- C. GENERIC FALLBACK (To Extras Box) ---
-        else {
-            // We append to extrasContent, not the main container
-            createGenericNode(extrasContent, nodeId, node.inputs, title);
-            hasExtras = true;
-        }
-    }
-
-    // Insert Boxes at the top or bottom
-    if (hasResources) container.insertBefore(resourceBox, container.firstChild);
-    
-    // Append the Extras box at the very end
-    if (hasExtras) container.appendChild(extrasBox);
-    
-    if(window.lucide) lucide.createIcons();
-    // Styled triggers for the dropdowns just built (modelpicker.js).
-    if (typeof initModelPickers === 'function') initModelPickers();
-}
-
 // --- 3. UI GENERATORS (Namespaced & Collapsible) ---
 
 function addComfyDropdown(parent, nodeId, fieldName, label, listData, currentVal) {
     const uid = `in_${safeId(nodeId)}_${safeId(fieldName)}`;
+    if (Array.isArray(currentVal)) return;
+    if (listData?.length && !listData.includes(currentVal)) listData = [currentVal, ...listData];
     const options = listData && listData.length > 0
         ? listData.map(f => `<option value="${escapeHtmlAttr(f)}" ${f === currentVal ? 'selected' : ''}>${escapeHtmlAttr(f)}</option>`).join('')
         : `<option value="${escapeHtmlAttr(currentVal)}">${escapeHtmlAttr(currentVal)}</option>`;
@@ -458,14 +399,14 @@ function addComfyLora(parent, nodeId, title, inputs) {
     const wrapper = document.createElement('div');
     wrapper.style.cssText = 'background:rgba(255,255,255,0.03); padding:8px; border-radius:8px; border:1px solid var(--border-color); margin-bottom:10px;';
     
-    const listData = comfyServerLists.loras;
     const currentVal = inputs.lora_name;
+    const listData = comfyServerLists.loras.includes(currentVal) ? comfyServerLists.loras : [currentVal, ...comfyServerLists.loras];
     const options = listData && listData.length > 0
         ? listData.map(f => `<option value="${escapeHtmlAttr(f)}" ${f === currentVal ? 'selected' : ''}>${escapeHtmlAttr(f)}</option>`).join('')
         : `<option value="${escapeHtmlAttr(currentVal)}">${escapeHtmlAttr(currentVal)}</option>`;
 
     // Use model strength as the initial display value
-    const initialStrength = inputs.strength_model || 1.0;
+    const initialStrength = inputs.strength_model ?? 1.0;
     const uid = `in_${safeId(nodeId)}_strength`;
 
     wrapper.innerHTML = `
@@ -493,104 +434,23 @@ function addComfyLora(parent, nodeId, title, inputs) {
                 <label>Strength</label>
                 <span id="val_${uid}" style="font-family:monospace; font-size:10px; color:var(--accent-primary)">${escapeHtmlAttr(initialStrength)}</span>
             </div>
-            <input type="range" class="orange-slider" id="${uid}" min="0" max="2" step="0.1" value="${escapeHtmlAttr(initialStrength)}"
+            <input type="range" class="orange-slider" id="${uid}" min="${Math.min(-2,initialStrength)}" max="${Math.max(2,initialStrength)}" step="0.01" value="${escapeHtmlAttr(initialStrength)}"
                 oninput="
                     document.getElementById('val_${uid}').innerText = this.value; 
-                    updateComfyValue('${safeId(nodeId)}', 'strength_model', this.value);
-                    updateComfyValue('${safeId(nodeId)}', 'strength_clip', this.value);
+                    window.setComfyLoraStrength('${safeId(nodeId)}', this.value);
                 ">
         </div>
     `;
     
     comfyInputMap[`in_${safeId(nodeId)}_lora_name`] = { nodeId, field: 'lora_name' };
     parent.appendChild(wrapper);
-    if(window.lucide) lucide.createIcons();
 }
 
-// --- GENERIC NODE BUILDER (The Catch-All) ---
-function createGenericNode(parent, nodeId, inputs, title) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'glass-box node-group';
-    // Grey border to distinguish "Generic" nodes from "Special" ones
-    wrapper.style.borderLeft = '4px solid #777'; 
-
-    // safeId keeps this key consistent with toggleCollapse().
-    const collapseKey = 'node_' + safeId(nodeId);
-    const state = getCollapseClass(collapseKey);
-
-    wrapper.innerHTML = `
-        <div class="row" onclick="toggleCollapse(this, '${collapseKey}')" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <div class="node-header" style="margin:0; color:#ccc"><span>⚙️ ${escapeHtmlAttr(title)}</span> <span style="opacity:0.5">#${escapeHtmlAttr(nodeId)}</span></div>
-            <i data-lucide="chevron-down" size="14"></i>
-        </div>
-        <div class="col ${state}" style="gap:10px;"></div>
-    `;
-    
-    const content = wrapper.querySelector('.col');
-
-    // Loop through every input in the node
-    for (const [key, val] of Object.entries(inputs)) {
-        // SKIP CONNECTIONS: If value is an array like ["55", 0], it's a wire, not a user setting.
-        if (Array.isArray(val)) continue;
-
-        const fieldArg = escapeHtmlAttr(JSON.stringify(key));
-        
-        // 1. Handle BOOLEANS (Checkboxes)
-        if (typeof val === 'boolean') {
-            const row = document.createElement('div');
-            row.className = 'row';
-            row.style.justifyContent = 'space-between';
-            const swId = nextComfySwitchId();
-            row.innerHTML = `
-                <label for="${swId}">${escapeHtmlAttr(key)}</label>
-                <input type="checkbox" id="${swId}" class="bojro-switch" ${val ? 'checked' : ''} 
-                    onchange="updateComfyValue('${safeId(nodeId)}', ${fieldArg}, this.checked)">
-            `;
-            content.appendChild(row);
-        }
-        
-        // 2. Handle NUMBERS & STRINGS
-        else {
-            const isNumber = typeof val === 'number';
-            const inputType = isNumber ? 'number' : 'text';
-            const stepAttr = isNumber ? 'step="any"' : ''; // Allow decimals
-            
-            const div = document.createElement('div');
-            div.className = 'col';
-            div.innerHTML = `
-                <label style="opacity:0.7; font-size:10px; margin-bottom:2px;">${escapeHtmlAttr(key)}</label>
-                <input type="${inputType}" ${stepAttr} value="${escapeHtmlAttr(val)}" style="width:100%; background:rgba(0,0,0,0.2); border:1px solid var(--border-color); padding:6px; border-radius:4px; color:white;"
-                    onchange="updateComfyValue('${safeId(nodeId)}', ${fieldArg}, this.value)">
-            `;
-            content.appendChild(div);
-        }
-    }
-
-    parent.appendChild(wrapper);
-}
-
-// --- NEW: COLLAPSIBLE POWER LORA ---
-function createPowerLora(parent, nodeId, inputs, title) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'glass-box node-group';
-    wrapper.style.borderLeft = '4px solid #ab47bc'; 
-
-    // safeId keeps this key consistent with toggleCollapse().
-    const collapseKey = 'node_' + safeId(nodeId);
-    const state = getCollapseClass(collapseKey);
-    const slotsId = `power_slots_${safeId(nodeId)}`;
-
-    wrapper.innerHTML = `
-        <div class="row" onclick="toggleCollapse(this, '${collapseKey}')" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <div class="node-header" style="margin:0; color:#ab47bc"><span>⚡ ${escapeHtmlAttr(title)}</span> <span style="opacity:0.5">#${escapeHtmlAttr(nodeId)}</span></div>
-            <i data-lucide="chevron-down" size="14"></i>
-        </div>
-        <div id="${slotsId}" class="col ${state}" style="gap:10px;"></div>
-    `;
-    
-    const slotsContainer = wrapper.querySelector(`#${slotsId}`);
-
-    const keys = Object.keys(inputs).filter(k => k.startsWith('lora_')).sort();
+function createPowerLora(parent, nodeId, inputs) {
+    const slotsContainer = document.createElement('div');
+    slotsContainer.id = `power_slots_${safeId(nodeId)}`;
+    slotsContainer.className = 'col';
+    const keys = Object.keys(inputs).filter(k => isPowerSlot(k,inputs[k])).sort((a,b) => a.localeCompare(b,undefined,{numeric:true}));
     keys.forEach(key => {
         renderPowerLoraSlot(slotsContainer, nodeId, key, inputs[key]);
     });
@@ -602,7 +462,7 @@ function createPowerLora(parent, nodeId, inputs, title) {
     addBtn.onclick = () => addPowerLoraSlot(nodeId);
     
     slotsContainer.appendChild(addBtn);
-    parent.appendChild(wrapper);
+    parent.appendChild(slotsContainer);
 }
 
 function renderPowerLoraSlot(container, nodeId, key, data) {
@@ -610,7 +470,7 @@ function renderPowerLoraSlot(container, nodeId, key, data) {
     div.className = 'col';
     div.style.cssText = "background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; margin-bottom:8px; border:1px solid var(--border-color);";
     
-    const loraList = comfyServerLists.loras || [];
+    const loraList = comfyServerLists.loras.includes(data.lora) ? comfyServerLists.loras : [data.lora, ...comfyServerLists.loras];
     const options = loraList.length > 0 
         ? loraList.map(f => `<option value="${escapeHtmlAttr(f)}" ${f === data.lora ? 'selected' : ''}>${escapeHtmlAttr(f)}</option>`).join('')
         : `<option value="${escapeHtmlAttr(data.lora)}">${escapeHtmlAttr(data.lora)}</option>`;
@@ -644,12 +504,24 @@ function renderPowerLoraSlot(container, nodeId, key, data) {
             <label>Strength</label>
             <span id="${valId}" style="font-family:monospace; font-size:10px; color:var(--accent-primary)">${escapeHtmlAttr(data.strength)}</span>
         </div>
-        <input type="range" class="orange-slider" min="0" max="2" step="0.1" value="${escapeHtmlAttr(data.strength)}"
+        <input type="range" class="orange-slider" min="${Math.min(-2,data.strength)}" max="${Math.max(2,data.strength)}" step="0.01" value="${escapeHtmlAttr(data.strength)}"
             oninput="document.getElementById('${valId}').innerText = this.value; updateComfyValue('${safeId(nodeId)}', ${fieldArg}, this.value, 'strength')">
     `;
     
+    if (Number.isFinite(data.strengthTwo)) {
+        const label = document.createElement('label');
+        label.textContent = 'CLIP strength';
+        const control = document.createElement('input');
+        Object.assign(control,{type:'number',step:'any',value:data.strengthTwo});
+        control.onchange = () => {
+            updateComfyValue(safeId(nodeId), key, control.value, 'strengthTwo');
+            control.value = data.strengthTwo;
+        };
+        label.append(control);
+        div.append(label);
+    }
     container.appendChild(div);
-    if (typeof initModelPickers === 'function') initModelPickers();
+    if (container.isConnected && typeof initModelPickers === 'function') initModelPickers();
 }
 
 async function removePowerLoraSlot(controlId, key, btn) {
@@ -665,8 +537,7 @@ async function removePowerLoraSlot(controlId, key, btn) {
     
     // 3. Save Persistence (So it stays deleted on reload)
     localStorage.setItem('bojro_comfy_snapshot', JSON.stringify(comfyLoadedWorkflow));
-    const currentName = document.getElementById('comfyLoadedFileName').innerText;
-    localStorage.setItem('bojro_comfy_snapshot_name', currentName);
+    localStorage.setItem('bojro_comfy_snapshot_name', comfyTemplateName);
     
     // 4. Refresh icons
     if(window.lucide) lucide.createIcons();
@@ -698,92 +569,8 @@ function addPowerLoraSlot(nodeId) {
     }
 }
 
-// --- NEW: COLLAPSIBLE SAMPLER ---
-function createComfySampler(parent, nodeId, inputs, title) {
+function createComfyImageUpload(parent, nodeId, inputs) {
     const wrapper = document.createElement('div');
-    wrapper.className = 'glass-box node-group';
-    
-    const collapseKey = 'node_' + safeId(nodeId);
-    const state = getCollapseClass(collapseKey);
-
-    wrapper.innerHTML = `
-        <div class="row" onclick="toggleCollapse(this, '${collapseKey}')" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <div class="node-header" style="margin:0;"><span>🎛️ ${escapeHtmlAttr(title)}</span> <span style="opacity:0.5">#${escapeHtmlAttr(nodeId)}</span></div>
-            <i data-lucide="chevron-down" size="14"></i>
-        </div>
-        <div class="col ${state}"></div>
-    `;
-    const content = wrapper.querySelector('.col');
-
-    if (inputs.sampler_name !== undefined) addComfyDropdown(content, nodeId, 'sampler_name', 'Sampler', comfyServerLists.samplers, inputs.sampler_name);
-    if (inputs.scheduler !== undefined) addComfyDropdown(content, nodeId, 'scheduler', 'Schedule', comfyServerLists.schedulers, inputs.scheduler);
-
-    if (inputs.steps !== undefined) addComfySlider(content, nodeId, 'steps', 'Steps', inputs.steps, 1, 100, 1);
-    if (inputs.cfg !== undefined) addComfySlider(content, nodeId, 'cfg', 'CFG Scale', inputs.cfg, 1, 20, 0.5);
-    if (inputs.denoise !== undefined) addComfySlider(content, nodeId, 'denoise', 'Denoise', inputs.denoise, 0, 1, 0.01);
-
-    if (inputs.seed !== undefined && !Array.isArray(inputs.seed)) addComfySeed(content, nodeId, 'seed', inputs.seed);
-
-    parent.appendChild(wrapper);
-}
-
-// --- NEW: COLLAPSIBLE TEXT ---
-function createComfyText(parent, nodeId, inputs, title) {
-    const isNeg = title.toLowerCase().includes('negative') || title.toLowerCase().includes('neg');
-    const color = isNeg ? '#f44336' : 'var(--success)';
-    
-    const wrapper = document.createElement('div');
-    wrapper.className = 'glass-box node-group';
-    wrapper.style.borderLeftColor = color;
-    
-    const collapseKey = 'node_' + safeId(nodeId);
-    const state = getCollapseClass(collapseKey);
-    const textId = `in_${safeId(nodeId)}_text`;
-
-    wrapper.innerHTML = `
-        <div class="row" onclick="toggleCollapse(this, '${collapseKey}')" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <div class="node-header" style="margin:0; color:${color}">
-                <span>${isNeg ? '🛡️ NEGATIVE' : '✨ PROMPT'}</span> <span style="opacity:0.5">#${escapeHtmlAttr(nodeId)}</span>
-            </div>
-            <i data-lucide="chevron-down" size="14"></i>
-        </div>
-        <div class="col ${state}">
-            <textarea id="${textId}" rows="${isNeg ? 2 : 5}" oninput="updateComfyValue('${safeId(nodeId)}', 'text', this.value)">${escapeHtmlAttr(inputs.text)}</textarea>
-        </div>
-    `;
-    parent.appendChild(wrapper);
-    comfyInputMap[textId] = { nodeId, field: 'text' };
-}
-
-// --- NEW: COLLAPSIBLE RESOLUTION ---
-function createComfyResolution(parent, nodeId, inputs, title) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'glass-box node-group';
-    
-    const collapseKey = 'node_' + safeId(nodeId);
-    const state = getCollapseClass(collapseKey);
-
-    wrapper.innerHTML = `
-        <div class="row" onclick="toggleCollapse(this, '${collapseKey}')" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <div class="node-header" style="margin:0;"><span>📐 RESOLUTION</span> <span style="opacity:0.5">#${escapeHtmlAttr(nodeId)}</span></div>
-            <i data-lucide="chevron-down" size="14"></i>
-        </div>
-        <div class="col ${state}"></div>
-    `;
-    const content = wrapper.querySelector('.col');
-    
-    addComfySlider(content, nodeId, 'width', 'Width', inputs.width, 512, 2048, 64);
-    addComfySlider(content, nodeId, 'height', 'Height', inputs.height, 512, 2048, 64);
-    
-    parent.appendChild(wrapper);
-}
-
-// --- NEW: COLLAPSIBLE IMAGE UPLOAD ---
-function createComfyImageUpload(parent, nodeId, inputs, title) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'glass-box node-group';
-    wrapper.style.padding = '10px';
-
     const safeNodeId = safeId(nodeId);
     const inputId = `file_${safeNodeId}`;
     const thumbId = `thumb_${safeNodeId}`;
@@ -791,16 +578,8 @@ function createComfyImageUpload(parent, nodeId, inputs, title) {
     const placeholderId = `placeholder_${safeNodeId}`;
     const statusId = `status_${safeNodeId}`;
     const currentImgName = inputs.image || "No image selected";
-    const collapseKey = 'node_' + safeNodeId;
-    const state = getCollapseClass(collapseKey);
-
     wrapper.innerHTML = `
-        <div class="row" onclick="toggleCollapse(this, '${collapseKey}')" style="cursor:pointer; justify-content:space-between; margin-bottom:10px;">
-            <div class="node-header" style="margin:0;"><span>🖼️ INPUT IMAGE</span> <span style="opacity:0.5">#${escapeHtmlAttr(nodeId)}</span></div>
-            <i data-lucide="chevron-down" size="14"></i>
-        </div>
-        
-        <div class="col ${state}">
+        <div class="col">
             <div style="background:rgba(0,0,0,0.3); border-radius:8px; margin-bottom:10px; overflow:hidden; min-height:120px; display:flex; align-items:center; justify-content:center; border:1px solid var(--border-color);">
                 <img id="${thumbId}" style="width:100%; height:auto; max-height:250px; object-fit:contain; display:none;" onerror="this.style.display='none'">
                 <div id="${placeholderId}" style="color:var(--text-muted); font-size:10px; display:block">
@@ -867,23 +646,6 @@ async function clearComfyImage(nodeId) {
     if(status) status.innerText = "";
 }
 
-function addComfySlider(parent, nodeId, field, label, val, min, max, step) {
-    const uid = `in_${safeId(nodeId)}_${safeId(field)}`;
-    const div = document.createElement('div');
-    div.className = 'col';
-    div.style.marginBottom = "8px";
-    div.innerHTML = `
-        <div class="row" style="justify-content:space-between">
-            <label>${escapeHtmlAttr(label)}</label>
-            <span id="val_${uid}" style="font-family:monospace; font-size:10px; color:var(--accent-primary)">${escapeHtmlAttr(val)}</span>
-        </div>
-        <input type="range" class="orange-slider" id="${uid}" min="${escapeHtmlAttr(min)}" max="${escapeHtmlAttr(max)}" step="${escapeHtmlAttr(step)}" value="${escapeHtmlAttr(val)}"
-            oninput="document.getElementById('val_${uid}').innerText = this.value; updateComfyValue('${safeId(nodeId)}', ${escapeHtmlAttr(JSON.stringify(field))}, this.value)">
-    `;
-    parent.appendChild(div);
-    comfyInputMap[uid] = { nodeId, field };
-}
-
 function addComfySeed(parent, nodeId, field, val) {
     const uid = `in_${safeId(nodeId)}_${safeId(field)}`;
     const div = document.createElement('div');
@@ -907,21 +669,19 @@ function updateComfyValue(controlId, field, value, nestedField) {
 
     const inputs = nestedField === undefined ? node.inputs : node.inputs[field];
     const key = nestedField ?? field;
-    if (!inputs) return;
-
+    if (!inputs || Array.isArray(inputs) || !Object.prototype.hasOwnProperty.call(inputs,key)) return;
     const originalValue = inputs[key];
+    if (typeof originalValue === 'object') return; // Preserve links and structured custom widgets.
     if (typeof originalValue === 'number') {
-        value = Number.isInteger(originalValue) && !String(value).includes('.')
-            ? parseInt(value, 10)
-            : parseFloat(value);
+        if (String(value).trim() === '' || !Number.isFinite(Number(value))) return;
+        value = Number(value);
     } else if (typeof originalValue === 'boolean') {
         value = value === true || value === 'true';
     }
     inputs[key] = value;
 
     localStorage.setItem('bojro_comfy_snapshot', JSON.stringify(comfyLoadedWorkflow));
-    const currentName = document.getElementById('comfyLoadedFileName').innerText;
-    localStorage.setItem('bojro_comfy_snapshot_name', currentName);
+    localStorage.setItem('bojro_comfy_snapshot_name', comfyTemplateName);
 }
 
 function randomizeComfySeed(uid) {
@@ -953,7 +713,9 @@ async function uploadComfyImage(nodeId, inputId) {
     if (fileInput.files.length === 0) return;
     
     const file = fileInput.files[0];
-    
+    const target = comfyNodeForControl(nodeId);
+    if (!target) return;
+
     // Immediate UI update (Optimistic)
     if(labelSpan) labelSpan.innerText = file.name;
 
@@ -965,7 +727,7 @@ async function uploadComfyImage(nodeId, inputId) {
 
     try {
         const name = await sendComfyImage(formData);
-        // 1. Update Memory
+        if (target !== comfyNodeForControl(nodeId)) return;
         updateComfyValue(nodeId, 'image', name);
         
         // 2. Update Status
@@ -989,15 +751,9 @@ async function uploadComfyImage(nodeId, inputId) {
     }
 }
 
-async function queueComfyPrompt() {
-    if (comfyActiveRun || !comfyLoadedWorkflow) return;
-    if (!comfyConnection?.ready) {
-        await window.appAlert("Not Connected!");
-        return;
-    }
-
-    const run = {
-        session: comfyConnection,
+function newComfyRun(session) {
+    return {
+        session,
         promptId: null,
         pendingMessages: [],
         quietReads: 0,
@@ -1007,7 +763,51 @@ async function queueComfyPrompt() {
         previewActive: false,
         stopRequested: false
     };
-    comfyActiveRun = run;
+}
+
+function reportComfy(run, phase, detail = '', percent = 0) {
+    if (run !== comfyActiveRun || (run.stopRequested && phase !== 'Stopping')) return;
+    const force = !run.phase || (phase !== run.phase && (!phase.startsWith('Step ') || !run.phase.startsWith('Step ')));
+    run.phase = phase;
+    run.detail = detail;
+    run.percent = percent;
+    const seconds = Math.floor((Date.now() - run.trackingSince) / 1000);
+    const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2,'0')}`;
+    window.updateBatchNotification?.('ComfyUI · ' + phase, force, [detail, elapsed].filter(Boolean).join(' · '), 'comfy', percent);
+}
+
+function startComfyTracking(run, phase) {
+    window.activateKeepAlive?.('comfy');
+    run.trackingSince = Date.now();
+    run.phase = null;
+    reportComfy(run, phase);
+    // Refresh elapsed time during model loading and other quiet nodes.
+    const renew = () => {
+        if (run !== comfyActiveRun) return;
+        if (progressOwner === 'comfy') reportComfy(run,run.phase,run.detail,run.percent);
+        run.elapsedTimer = BgTimer.set(renew, 15000);
+    };
+    if (typeof BgTimer !== 'undefined') run.elapsedTimer = BgTimer.set(renew, 15000);
+}
+
+function comfyNodeProgress(run, node, value, max) {
+    if (run.stopRequested || run.success) return;
+    if (node != null) run.node = String(node);
+    const name = run.nodeTypes?.get(run.node);
+    const label = run.node ? `${name || 'Node'} #${run.node}` : 'Workflow';
+    const steps = Number.isFinite(max) && max > 0 && Number.isFinite(value) && value >= 0 && value <= max;
+    const percent = steps ? Math.round(value * 100 / max) : 0;
+    const title = steps ? `Step ${value} / ${max}` : 'Running';
+    document.getElementById('comfyProgressBar').style.width = percent + '%';
+    document.getElementById('comfyProgressText').innerText = title.toUpperCase();
+    reportComfy(run, title, steps ? `${percent}% · ${label}` : label, percent);
+}
+
+async function queueComfyPrompt() {
+    if (comfyActiveRun || !comfyLoadedWorkflow) return;
+    if (!comfyConnection?.ready) return window.appAlert("Not Connected!");
+    const run = comfyActiveRun = newComfyRun(comfyConnection);
+    Recovery.refresh();
     if (isComfySelectionMode) toggleComfySelectionMode();
 
     const btn = document.getElementById('comfyQueueBtn');
@@ -1017,10 +817,11 @@ async function queueComfyPrompt() {
     document.getElementById('comfyProgressText').innerText = 'QUEUED';
     document.getElementById('comfyLivePreview').style.opacity = 0.3;
     if (window.lucide) lucide.createIcons();
-    if (typeof updateBatchNotification === 'function') updateBatchNotification('ComfyUI: Generating...', true);
+    startComfyTracking(run, 'Preparing');
 
     try {
         // The editor remains usable while local models unload. Freeze this submission now.
+        run.nodeTypes = new Map(Object.entries(comfyLoadedWorkflow).map(([id,n]) => [id, String(n.class_type).slice(0,48)]));
         const body = JSON.stringify({ prompt: comfyLoadedWorkflow, client_id: run.session.clientId });
         await LlmMemory.beforeImage();
         if (run !== comfyActiveRun) return;
@@ -1040,6 +841,8 @@ async function queueComfyPrompt() {
         }
 
         run.promptId = data.prompt_id;
+        reportComfy(run, 'Queued', 'Waiting for server');
+        Recovery.record(run);
         scheduleComfyHistory(run, run.session.live ? 10000 : 1200);
         // The WebSocket can deliver events before the HTTP queue response.
         for (const message of run.pendingMessages) handleComfyRunMessage(run, message);
@@ -1056,6 +859,7 @@ async function interruptComfy() {
     const run = comfyActiveRun;
     if (!run || run.stopRequested || run.downloading || run.success) return;
     run.stopRequested = true;
+    reportComfy(run, 'Stopping');
     document.getElementById('comfyProgressText').innerText = 'STOPPING';
     if (run.promptId) await stopComfyPrompt(run);
 }
@@ -1091,6 +895,7 @@ async function stopComfyPrompt(run) {
     } catch (error) {
         if (run !== comfyActiveRun) return;
         run.stopRequested = false;
+        reportComfy(run, run.started ? 'Running' : 'Queued', 'Stop failed');
         document.getElementById('comfyProgressText').innerText = run.started ? 'RUNNING' : 'QUEUED';
         await window.appAlert(`Failed to stop: ${error.message}`, { title: 'Stop Failed', danger: true });
     }
@@ -1163,12 +968,13 @@ function handleComfyRunMessage(run, { type, data }) {
             run.images.set(path, image);
             if (!run.session.remote) showComfyOutput(run, run.session.baseUrl + path);
         }
+    } else if (type === 'execution_start' || (type === 'executing' && data.node != null)) {
+        comfyNodeProgress(run, data.node);
     } else if (type === 'progress') {
-        const { value, max } = data;
-        const bar = document.getElementById('comfyProgressBar');
-        const text = document.getElementById('comfyProgressText');
-        if (bar && max > 0) bar.style.width = `${(value / max) * 100}%`;
-        if (text && !run.stopRequested) text.innerText = `STEP ${value} / ${max}`;
+        comfyNodeProgress(run, data.node, data.value, data.max);
+    } else if (type === 'progress_state' && data.nodes) {
+        const entry = Object.entries(data.nodes).find(([,n]) => n?.state === 'running' && n.max > 0);
+        if (entry) comfyNodeProgress(run, entry[0], entry[1].value, entry[1].max);
     } else if (type === 'execution_error') {
         finishComfyRun(run, 'ERROR');
         const details = String(data.exception_message || 'ComfyUI could not finish the workflow.').trim().slice(0, 240);
@@ -1179,6 +985,7 @@ function handleComfyRunMessage(run, { type, data }) {
         // Cached nodes can be absent from executed events. Merge this prompt's history first.
         if (run.success) return;
         run.success = true;
+        reportComfy(run, 'Retrieving results');
         run.previewActive = false;
         document.getElementById('comfyProgressText').innerText = 'WAITING FOR RESULT';
         scheduleComfyHistory(run, 250);
@@ -1210,11 +1017,13 @@ async function downloadComfyOutputs(run) {
     if (run !== comfyActiveRun || run.downloading) return;
     run.downloading = true;
     run.previewActive = false;
-    clearTimeout(run.historyTimer);
+    BgTimer.clear(run.historyTimer);
     let failure;
     // Local images were already displayed as their events or history arrived.
     if (!run.session.remote) return finishComfyRun(run, 'COMPLETE');
+    let index = 0;
     for (const image of run.images.values()) {
+        reportComfy(run, 'Downloading', `Image ${++index} / ${run.images.size}`, (index - 1) * 100 / run.images.size);
         document.getElementById('comfyProgressText').innerText = 'DOWNLOADING';
         try {
             const url = await comfyImageUrl(run.session, image.filename, image.type || 'output', image.subfolder);
@@ -1231,8 +1040,8 @@ async function downloadComfyOutputs(run) {
 // Only read this prompt's history. Never repeat the generation POST.
 function scheduleComfyHistory(run, delay) {
     if (run !== comfyActiveRun || run.downloading || run.polling) return;
-    clearTimeout(run.historyTimer);
-    run.historyTimer = setTimeout(() => checkComfyHistory(run), delay);
+    BgTimer.clear(run.historyTimer);
+    run.historyTimer = BgTimer.set(() => checkComfyHistory(run), delay);
 }
 
 // Queue responses may contain the full workflows. Sample sparingly and only
@@ -1263,7 +1072,10 @@ async function checkComfyQueue(run, label) {
     run.started = queue.queue_running.some(ours);
     if (run.started || queue.queue_pending.some(ours)) {
         run.missing = run.failures = 0;
-        if (!run.stopRequested) label.innerText = run.started ? 'RUNNING' : 'QUEUED';
+        if (!run.stopRequested && !run.success && !(run.started && run.phase?.startsWith('Step '))) {
+            label.innerText = run.started ? 'RUNNING' : 'QUEUED';
+            reportComfy(run, run.started ? 'Running' : 'Queued', run.started ? 'Workflow' : 'Position ' + (queue.queue_pending.findIndex(ours) + 1));
+        }
     } else if ((run.missing = (run.missing || 0) + 1) >= 3) {
         if (run.stopRequested) finishComfyRun(run, 'INTERRUPTED');
         else offerComfyRecheck(run);
@@ -1287,6 +1099,8 @@ function offerComfyRecheck(run) {
         run.quietReads = run.failures = run.missing = run.unconfirmedChecks = run.emptyReads = 0;
         run.nextQueueCheck = 0;
         comfyActiveRun = run;
+        startComfyTracking(run, 'Checking results');
+        Recovery.refresh();
         const btn = document.getElementById('comfyQueueBtn');
         btn.disabled = true;
         btn.textContent = 'CHECKING...';
@@ -1326,7 +1140,7 @@ async function checkComfyHistory(run) {
         }
         if (needsComfyQueue(run) && (!run.nextQueueCheck || Date.now() >= run.nextQueueCheck)) {
             run.nextQueueCheck = Date.now() + 15000;
-            if (!run.stopRequested) label.innerText = 'WAITING FOR RESULT';
+            if (!run.stopRequested && !run.phase?.startsWith('Step ')) label.innerText = 'WAITING FOR RESULT';
             // Some hosted servers allow individual history but hide the shared queue.
             try { await checkComfyQueue(run, label); }
             catch {
@@ -1351,7 +1165,10 @@ async function checkComfyHistory(run) {
                 return;
             }
         }
-        if (!run.session.live) label.innerText = 'RECONNECTING';
+        if (!run.session.live && !run.stopRequested) {
+            label.innerText = 'RECONNECTING';
+            reportComfy(run,'Reconnecting','Checking server history');
+        }
     } finally {
         run.polling = false;
         scheduleComfyHistory(run, run.success ? 1000 : run.session.live ? 12000 : 2500);
@@ -1360,8 +1177,13 @@ async function checkComfyHistory(run) {
 
 function finishComfyRun(run, status) {
     if (run !== comfyActiveRun) return;
-    clearTimeout(run.historyTimer);
+    BgTimer.clear(run.historyTimer);
+    BgTimer.clear(run.elapsedTimer);
     comfyActiveRun = null;
+    window.deactivateKeepAlive('comfy');
+    stopProgressService('comfy');
+    if (['COMPLETE','INTERRUPTED','ERROR'].includes(status)) Recovery.record(run,true);
+    Recovery.refresh();
     releaseComfyPreview();
     syncComfyConnection();
 
@@ -1377,10 +1199,17 @@ function finishComfyRun(run, status) {
         btn.innerHTML = `<i data-lucide="play"></i> GENERATE`;
     }
     if (window.lucide) lucide.createIcons();
-    if (typeof stopProgressService === 'function') stopProgressService();
 
+
+    if (!completed && status !== 'INTERRUPTED') {
+        sendCompletionNotification('Open Resolver to check the job.', 'comfy', 'ComfyUI · ' + status);
+    }
     if (completed) {
-        if (typeof sendCompletionNotification === 'function') sendCompletionNotification(partial ? 'ComfyUI Partial Download' : 'ComfyUI Generation Complete');
+        const count = run.outputs.length;
+        const elapsed = Math.round((Date.now() - run.trackingSince) / 1000);
+        const detail = partial ? `${count} / ${run.images.size} images downloaded` : `${count} image${count === 1 ? '' : 's'}`;
+        sendCompletionNotification(`${detail} · ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2,'0')}`,
+            'comfy', partial ? 'ComfyUI · Partial download' : 'ComfyUI · Complete');
         const lastImage = run.outputs[run.outputs.length - 1];
         if (lastImage) {
             saveComfyToMainGallery(lastImage).catch(error => {
@@ -1575,12 +1404,92 @@ async function saveSelectedComfyImages() {
 }
 
 
-// 1. Function to actually put the file in the database
-function saveTemplateToDB(name, json) {
-    if (!db) return;
-    const tx = db.transaction(["comfy_templates"], "readwrite");
-    const store = tx.objectStore("comfy_templates");
-    store.put({ name: name, data: json, date: new Date().toLocaleString() });
+function comfyNameKey(name) {
+    return name.trim().replace(/\.json$/i, '').trim().toUpperCase();
+}
+
+function saveTemplateToDB(name, json, copy = false) {
+    return new Promise((resolve, reject) => {
+        if (!db) return reject(Error('Template storage unavailable.'));
+        const tx = db.transaction(['comfy_templates'], 'readwrite');
+        const store = tx.objectStore('comfy_templates');
+        const row = {name, data:json, date:new Date().toLocaleString()};
+        let duplicate = false;
+        tx.oncomplete = () => resolve(!duplicate);
+        tx.onabort = () => reject(tx.error || Error('Could not save template.'));
+        if (!copy) {
+            store.put(row);
+            return;
+        }
+        // Check aliases and insert in one transaction. A copy never replaces a row.
+        const key = comfyNameKey(name);
+        store.getAllKeys().onsuccess = event => {
+            duplicate = event.target.result.some(existing => comfyNameKey(existing) === key);
+            if (!duplicate) store.add(row);
+        };
+    });
+}
+
+async function saveComfyTemplate(copy = false) {
+    const graph = comfyLoadedWorkflow;
+    const save = document.getElementById('comfySave');
+    const saveAs = document.getElementById('comfySaveAs');
+    if (!graph || !comfyTemplateName || save.disabled) return;
+    save.disabled = saveAs.disabled = true;
+    try {
+        let name = comfyTemplateName;
+        const starter = localStorage.getItem('bojro_comfy_starter') === '1';
+        const json = JSON.stringify(graph);
+        if (copy || starter) {
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.id = 'comfyTemplateNameInput';
+            input.placeholder = 'Template name';
+            input.setAttribute('aria-label', input.placeholder);
+            input.maxLength = 120;
+            input.value = starter ? name : name.replace(/\.json$/i, '').slice(0,115) + ' copy';
+            input.onkeydown = event => {
+                if (event.key === 'Enter' && !event.isComposing) {
+                    event.preventDefault();
+                    document.getElementById('appConfirmOkBtn').click();
+                }
+            };
+            let message = '';
+            for (;;) {
+                const answer = window.appConfirm(message, {title:'Save template as', extra:input, okText:'Save'});
+                if (input.isConnected && !input.closest('.hidden')) {
+                    input.focus();
+                    input.select();
+                }
+                if (!await answer || graph !== comfyLoadedWorkflow) return;
+                name = input.value.trim();
+                if (!comfyNameKey(name)) {
+                    message = 'Enter a template name.';
+                    continue;
+                }
+                if (await saveTemplateToDB(name, json, true)) break;
+                message = 'Name taken. Choose another.';
+            }
+        } else {
+            await saveTemplateToDB(name, json);
+        }
+        if (graph !== comfyLoadedWorkflow) return;
+        // Keep controls, scroll position and any later edits intact.
+        showComfyTemplate(name);
+        try {
+            saveComfySession(name, json, false, JSON.stringify(graph));
+        } catch {
+            await window.appAlert('Saved in Load Saved Template. Reopen it there after restarting Resolver.', {title:'Draft storage full'});
+            return;
+        }
+        const label = save.querySelector('span');
+        label.textContent = 'Saved';
+        comfySaveFeedback = setTimeout(() => { label.textContent = 'Save'; }, 1800);
+    } catch (error) {
+        await window.appAlert(error.message, {title:'Could not save template', danger:true});
+    } finally {
+        save.disabled = saveAs.disabled = false;
+    }
 }
 
 // 2. Open the popup and show the list
@@ -1667,21 +1576,17 @@ async function handleTmplClick(event, tmpl) {
         // Update ONLY text/buttons (No list re-render)
         updateTmplStats(); 
     } else {
-        // Load Logic
+        // Older libraries can contain raw editor JSON.
         try {
-            comfyLoadedWorkflow = JSON.parse(tmpl.data);
-            document.getElementById('comfyLoadedFileName').innerText = tmpl.name;
-            buildComfyUI(comfyLoadedWorkflow);
-            
-            // PERSISTENCE FIX: Save as Active Snapshot immediately
-            localStorage.setItem('bojro_comfy_snapshot', tmpl.data);
-            localStorage.setItem('bojro_comfy_snapshot_name', tmpl.name);
-            
-            if (!comfyActiveRun && comfyConnection?.ready) {
-                document.getElementById('comfyQueueBtn').disabled = false;
-            }
-            
+            const id = ++comfyImportId;
+            const graph = await readComfyGraph(tmpl.data);
+            if (id !== comfyImportId) return;
+            const json = activateComfyGraph(tmpl.name, graph);
             closeComfyTemplateModal();
+            if (json !== tmpl.data) {
+                try { await saveTemplateToDB(tmpl.name, json); }
+                catch { comfyNote('Workflow opened. The library still holds the original file.'); }
+            }
         } catch (e) {
             await window.appAlert("Error loading template: " + e.message, { title: 'Template Load Failed', danger: true });
         }
@@ -1762,45 +1667,26 @@ async function clearAllTemplates() {
 // Function to import many JSON files at once
 // Upgraded Import Function
 async function importMultipleTemplates(event) {
-    const files = event.target.files;
-    if (!files || files.length === 0) return;
-
-    // Create a list of "tasks" for every file
-    const tasks = Array.from(files).map(file => {
-        return new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                try {
-                    const jsonStr = e.target.result;
-                    JSON.parse(jsonStr); // Check if it's a real workflow
-                    saveTemplateToDB(file.name.toUpperCase(), jsonStr);
-                } catch (err) {
-                    console.error("Skipped bad file: " + file.name);
-                }
-                resolve(); // Always finish, even if the file was bad
-            };
-            reader.readAsText(file);
-        });
-    });
-
-    // Wait for ALL files to finish loading
-    await Promise.all(tasks);
-    
-    // Refresh the list once at the end
-    renderTemplateList();
-    
-    // Clear the button so you can import again
-    event.target.value = ""; 
-    
-    if(typeof Toast !== 'undefined') {
-        Toast.show({ text: `Import process complete`, duration: 'short' });
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    const errors = [];
+    for (const file of files) {
+        try {
+            const graph = await readComfyGraph(await file.text());
+            await saveTemplateToDB(file.name.toUpperCase(), JSON.stringify(graph));
+        } catch (err) { errors.push(file.name + ' — ' + err.message); }
     }
+    renderTemplateList();
+    const message = 'Imported ' + (files.length - errors.length) + ' of ' + files.length + ' workflows.';
+    if (errors.length) await window.appAlert([message, ...errors.slice(0,4)].join('\n'), {title:'Template import'});
+    else if (typeof Toast !== 'undefined') Toast.show({text:message,duration:'short'});
 }
 
 // --- NEW MASKING FUNCTIONS (ROBUST TAB SWITCH) ---
 
 // --- NEW MASKING FUNCTIONS (ROBUST TAB SWITCH) ---
 
+let comfyEditId = 0;
 let comfyBaseImage = null; // Stores the clean, original image without orange lines
 
 // Injects a scoped style rule once so non-canvas controls inside #view-inp hide cleanly during Comfy masking
@@ -1886,7 +1772,8 @@ async function startComfyMasking(nodeId) {
         return window.appAlert(error.message, { title: 'Image Load Error', danger: true });
     }
 
-    // 2. Set Global Flags
+    if (node !== comfyNodeForControl(nodeId) || node.inputs.image !== currentImageName) return;
+    const editId = ++comfyEditId;
     isComfyMaskingMode = true;
     comfyMaskTargetNodeId = nodeId;
     if (typeof activeEditorMode !== 'undefined') activeEditorMode = 'mask';
@@ -1900,28 +1787,25 @@ async function startComfyMasking(nodeId) {
         comfyBar = document.createElement('div');
         comfyBar.id = 'comfy-mask-bar';
         comfyBar.className = 'glass-box';
-        comfyBar.style.cssText = "margin-top:10px; background:var(--accent-secondary); border:1px solid var(--accent-primary);";
         comfyBar.innerHTML = `
-            <div class="row" style="justify-content:space-between; align-items:center;">
-                <div class="row" style="width:auto; gap:10px; align-items:center;">
-                    <label style="color:white; font-weight:900; margin:0;"><i data-lucide="brush"></i> EDIT:</label>
-                    <div class="row" style="width:auto; gap:4px; background:rgba(0,0,0,0.3); padding:4px; border-radius:6px;">
-                        <div class="toggle-opt active" id="canvas-mode-mask" onclick="setCanvasMode('mask')" style="color:white; border:none; padding:4px 10px; font-size:10px;">MASK</div>
-                        <div class="toggle-opt" id="canvas-mode-paint" onclick="setCanvasMode('paint')" style="color:white; border:none; padding:4px 10px; font-size:10px;">PAINT</div>
-                        <input type="color" id="paintColorPicker" value="#ff0000" class="hidden" style="width:24px; height:24px; border:none; padding:0; cursor:pointer;" onchange="updatePaintColor(this.value)">
-                    </div>
-                </div>
-
-                <div class="row" style="width:auto; gap:10px;">
-                    <button class="btn-small" onclick="cancelComfyMasking()" style="background:rgba(0,0,0,0.2); color:white; border:none;">CANCEL</button>
-                    <button class="btn-small" onclick="finishComfyMasking()" style="background:white; color:var(--accent-secondary); font-weight:900; border:none;">APPLY</button>
-                </div>
+            <div class="comfy-brush-actions">
+                <button class="btn-small" id="canvas-mode-mask" onclick="setCanvasMode('mask')">Mask</button>
+                <button class="btn-small" id="canvas-mode-paint" onclick="setCanvasMode('paint')">Paint</button>
+                <button class="btn-small" onclick="cancelComfyMasking()">Cancel</button>
+                <button class="btn-small" id="comfyApplyMask" onclick="finishComfyMasking()">Apply</button>
             </div>
-        `;
+            <div id="paintColorPicker" class="hidden">
+                <div id="paintSwatches"></div>
+                <button class="btn-small" id="paintCustom" onclick="openPaintRgb()"><span></span>Custom RGB</button>
+            </div>`;
+        initPaintPalette(comfyBar);
         const canvasWrap = document.getElementById('canvasWrapper');
         canvasWrap.insertBefore(comfyBar, canvasWrap.firstChild);
     }
     comfyBar.classList.remove('hidden');
+    updatePaintColor(activePaintColor);
+    document.getElementById('comfyApplyMask').disabled = false;
+    document.getElementById('comfyApplyMask').innerText = 'Apply';
 
     // Reset mode toggle UI to MASK
     if (typeof setCanvasMode === 'function') setCanvasMode('mask');
@@ -1943,6 +1827,7 @@ async function startComfyMasking(nodeId) {
     img.src = imageUrl;
     
     img.onload = () => {
+        if (editId !== comfyEditId) return;
         comfyBaseImage = img;
 
         const canvas = document.getElementById('paintCanvas');
@@ -1988,12 +1873,15 @@ async function startComfyMasking(nodeId) {
     };
 
     img.onerror = async () => {
+        if (editId !== comfyEditId) return;
         await window.appAlert("Could not load image from ComfyUI server. Make sure ComfyUI is connected.", { title: 'Image Load Error', danger: true });
         cancelComfyMasking();
     };
 }
 
 function cancelComfyMasking(stayOnCurrentTab = false) {
+    ++comfyEditId;
+    closePaintRgb();
     isComfyMaskingMode = false;
     comfyMaskTargetNodeId = null;
     comfyBaseImage = null;
@@ -2069,69 +1957,43 @@ async function finishComfyMasking() {
         ctx.drawImage(layerSource, 0, 0);
     }
 
-    // 4. Export composite image to Blob
-    tempCanvas.toBlob(async (blob) => {
-        const btn = document.querySelector('#comfy-mask-bar button:last-child');
-        const oldText = btn ? btn.innerText : '';
-        if (btn) btn.innerText = "UPLOADING...";
-
-        const formData = new FormData();
-        const prefix = (typeof activeEditorMode !== 'undefined' && activeEditorMode === 'paint') ? 'paint' : 'mask';
-        const filename = `${prefix}_edit_${Date.now()}.png`;
-        
-        formData.append("image", blob, filename);
-        formData.append("overwrite", "true");
-
-        try {
-            const name = await sendComfyImage(formData);
-            // 5. Update Comfy Node Logic & Visuals
-            updateComfyValue(comfyMaskTargetNodeId, 'image', name);
-            
-            const thumbImg = document.getElementById(`thumb_${comfyMaskTargetNodeId}`);
-            const labelSpan = document.getElementById(`label_${comfyMaskTargetNodeId}`);
-            const placeholder = document.getElementById(`placeholder_${comfyMaskTargetNodeId}`);
-            
-            if (thumbImg) {
-                thumbImg.src = await comfyImageUrl(comfyConnection, name, 'input', '', true);
-                thumbImg.style.display = 'block';
-            }
-            if (placeholder) placeholder.style.display = 'none';
-            if (labelSpan) labelSpan.innerText = name;
-            
-            if (btn) btn.innerText = oldText;
-            
-            // 6. Cleanup & Return to Comfy Tab
-            cancelComfyMasking(); 
-        } catch (e) {
-            await window.appAlert("Upload Failed: " + e.message, { title: 'Upload Failed', danger: true });
-            if (btn) btn.innerText = oldText;
+    const btn = document.getElementById('comfyApplyMask');
+    if (btn.disabled) return;
+    const id = comfyMaskTargetNodeId, target = comfyNodeForControl(id);
+    const editId = comfyEditId, session = comfyConnection;
+    const current = () => editId === comfyEditId && target === comfyNodeForControl(id) && session === comfyConnection;
+    const prefix = activeEditorMode === 'paint' ? 'paint' : 'mask';
+    btn.disabled = true;
+    btn.innerText = 'Uploading…';
+    try {
+        const blob = await new Promise(resolve => tempCanvas.toBlob(resolve, 'image/png'));
+        if (!blob) throw Error('Cannot encode the edited image.');
+        if (!current()) return;
+        const form = new FormData();
+        form.append('image', blob, `${prefix}_edit_${Date.now()}.png`);
+        form.append('overwrite', 'true');
+        const name = await sendComfyImage(form);
+        if (!current()) return;
+        updateComfyValue(id, 'image', name);
+        const thumb = document.getElementById(`thumb_${id}`);
+        const label = document.getElementById(`label_${id}`);
+        if (label) label.innerText = name;
+        if (thumb) {
+            const url = await comfyImageUrl(session, name, 'input', '', true).catch(() => null);
+            if (!current()) return;
+            if (url) thumb.src = url;
+            thumb.style.display = url ? 'block' : 'none';
+            document.getElementById(`placeholder_${id}`).style.display = url ? 'none' : 'block';
         }
-    }, 'image/png');
-}
-
-// --- COLLAPSE STATE MANAGERS ---
-
-function toggleCollapse(headerElement, uniqueKey) {
-    // 1. Toggle the visibility of the next element (the content)
-    const content = headerElement.nextElementSibling;
-    const isHidden = content.classList.toggle('hidden');
-    
-    // 2. Save the new state to LocalStorage (Persistent DB)
-    // Key format: "bojro_collapse_node_50" or "bojro_collapse_resources"
-    localStorage.setItem('bojro_collapse_' + uniqueKey, isHidden);
-    
-    // 3. Optional: Rotate the arrow if it exists
-    const icon = headerElement.querySelector('svg');
-    if(icon) {
-        icon.style.transition = 'transform 0.2s';
-        icon.style.transform = isHidden ? 'rotate(-90deg)' : 'rotate(0deg)';
+        cancelComfyMasking();
+    } catch (e) {
+        if (editId === comfyEditId) await window.appAlert(e.message, {title:'Upload Failed', danger:true});
+    } finally {
+        if (editId === comfyEditId || !isComfyMaskingMode) {
+            btn.disabled = false;
+            btn.innerText = 'Apply';
+        }
     }
-}
-
-function getCollapseClass(uniqueKey) {
-    // Read from DB. Default is '' (visible) if not set.
-    // If 'true', return 'hidden' class.
-    return localStorage.getItem('bojro_collapse_' + uniqueKey) === 'true' ? 'hidden' : '';
 }
 
 // --- FIX: Expose this function to the Window scope ---
@@ -2144,7 +2006,7 @@ window.setComfyLoraStrength = function(nodeId, val, btn) {
     
     // 2. Update BOTH background values
     updateComfyValue(nodeId, 'strength_model', val);
-    updateComfyValue(nodeId, 'strength_clip', val);
+    if (comfyNodeForControl(nodeId)?.inputs?.strength_clip !== undefined) updateComfyValue(nodeId, 'strength_clip', val);
 
     // 3. Update the single visual slider
     const slider = document.getElementById(`in_${nodeId}_strength`);

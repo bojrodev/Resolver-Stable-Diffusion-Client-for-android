@@ -101,6 +101,25 @@ public class ResolverForegroundService extends Service {
         stopSelf();
     };
 
+    static volatile boolean timedOut;
+    static final int LIMIT_NOTIFICATION = 1003;
+
+    // Android 15 limits background dataSync time across the app. End the
+    // service promptly and leave submitted work on the server for recovery.
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        timedOut = true;
+        staleHandler.removeCallbacks(stale);
+        stale.run();
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        manager.notify(LIMIT_NOTIFICATION, new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(statusIcon()).setContentTitle("Background limit reached")
+                .setContentText("Open Resolver to check your jobs.")
+                .setContentIntent(openAppIntent()).setAutoCancel(true).build());
+    }
+
     private void acquireLocks() {
         // With a time limit (renewed by each update), so a lost stop can't hold them for good.
         if (wakeLock != null) wakeLock.acquire(STALE_MS + 60 * 1000L);

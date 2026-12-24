@@ -39,7 +39,7 @@ On your PC, start one of these backends on a trusted local network.
 --listen --enable-cors-header *
 ```
 
-Enter your PC’s LAN address in **Config → Connection**, then initialize Forge or tap **Connect** on the ComfyUI tab. [Setup and troubleshooting](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html)
+In **Config → Connection**, tap **Find PC** or enter your LAN address. Save profiles to switch servers. [Setup and troubleshooting](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html)
 
 **Remote ComfyUI** — In **Config → Connection → Remote**, enter your hosted server or tunnel’s HTTPS base URL, choose ComfyUI authentication, then tap **Test ComfyUI**. Works independently of Forge and Resolver Bridge. [Cloudflare Access, ngrok and hosted setup](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/remote.html)
 
@@ -54,8 +54,9 @@ Enter your PC’s LAN address in **Config → Connection**, then initialize Forg
 
 ## What you can do
 
-- **Generate and queue** with SDXL, Anima, Qwen/Z-Image, Flux, or Krea on Forge Neo. Import ComfyUI API workflows and adjust their inputs on your phone.
+- **Generate and queue** with SDXL, Anima, Qwen/Z-Image, Flux, or Krea on Forge Neo. Compare up to 12 variations and recover interrupted batches.
 - **Build prompts** with LoRAs, variants, styles, and wildcards. Lock wildcard picks for reuse or import wildcard packs from Civitai.
+- **Run ComfyUI workflows** from standard editor JSON, API exports or built-in SDXL, SD 1.5 and image-to-image starters. [Import guide](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html#template)
 - **Edit and reuse images** with inpainting, img2img, and upscaling. Browse History, copy generation settings with Analyze → Use In, and back up your setup.
 - **[Keep jobs running in the background](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/background.html)** with live previews and Android progress notifications. Enable Background Mode for screen-off use.
 - **Choose Simple or Advanced Control.** Manage ADetailer, ControlNet, and Forge Couple by model family. Install the optional [Bojro Dev Power](https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest) Windows companion with `BojroDevPower-v7-Setup.exe` to control Forge, ComfyUI and LM Studio. [Set the Wake port](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/dev-power.html) under **Config → Connection**.

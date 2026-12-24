@@ -485,6 +485,83 @@ def update_settings():
         threading.Thread(target=refresh_lm, daemon=True).start()
     return jsonify({"status": "saved", "config": config})
 
+# Advertising is an explicit, temporary action on the loopback dashboard only.
+discovery_lock = threading.Lock()
+
+
+def pc_beacon(ip, port):
+    # Send only from the selected private adapter. No inbound UDP rule needed.
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    packet = f"resolver-pc/1 {port}".encode("ascii")
+    try:
+        sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sender.bind((ip, 0))
+        while True:
+            sender.sendto(packet, ("255.255.255.255", 49536))
+            yield
+    finally:
+        sender.close()
+
+
+@app_flask.post("/api/discoverable")
+def discoverable():
+    import ipaddress
+    ip = get_local_ip()
+    addr = ipaddress.ip_address(ip)
+    if not any(addr in ipaddress.ip_network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        return jsonify(error="Connect to a private LAN first."), 400
+    if not discovery_lock.acquire(blocking=False):
+        return jsonify(error="Already discoverable. Try Find PC on your phone."), 409
+    port = get_configured_port()
+    zc = None
+    try:
+        from zeroconf import ServiceInfo, Zeroconf, IPVersion
+        service = ServiceInfo("_resolver._tcp.local.", "Resolver PC._resolver._tcp.local.",
+                              addresses=[addr.packed], port=port,
+                              server="resolver-" + ip.replace(".", "-") + ".local.")
+        zc = Zeroconf(interfaces=[ip], ip_version=IPVersion.V4Only)
+        zc.register_service(service, allow_name_change=True, ttl=60)
+    except Exception:
+        if zc:
+            zc.close()
+        zc = None
+
+    # Try each transport independently. Some Windows hosts already use mDNS.
+    beacon = pc_beacon(ip, port)
+    try:
+        next(beacon)
+    except OSError:
+        beacon = None
+        if not zc:
+            discovery_lock.release()
+            return jsonify(error="Could not advertise this PC. Enter its local IP instead."), 503
+
+    def stop_advertising():
+        try:
+            for second in range(60):
+                if quitting.wait(1) or second == 59:
+                    break
+                if beacon:
+                    try:
+                        next(beacon)
+                    except OSError:
+                        quitting.wait(59 - second)
+                        break
+            if zc:
+                zc.unregister_service(service)
+        finally:
+            try:
+                if beacon:
+                    beacon.close()
+                if zc:
+                    zc.close()
+            finally:
+                discovery_lock.release()
+
+    threading.Thread(target=stop_advertising, daemon=True).start()
+    return jsonify(ok=True)
+
+
 @app_flask.route("/api/settings/port", methods=["POST"])
 def update_port():
     payload = request.get_json(silent=True) or {}
@@ -642,6 +719,10 @@ def run_dashboard(url, check=False):
 def check_window(window):
     # Smoke test for the windowed PyInstaller build. No saved settings or service actions.
     try:
+        # Load the bundled discovery modules without advertising on the network.
+        from zeroconf import ServiceInfo, Zeroconf, IPVersion
+        ServiceInfo("_resolver._tcp.local.", "Resolver PC._resolver._tcp.local.",
+                    addresses=[socket.inet_aton("192.168.0.1")], port=5000)
         if not window.events.loaded.wait(25):
             os._exit(2)
         if not window.native.Icon or not window.native.ShowInTaskbar:
@@ -656,9 +737,10 @@ def check_window(window):
             const row = document.querySelector('[data-service="LM Studio"]');
             row.querySelector('.start-btn').click();
             row.querySelector('.stop-btn').click();
+            document.getElementById('discoverable').click();
             return paths;
         })()""")
-        if paths != ["POST /api/services/lm/start", "POST /api/services/lm/stop"]:
+        if paths != ["POST /api/services/lm/start", "POST /api/services/lm/stop", "POST /api/discoverable"]:
             os._exit(6)
     except Exception:
         os._exit(5)
@@ -871,6 +953,7 @@ HTML_TEMPLATE = """<!doctype html>
         <p class="hint">Tick On to allow phone controls. LM Studio saves automatically. Click Save for Forge and ComfyUI. Quit and the phone's LM Studio KILL close the app and unload models, including active work. Enable LAN only on trusted networks. Changes apply on the next API start.</p>
       </article>
       <article class="card wide">
+        <button class="mini" id="discoverable">Show PC on trusted LAN for 60s</button>
         <h2>App Preferences</h2><p class="hint">Anyone who can reach the Wake port can control enabled services. Use trusted Wi-Fi or an access-controlled tunnel.</p>
         <div class="pref-row">
           <label>API Port: <input type="number" id="port" style="width: 80px;" value="{{ port }}"></label>
@@ -1045,6 +1128,14 @@ HTML_TEMPLATE = """<!doctype html>
       };
     });
 
+    document.getElementById("discoverable").onclick = async function () {
+      this.disabled = true;
+      try {
+        await req("/api/discoverable", "POST");
+        this.textContent = "Discoverable for 60s · Tap Find PC";
+        setTimeout(() => { this.disabled = false; this.textContent = "Show PC on trusted LAN for 60s"; }, 60000);
+      } catch { this.disabled = false; }
+    };
     document.getElementById("apply-port").onclick = async () => {
       const field = document.getElementById("port");
       try {

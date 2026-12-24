@@ -1,0 +1,6 @@
+{
+  "version": "3.6",
+  "isNativeRequired": true,
+  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.6",
+  "note": "Resolver 3.6 adds optional PC discovery, server profiles, a new ComfyUI theme, standard ComfyUI JSON import, starter workflows, comparison grids and interrupted job recovery.\n\nInstall the 3.6 APK over your current app to keep settings and History."
+}

@@ -1,8 +1,15 @@
-const CACHE_NAME = 'resolver-v3.5';
+const CACHE_NAME = 'resolver-v3.6';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './style.css',
+  './css/workspace.css',
+  './js/comfy_import.js',
+  './js/comfy_nodes.js',
+  './js/comfy_logic.js',
+  './js/experiments.js',
+  './js/recovery.js',
+  './js/servers.js',
   './js/lucide.js',
   './icon.png',
   './fonts/Inter-Regular.woff2',

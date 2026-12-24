@@ -11,24 +11,7 @@
 
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icon.png">
-        
-    <script src="js/lucide.js"></script>
-    <script>
-    // createIcons() draws only icons not yet drawn: Lucide's own redraws every one (a drawn <svg> keeps data-lucide).
-    (function () {
-        if (!window.lucide || !lucide.createIcons) return;
-        const draw = lucide.createIcons, ATTR = 'data-lucide-new';
-        lucide.createIcons = function (opts) {
-            const o = Object.assign({}, opts), root = o.root || document;
-            if (o.nameAttr && o.nameAttr !== 'data-lucide') return draw(opts);
-            const todo = root.querySelectorAll('[data-lucide]:not(svg)');
-            if (!todo.length) return;
-            todo.forEach(el => el.setAttribute(ATTR, el.getAttribute('data-lucide')));
-            try { draw(Object.assign(o, { nameAttr: ATTR })); }
-            finally { root.querySelectorAll('[' + ATTR + ']').forEach(el => el.removeAttribute(ATTR)); }
-        };
-    })();
-    </script>
+    <link rel="preload" as="script" href="js/lucide.js">
     <script>
     // The saved theme and tab colours before the page first draws (as loadSavedTheme() and setMode() set them).
     try {
@@ -38,6 +21,7 @@
     } catch (e) {}
     </script>
 <link rel="stylesheet" href="style.css?v=2.0">
+    <link rel="stylesheet" href="css/workspace.css">
 </head>
 <body class="prompts-loading app-loading">
     <script>
@@ -3850,6 +3834,7 @@
                 <button id="genBtn" onclick="generate()" style="flex: 2; height:44px;">INITIALIZE</button>
             </div>
 
+            <button class="btn-small" id="compareSettings" style="width:100%;margin-bottom:10px" onclick="Experiments.open()">Compare settings</button>
             <div id="genRow1" class="row gen-btn-row">
                 <button id="abortGenBtn" onclick="interruptGeneration()" class="btn-small gen-abort" disabled>ABORT</button>
                 <button id="skipGenBtn" onclick="skipCurrentImage()" class="btn-small gen-skip hidden">SKIP</button>
@@ -5467,16 +5452,14 @@
         </div>
 
         <div id="view-comfy" class="hidden">
+            <div id="comfyResume" class="glass-box hidden"></div>
             <div class="glass-box" style="padding: 10px 20px;">
-                <div class="row" style="justify-content: flex-end; margin-bottom: 5px;">
-                    <button onclick="switchTab('cfg')" class="btn-icon" style="width: 24px; height: 24px;">
-                        <i data-lucide="settings-2" width="12" height="12"></i>
+                <div class="comfy-link">
+                    <button id="comfyConnectBtn" onclick="connectToComfy(true)" class="brick-btn">
+                        <i data-lucide="zap-off"></i> CONNECT
                     </button>
+                    <button onclick="switchTab('cfg')" class="btn-icon" aria-label="Settings"><i data-lucide="settings-2"></i></button>
                 </div>
-
-                <button id="comfyConnectBtn" onclick="connectToComfy()" class="brick-btn">
-                    <i data-lucide="plug"></i> CONNECT
-                </button>
                 <p id="comfyConnectionNote" class="comfy-status" role="status"></p>
             </div>
 
@@ -5492,9 +5475,21 @@
                     NO TEMPLATE LOADED
                 </div>
 
+                <div id="comfySaveActions" class="r36-actions hidden">
+                    <button id="comfySave" class="btn-small" onclick="saveComfyTemplate()">
+                        <i data-lucide="save" width="15" height="15"></i> <span aria-live="polite">Save</span>
+                    </button>
+                    <button id="comfySaveAs" class="btn-small" onclick="saveComfyTemplate(true)">
+                        <i data-lucide="copy-plus" width="15" height="15"></i> Save As
+                    </button>
+                </div>
+
                 <input type="file" id="comfyWorkflowFile" accept=".json" class="hidden" onchange="loadWorkflowFile(event)">
                 <button onclick="document.getElementById('comfyWorkflowFile').click()" class="btn-small dashed">
-                    LOAD NEW TEMPLATE
+                    IMPORT WORKFLOW · JSON
+                </button>
+                <button onclick="document.getElementById('comfyStarterModal').classList.remove('hidden')" class="btn-small" style="margin-top:10px; background:var(--bg-input); width:100%;">
+                    <i data-lucide="workflow" width="14" height="14" style="margin-right:8px;"></i> STARTER WORKFLOW
                 </button>
                 <button onclick="openComfyTemplateModal()" class="btn-small" style="margin-top:10px; background:var(--bg-input); width:100%;">
                     <i data-lucide="folder-heart" width="14" height="14" style="margin-right:8px;"></i> LOAD SAVED TEMPLATE
@@ -5514,7 +5509,7 @@
 
             <div class="glass-box" id="comfy-result-area">
                 <div class="row" style="justify-content: space-between; margin-bottom: 5px;">
-                    <label style="color:var(--accent-primary)">🔴 LIVE MONITOR</label>
+                    <label style="color:var(--accent-primary)"><i data-lucide="activity" width="14" height="14"></i> LIVE MONITOR</label>
                     <span id="comfyProgressText" style="font-size: 10px; color: var(--text-muted); font-family: monospace;">IDLE</span>
                 </div>
                 
@@ -5528,7 +5523,7 @@
 
                 <div style="margin-top: 20px; border-top: 1px solid var(--border-color); padding-top: 10px;">
                     <div class="row" style="justify-content: space-between; align-items: center; margin-bottom:10px;">
-                        <label style="color:var(--success); margin:0;">✅ FINISHED OUTPUTS</label>
+                        <label style="color:var(--success); margin:0;">OUTPUTS</label>
                         
                         <div class="row" style="width: auto; gap: 8px;">
                             <button id="comfySelectBtn" onclick="toggleComfySelectionMode()" class="btn-small" style="padding:4px 8px; font-size:var(--fs-btn-small);">SELECT</button>
@@ -5542,6 +5537,14 @@
         </div>
 
         <div id="view-que" class="hidden">
+            <div id="experimentResults"></div>
+            <div class="glass-box hidden" id="queueReview">
+                <p id="queueReviewText"></p>
+                <div class="r36-actions">
+                    <button class="btn-small" onclick="Recovery.restore(false)">Restore all to queue</button>
+                    <button class="btn-small" id="queueSkip" onclick="Recovery.restore(true)">Skip first</button>
+                </div>
+            </div>
             <div class="queue-section">
                 <div class="queue-header">
                     <span class="queue-label" style="color: var(--text-main);">QUEUE<span id="qCount-next" class="q-count"></span></span>
@@ -5785,6 +5788,21 @@
                         <i id="arr-cfg-connection" data-lucide="chevron-down" width="14" height="14" style="transition: transform 0.2s;"></i>
                     </div>
                     <div id="cfg-connection" class="col cfg-accordion-content" style="gap: 14px; padding: 0;">
+                        <div class="r36-actions" id="serverActions">
+                            <button class="btn-small" id="findPc" onclick="Servers.find()">Find PC</button>
+                            <button class="btn-small" id="runDiagnostics" onclick="Servers.diagnose()">Check servers</button>
+                        </div>
+                        <div id="diagnosticReport" role="status"></div>
+                        <div id="foundHosts" class="r36-actions"></div>
+                        <details class="r36-starters">
+                            <summary>Connection profiles</summary>
+                            <p>Addresses and ports only.</p>
+                            <div class="r36-actions">
+                                <input id="profileName" maxlength="40" placeholder="Home PC" aria-label="New profile name">
+                                <button class="btn-small" onclick="Servers.save()">Save current</button>
+                            </div>
+                            <div id="profileList"></div>
+                        </details>
                         <div class="row" style="justify-content: space-between; align-items: center; padding: 0 5px;">
                             <label class="cfg-opt" style="margin: 0; color: var(--text-main);">Connection mode</label>
                             <div class="row" style="width:auto; gap:5px;">
@@ -5793,7 +5811,6 @@
                             </div>
                             <input type="checkbox" id="cfgModeSwitch" class="hidden" onchange="saveConfiguration()">
                         </div>
-                        <p class="cfg-hint">Remote: away from home, through a tunnel such as Ngrok.</p>
 
                         <div id="container-local" class="col" style="gap: 14px; padding: 0;">
                             <div class="cfg-field">
@@ -7461,7 +7478,7 @@
             </div>
             <h3 style="margin: 0 0 10px; font-size: var(--fs-window-title); color: var(--accent-primary); text-transform: uppercase;">Enable Background Mode</h3>
             <p style="font-size: 13px; color: var(--text-muted); margin: 0 0 16px; line-height: 1.5;">
-                So Android doesn't stop a generation while the screen is off, Resolver needs to be exempt from battery optimization.
+                Allow background activity to keep generating with the screen off.
             </p>
             <button onclick="requestBatteryPerm()" class="btn-small btn-save" style="margin-bottom: 10px;">ENABLE (RECOMMENDED)</button>
             <button onclick="skipBatteryPerm()" class="btn-small btn-cancel">SKIP FOR NOW</button>
@@ -7736,6 +7753,38 @@
         </div>
     </div>
 
+    <div id="comfyStarterModal" class="modal hidden" role="dialog" aria-labelledby="comfyStarterTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="comfyStarterTitle">Starter workflow</h3>
+                <button onclick="document.getElementById('comfyStarterModal').classList.add('hidden')" class="close-btn" aria-label="Close">×</button>
+            </div>
+            <div class="comfy-choices">
+                <button class="btn-small" onclick="useComfyStarter('xl')"><i data-lucide="image"></i>SDXL</button>
+                <button class="btn-small" onclick="useComfyStarter('sd')"><i data-lucide="image"></i>SD 1.5</button>
+                <button class="btn-small" onclick="useComfyStarter('edit')"><i data-lucide="images"></i>Image to image</button>
+            </div>
+            <small>Choosing a starter replaces current edits.</small>
+        </div>
+    </div>
+    <div id="paintRgbModal" class="modal hidden" role="dialog" aria-labelledby="paintRgbTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="paintRgbTitle">Custom paint color</h3>
+                <button onclick="closePaintRgb()" class="close-btn" aria-label="Close">×</button>
+            </div>
+            <div class="paint-color-line">
+                <span id="paintPreview"></span>
+                <input id="paintHex" type="text" aria-label="Hex color" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#FF0000">
+            </div>
+            <div id="paintChannels"></div>
+            <div class="r36-actions">
+                <button class="btn-small" onclick="closePaintRgb()">Cancel</button>
+                <button id="applyPaintRgb" class="btn-small">Apply</button>
+            </div>
+        </div>
+    </div>
+
     <div id="comfyTemplateModal" class="modal hidden">
         <div class="modal-content">
             <div class="modal-header">
@@ -7929,6 +7978,23 @@
     </div>
 </div>
 
+    <script src="js/lucide.js"></script>
+    <script>
+    // createIcons() draws only icons not yet drawn: Lucide's own redraws every one (a drawn <svg> keeps data-lucide).
+    (function () {
+        if (!window.lucide || !lucide.createIcons) return;
+        const draw = lucide.createIcons, ATTR = 'data-lucide-new';
+        lucide.createIcons = function (opts) {
+            const o = Object.assign({}, opts), root = o.root || document;
+            if (o.nameAttr && o.nameAttr !== 'data-lucide') return draw(opts);
+            const todo = root.querySelectorAll('[data-lucide]:not(svg)');
+            if (!todo.length) return;
+            todo.forEach(el => el.setAttribute(ATTR, el.getAttribute('data-lucide')));
+            try { draw(Object.assign(o, { nameAttr: ATTR })); }
+            finally { root.querySelectorAll('[' + ATTR + ']').forEach(el => el.removeAttribute(ATTR)); }
+        };
+    })();
+    </script>
     <script src="js/lora.js"></script>
     <script src="js/loravariants.js"></script>
     <script src="js/loragroups.js"></script>
@@ -7964,6 +8030,8 @@
     <script src="js/engine.js"></script>
     <script src="js/jobabort.js"></script>
     <script src="js/comfy_remote.js"></script>
+    <script src="js/comfy_import.js"></script>
+    <script src="js/comfy_nodes.js"></script>
     <script src="js/comfy_logic.js"></script>
     <script src="js/updater.js"></script>
     <script src="js/notice_board.js"></script>
@@ -8003,13 +8071,26 @@
     <script src="js/promptcolors.js"></script>
     <script src="js/queueui.js"></script>
     <script src="js/advcontrol.js"></script>
+    <div class="modal hidden" id="experimentModal" role="dialog" aria-modal="true" aria-labelledby="gridTitle">
+        <div class="r36-panel">
+            <div class="r36-head"><h2 id="gridTitle">Compare settings</h2><button class="btn-small close-btn" onclick="Experiments.close()">Close</button></div>
+            <p>One image per combination, up to 12. The same seed is used unless you vary it. Keep checkpoints compatible with your current modules and lock wildcards for consistent prompts.</p>
+            <label for="gridXKind">Vary across</label>
+            <select id="gridXKind"></select>
+            <div class="grid-choices" id="gridXData"></div>
+            <label for="gridYKind">Also vary</label>
+            <select id="gridYKind"></select>
+            <div class="grid-choices" id="gridYData"></div>
+            <p role="status" id="gridError"></p>
+            <button class="btn-small r36-primary" onclick="Experiments.queue()">Add comparison to queue</button>
+        </div>
+    </div>
+    <script src="js/experiments.js"></script>
+    <script src="js/recovery.js"></script>
+    <script src="js/servers.js"></script>
     <script src="js/boot.js"></script>
     <script src="js/dockglide.js"></script>
 
-
-    <audio id="keepAliveAudio" loop>
-        <source src="silence.mp3" type="audio/mpeg">
-    </audio>
 
     <!-- Forge & Extensions (forgesys.js) -->
     <div id="fxModal" class="modal hidden">

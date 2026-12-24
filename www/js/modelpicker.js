@@ -327,7 +327,20 @@ function updateModelPickerTriggerText(selectId) {
     const selectedOption = select.options[select.selectedIndex];
     const primaryEl = btn.querySelector('.model-picker-trigger-primary');
     const subtitleEl = btn.querySelector('.model-picker-trigger-subtitle');
-    if (!selectedOption || !primaryEl) return;
+    if (!primaryEl) return;
+    if (!selectedOption) {
+        // An empty family after a successful link must not retain "Link first"
+        // or the previous PC's cached checkpoint.
+        if (kind === 'checkpoint' && selectId.endsWith('_modelSelect')) {
+            primaryEl.textContent = select.options.length ? 'Select a checkpoint' :
+                isEngineConnected ? 'No matching checkpoints' : 'Link first';
+            if (subtitleEl) {
+                subtitleEl.textContent = '';
+                subtitleEl.classList.add('hidden');
+            }
+        }
+        return;
+    }
 
     if (kind === 'detection-model') {
         primaryEl.textContent = stripModelFileExtension(selectedOption.textContent || selectedOption.value) || 'Select an option';

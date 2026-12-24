@@ -11,6 +11,49 @@ import main
 
 
 class PowerTests(unittest.TestCase):
+    def test_discovery_is_dashboard_only_and_expires(self):
+        fake = MagicMock()
+        with patch.dict(sys.modules, zeroconf=fake), patch.object(main, 'get_local_ip', return_value='192.168.1.5'), \
+                patch.object(main.threading, 'Thread') as thread, patch.object(main, 'quitting') as quitting, patch.object(main, 'pc_beacon') as beacon:
+            self.assertEqual(self.client.post('/api/discoverable', environ_overrides={'power.phone': True}).status_code, 403)
+            fake.Zeroconf.assert_not_called()
+            self.assertEqual(self.client.post('/api/discoverable').status_code, 200)
+            try:
+                self.assertEqual(self.client.post('/api/discoverable').status_code, 409)
+                fake.Zeroconf.return_value.register_service.assert_called_once_with(
+                    fake.ServiceInfo.return_value, allow_name_change=True, ttl=60)
+            finally:
+                thread.call_args.kwargs['target']()
+            beacon.assert_called_once_with('192.168.1.5', main.get_configured_port())
+            beacon.return_value.close.assert_called_once()
+            fake.Zeroconf.return_value.unregister_service.assert_called_once()
+            fake.Zeroconf.return_value.close.assert_called_once()
+            self.assertFalse(main.discovery_lock.locked())
+
+    def test_discovery_beacon_has_only_wake_port_and_stops(self):
+        with patch.object(main.socket, 'socket') as sock:
+            beacon = main.pc_beacon('192.168.0.5', 5001)
+            next(beacon)
+            next(beacon)
+            beacon.close()
+            sender = sock.return_value
+            sender.close.assert_called_once()
+            sender.bind.assert_called_once_with(('192.168.0.5', 0))
+            self.assertEqual(sender.sendto.call_count, 2)
+            sender.sendto.assert_called_with(b'resolver-pc/1 5001', ('255.255.255.255', 49536))
+
+    def test_discovery_refuses_public_interfaces_and_handles_failure(self):
+        fake = MagicMock()
+        with patch.dict(sys.modules, zeroconf=fake), patch.object(main, 'get_local_ip', return_value='203.0.113.9') as ip:
+            self.assertEqual(self.client.post('/api/discoverable').status_code, 400)
+            fake.Zeroconf.assert_not_called()
+            ip.return_value = '10.0.0.5'
+            fake.Zeroconf.return_value.register_service.side_effect = OSError()
+            with patch.object(main.socket, 'socket', side_effect=OSError()):
+                self.assertEqual(self.client.post('/api/discoverable').status_code, 503)
+            fake.Zeroconf.return_value.close.assert_called_once()
+            self.assertFalse(main.discovery_lock.locked())
+
     def setUp(self):
         self.client = main.app_flask.test_client()
         self.cli = r"C:\AI Tools\lms.exe"

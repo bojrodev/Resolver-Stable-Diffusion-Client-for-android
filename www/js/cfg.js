@@ -215,6 +215,7 @@ function toggleConnectionModeUI() {
         }
 
 
+    document.getElementById('findPc')?.classList.toggle('hidden', isRemote);
     document.getElementById('container-local').classList.toggle('hidden', isRemote);
     document.getElementById('container-external').classList.toggle('hidden', !isRemote);
     document.getElementById('connModeLocal')?.classList.toggle('active', !isRemote);
@@ -340,6 +341,7 @@ function updateConnectionStatus(service, status, message = '') {
 window.saveConfiguration = function(showToast = false) {
     // The auto-save path marks the config dirty, so the toast on leaving CFG only fires after a real edit (reset in switchTab()).
     if (!showToast) window.__cfgDirty = true;
+    if (typeof Servers !== 'undefined') Servers.clear();
     // Read Local Values
     const baseIp = document.getElementById('cfgBaseIp').value.trim();
     const isRemote = document.getElementById('cfgModeSwitch').checked;
@@ -394,6 +396,9 @@ window.saveConfiguration = function(showToast = false) {
     const previousHost = HOST;
     HOST = buildWebUIUrl();
     if (previousHost !== HOST && window.ForgeAuth) {
+        isEngineConnected = false;
+        const engine = document.getElementById('initEngineBtn');
+        paintConnector(engine,'idle');
         ForgeAuth.update(null);
         ForgeAuth.paint();
         window.ForgeSys?._forget();

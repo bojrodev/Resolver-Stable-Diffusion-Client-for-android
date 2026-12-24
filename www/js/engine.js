@@ -523,7 +523,7 @@ function controlNetMissingRequiredImage(cnScripts) {
 // Every job is stamped with the batch-grid options as they were when built: gridMaxEdge > 0 means build a grid on the device, at most this many px on its long edge (batchGridMaxEdge(), utils.js). A queued job keeps its own plan.
 function buildJobFromUI() {
     const job = buildJobFromUIRaw();
-    if (job) job.gridMaxEdge = batchGridMaxEdge();
+    if (job) { job.gridMaxEdge = batchGridMaxEdge(); job.server = HOST; }
     if (job && window.MoreSettings) window.MoreSettings.apply(job);
     if (job && typeof applyCheckpointClipSkip === 'function') applyCheckpointClipSkip(job);
     if (job && window.ForgeCouple && !window.ForgeCouple.apply(job)) return null;
@@ -918,11 +918,17 @@ function buildJobFromUIRaw() {
 // -----------------------------------------------------------
 
 // Stops the background service and its progress notification.
-async function stopProgressService() {
-    progressNotifStopped = true;
-    const svc = window.ResolverService || window.Capacitor?.Plugins?.ResolverService;
-    if (!svc) return;
-    try { await svc.stop(); } catch (e) { }
+async function stopProgressService(owner = 'forge') {
+    progressReports.delete(owner);
+    if (progressReports.size) {
+        if (progressOwner !== owner) return;
+        progressOwner = progressReports.keys().next().value;
+        return refreshProgressService(true);
+    }
+    progressOwner = null;
+    clearTimeout(pendingProgress);
+    pendingProgress = null;
+    try { await progressService()?.stop(); } catch (e) { }
 }
 // A freshly loaded page has no job, so clear any progress notification left by a page Android killed mid-job.
 stopProgressService();
@@ -937,13 +943,18 @@ function scrollToForTap(el, how) {
     const y = how === 'centre' ? r.top + r.height / 2 - dock / 2 : r.top - dock + 8;
     window.scrollTo({ top: Math.max(0, window.scrollY + y), behavior: 'instant' });
 }
-function openJobTarget(kind) {
-    const t = lastJobTarget;
+function openJobTarget(kind, completedTab) {
+    const comfy = kind === 'complete' ? completedTab === 'comfy' : progressOwner === 'comfy';
+    const t = comfy ? {tab:'comfy'} : lastJobTarget;
     if (!t) return;
     const fs = document.getElementById('fullScreenModal');
     if (fs && !fs.classList.contains('hidden') && typeof window.closeFsModal === 'function') window.closeFsModal();
     window.switchTab(t.tab);
     if (t.tab === 'que') return;
+    if (t.tab === 'comfy') {
+        requestAnimationFrame(() => scrollToForTap(document.getElementById(kind === 'complete' ? 'comfyGalleryContainer' : 'comfy-result-area'), 'centre'));
+        return;
+    }
     if (t.tab === 'gen' && t.mode && typeof setMode === 'function') setMode(t.mode);
     if (t.tab === 'inp' && t.sub && typeof setInpaintTopMode === 'function') setInpaintTopMode(t.sub);
     const inp = t.tab === 'inp';
@@ -964,7 +975,7 @@ function openJobTarget(kind) {
 window.Capacitor?.Plugins?.ResolverDevice?.addListener?.('notificationTap', () => openJobTarget('progress'));
 if (LocalNotifications && LocalNotifications.addListener) {
     LocalNotifications.addListener('localNotificationActionPerformed', a => {
-        if (a?.notification?.id === 2002) openJobTarget('complete');
+        if (a?.notification?.id === 2002) openJobTarget('complete', a.notification.extra?.tab);
     });
 }
 
@@ -1179,6 +1190,7 @@ function loraNameHtml(text) {
 }
 
 window.renderQueueAll = function() {
+    Recovery.show();
     renderList('ongoing', queueState.ongoing);
     renderList('next', queueState.next);
     renderList('completed', queueState.completed);
@@ -1234,6 +1246,7 @@ window.removeJob = function(type, index) {
 }
 
 window.clearQueueSection = function(type) {
+    if (type === 'ongoing' && isQueueRunning) return;
     queueState[type] = [];
     saveQueueState();
     renderQueueAll();
@@ -1324,8 +1337,12 @@ function jobGalleryImageCount(job) {
 // The queue job whose first image becomes its card's thumbnail (item 79).
 let queueThumbJob = null;
 window.processQueue = async function() {
+    await queueReady;
     if (jobAlreadyRunning() || await forgeBusyWithOtherJob()) return;
     if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
+    if (queueState.ongoing.length) return window.appAlert('Review the paused batch first. Restore it or skip the interrupted job.');
+    if (queueState.next.some(job => job.server && job.server !== HOST))
+        return window.appAlert('Some jobs belong to a different Forge server. Switch back or remove them before starting.');
     if (queueState.next.length === 0) {
         await window.appAlert("Queue empty!");
         return;
@@ -1348,12 +1365,18 @@ window.processQueue = async function() {
 
     if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
     // Move everything waiting in QUEUE into ACTIVE; items added later wait for the next START BATCH.
+    if (queueState.next.some(job => job.server && job.server !== HOST)) return window.appAlert('Queue server changed. Check the queue before starting.');
     queueState.ongoing.push(...queueState.next);
     queueState.next = [];
-    saveQueueState();
-    renderQueueAll();
-
+    if (!await saveQueueState() || !onForgeHost()) {
+        queueState.next.unshift(...queueState.ongoing);
+        queueState.ongoing = [];
+        renderQueueAll();
+        saveQueueState();
+        return;
+    }
     isQueueRunning = true;
+    renderQueueAll();
     refreshBusyButtons();
     lastJobTarget = { tab: 'que' };
     if (window.JobAbort) JobAbort.started();
@@ -1430,8 +1453,9 @@ window.processQueue = async function() {
                 if (queueState.completed.length > MAX_COMPLETED_HISTORY) {
                     queueState.completed.splice(0, queueState.completed.length - MAX_COMPLETED_HISTORY);
                 }
-                saveQueueState();
+                const saved = await saveQueueState();
                 renderQueueAll();
+                if (!saved) { usageStatus = 'failed'; break; }
             } catch (e) {
                 if (isAborting || e.name === 'AbortError') {
                     // ABORT from the queue, or from the Generate tab during a batch.
@@ -1454,8 +1478,6 @@ window.processQueue = async function() {
         // Recorded now, not after the popups below are dismissed.
         if (usage) { DataUsage.end(usage, usageStatus); usage = null; }
         if (usageStatus === 'ok' && queueState.ongoing.length === 0 && typeof sendCompletionNotification === 'function') {
-            // Clears the progress notification first.
-            await stopProgressService();
             await sendCompletionNotification("Images ready");
         }
         // In the background the notification says it.
@@ -1467,6 +1489,7 @@ window.processQueue = async function() {
         if (usage) DataUsage.end(usage, usageStatus);
         isQueueRunning = false;
         isAborting = false;
+        renderQueueAll();
         if (btn) {
             btn.innerText = oldText;
             btn.disabled = false;
@@ -1476,9 +1499,8 @@ window.processQueue = async function() {
         const progressBox = document.getElementById('queueProgressBox');
         if (progressBox) progressBox.classList.add('hidden');
 
-        await stopProgressService();
-
         if (typeof window.deactivateKeepAlive === 'function') window.deactivateKeepAlive();
+        await stopProgressService();
     }
 }
 
@@ -1550,6 +1572,7 @@ window.generate = async function() {
     // --- 1. START PROTECTION ---
     if (typeof window.activateKeepAlive === 'function') window.activateKeepAlive();
 
+    updateBatchNotification('Preparing generation', true);
     isSingleJobRunning = true;
     singleJobGroup = job.mode === 'inp' ? 'inp' : 'gen';
     refreshBusyButtons();
@@ -3789,9 +3812,11 @@ window.runUpscaleJob = async function() {
     const usage = window.DataUsage ? DataUsage.begin('up', 'UPSCALE') : null;
     let usageStatus = 'ok';
     // Start while the app is in front (Android 12+ blocks a background start).
+    window.activateKeepAlive('upscale');
     const upNotify = !isQueueRunning && !isSingleJobRunning;
     const upOwnsNotification = () => upNotify && !isQueueRunning && !isSingleJobRunning;
-    if (upNotify) { updateBatchNotification("Settling...", true, ""); lastJobTarget = { tab: 'inp', sub: 'upscale' }; }
+    updateBatchNotification("Preparing upscale", true, "", "upscale");
+    if (upNotify) { lastJobTarget = { tab: 'inp', sub: 'upscale' }; }
     if (window.JobAbort) JobAbort.started();
     let connectionLost = false;
 
@@ -3820,7 +3845,7 @@ window.runUpscaleJob = async function() {
             const { numerator, denominator } = upscaleTileTracker(bridge.upscale.current, bridge.upscale.total);
             lastKnownTotal = denominator;
             if (btn) btn.innerText = `Step ${numerator} / ${denominator}`;
-            if (upOwnsNotification()) updateBatchNotification("Upscaling", false, `${numerator} / ${denominator}`);
+            if (upOwnsNotification()) updateBatchNotification("Upscaling", false, `${numerator} / ${denominator}`, "upscale");
         } else if (bridge && bridgeSawActive && !bridge.upscale?.active && btn) {
             // Upscale finished on the server; the image is still coming down.
             if (!upscaleDoneAt) upscaleDoneAt = Date.now();
@@ -3842,7 +3867,7 @@ window.runUpscaleJob = async function() {
                 if (!bridgeOn) {
                     if (btn && btn.textContent === 'SETTLING...') {
                         btn.innerText = 'UPSCALING...';
-                        if (upOwnsNotification()) updateBatchNotification("Upscaling...", true, "");
+                        if (upOwnsNotification()) updateBatchNotification("Upscaling...", true, "", "upscale");
                     }
                     return;
                 }
@@ -3943,7 +3968,7 @@ window.runUpscaleJob = async function() {
         // Sends a completion notification for Upscale jobs (only fires while backgrounded).
         dlog('upscale done');
         toastIfUnwatched('upscaleBtn', 'Upscale complete');
-        if (upOwnsNotification()) await stopProgressService();
+        await stopProgressService("upscale");
         await sendCompletionNotification("Upscaled image ready");
     } catch (e) {
         usageStatus = e.name === 'AbortError' ? 'aborted' : 'failed';
@@ -3960,7 +3985,8 @@ window.runUpscaleJob = async function() {
         upscaleJobDone = true;
         BgTimer.clear(upscalePollTimeout);
         BgTimer.clear(upscaleStartPoll);
-        if (upOwnsNotification()) stopProgressService();
+        window.deactivateKeepAlive('upscale');
+        stopProgressService("upscale");
         if (btn) { btn.disabled = false; btn.innerText = oldText; }
         isUpscaleRunning = false;
         refreshBusyButtons();

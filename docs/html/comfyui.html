@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ComfyUI on Android – Import and Run Workflows | Resolver</title>
-<meta name="description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import API workflows, adjust LoRAs and monitor jobs from your phone.">
+<meta name="description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import standard and API workflows, adjust LoRAs and monitor jobs from your phone.">
 <link rel="canonical" href="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html">
 <meta property="og:type" content="website">
 <meta property="og:title" content="ComfyUI on Android – Import and Run Workflows | Resolver">
-<meta property="og:description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import API workflows, adjust LoRAs and monitor jobs from your phone.">
+<meta property="og:description" content="Use Resolver as a ComfyUI Android client. Connect locally or remotely, import standard and API workflows, adjust LoRAs and monitor jobs from your phone.">
 <meta property="og:url" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html">
 <meta property="og:image" content="https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/assets/img/logo.webp">
 <meta name="twitter:card" content="summary">
@@ -38,15 +38,18 @@
     <li><b>ngrok</b> — forward ComfyUI’s port (usually <code>8188</code>) and use the HTTPS forwarding address. Resolver handles the <a href="https://ngrok.com/docs/pricing-limits/free-plan-limits">ngrok browser warning</a> on standard ngrok domains. If the endpoint uses Basic authentication, enter that login.</li>
     <li><b>Hosted servers</b> — use the server’s direct <a href="https://docs.comfy.org/development/comfyui-server/comms_routes">ComfyUI API</a> address. Choose Basic login, Bearer token or <code>X-API-Key</code> as required. Interactive login pages and proprietary job APIs need a compatible gateway.</li>
 </ul>
-<p>Tap <b>TEST COMFYUI</b> to check queue access without generating an image. <b>Live progress</b> means the WebSocket connected. With HTTP alone, Resolver checks the submitted job’s history and downloads the finished images. Forward WebSocket upgrades on <code>/ws</code> for step counts and previews. Use the same backend for the queue, history, uploads and results.</p>
+<p>Tap <b>TEST COMFYUI</b> to check queue access without generating an image. The yellow bolt lights up when ComfyUI connects. With HTTP alone, Resolver checks the submitted job’s history and downloads the finished images. Forward WebSocket upgrades on <code>/ws</code> for step counts and previews. Use the same backend for the queue, history, uploads and results.</p>
 <p>Protect the endpoint before sharing it with your phone. A tunnel address alone gives no access control. ComfyUI credentials stay on the device, outside backups. Changing the URL or authentication method clears them.</p>
 
 <h2 id="template">Templates: your workflows</h2>
 <div class="split">
     <div>
-        <p>In ComfyUI, save your workflow in <b>API format</b>: <span class="ui plain">Workflow → Export (API)</span> (older versions: enable Dev mode, then <b>Save (API Format)</b>). Copy the <code>.json</code> to the phone.</p>
+        <p>Copy a standard ComfyUI workflow <code>.json</code> or an API export to your phone and tap <b>Import Workflow · JSON</b>. Connect first for custom nodes so Resolver can look up their inputs. Check the selected models and upload any required images before running.</p>
         <div class="opts">
-            <dl class="opt"><dt>LOAD NEW TEMPLATE</dt><dd>Opens a <code>.json</code>. It becomes the <b>ACTIVE TEMPLATE</b> and is kept for next time, with your changes.</dd></dl>
+            <dl class="opt"><dt>STARTER WORKFLOW</dt><dd>Connect to your server and pick SDXL, SD 1.5 or Image to image. Choose an installed checkpoint that matches your workflow.</dd></dl>
+            <dl class="opt"><dt>IMPORT WORKFLOW · JSON</dt><dd>Opens a <code>.json</code> and adds it to the library. Resolver remembers your latest edits as a draft when you reopen the app.</dd></dl>
+            <dl class="opt"><dt>SAVE</dt><dd>Updates the active template in Resolver’s library. The first save of a starter asks for a name.</dd></dl>
+            <dl class="opt"><dt>SAVE AS</dt><dd>Creates a named copy and switches to it. The original stays in your library. Both buttons leave the JSON file on your phone unchanged.</dd></dl>
             <dl class="opt"><dt>LOAD SAVED TEMPLATE</dt><dd>The <b>Saved Workflow</b> list: tap one to load it. <span class="ui">IMPORT</span> adds several files at once, <span class="ui">SELECT</span> then <span class="ui">DELETE SELECTED</span> removes some, <span class="ui">CLEAR ALL</span> removes all.</dd></dl>
             <dl class="opt"><dt><i data-lucide="trash-2" style="width:16px;height:16px;vertical-align:-3px"></i></dt><dd>Unloads the active template.</dd></dl>
             <dl class="opt"><dt><i data-lucide="settings-2" style="width:16px;height:16px;vertical-align:-3px"></i></dt><dd>Opens Config.</dd></dl>
@@ -58,25 +61,24 @@
 <h2 id="controls">The controls it builds</h2>
 <div class="split flip">
     <div>
-        <p>Resolver reads the workflow’s nodes and gives the common ones proper controls. Each box folds and remembers whether it’s open. Changes keep the workflow’s original node IDs, including IDs such as <code>4:9</code> from subgraphs.</p>
+        <p>Search by title, type, input name or exact node ID such as <code>#4:9</code>. Tap a linked input to jump to the node that supplies its value. Each section remembers whether you left it open.</p>
         <div class="opts">
-            <dl class="opt"><dt>Resources</dt><dd>Checkpoint, LoRA (with model and CLIP strength), VAE, CLIP / text encoder and UNET loaders, as lists filled from your ComfyUI.</dd></dl>
-            <dl class="opt"><dt>Text</dt><dd>Each <code>CLIPTextEncode</code> node’s prompt, under its title (Positive, Negative…).</dd></dl>
-            <dl class="opt"><dt>Sampler</dt><dd><code>KSampler</code> / <code>KSamplerAdvanced</code>: seed (with a random button), steps, CFG scale, sampler, schedule, denoise.</dd></dl>
-            <dl class="opt"><dt>Resolution</dt><dd><code>EmptyLatentImage</code> / <code>EmptySD3LatentImage</code>: width and height.</dd></dl>
-            <dl class="opt"><dt>Input Image</dt><dd><code>LoadImage</code>: upload a picture, and <b>Mask/Edit</b> it: the Inpaint canvas opens with <b>MASK</b> and <b>PAINT</b> (with a colour) modes, then <span class="ui">APPLY MASK</span>.</dd></dl>
-            <dl class="opt"><dt>Power Lora Loader</dt><dd>rgthree’s node: each LoRA slot with its strength, and slots to add or remove.</dd></dl>
-            <dl class="opt"><dt>Extra nodes</dt><dd>Every other node’s settings (numbers, text, switches), in a box that starts folded. Wires between nodes are left alone.</dd></dl>
+            <dl class="opt"><dt>Prompts</dt><dd>Follow positive and negative inputs to their text encoders or shared text nodes.</dd></dl>
+            <dl class="opt"><dt>Images &amp; masks</dt><dd>Upload an image and tap the brush. Choose <b>Mask</b> for a transparent cutout or <b>Paint</b> for visible color. Pick a swatch or enter RGB values or a hex code under <b>Custom RGB</b>. Tap <b>Apply</b> to upload the edit.</dd></dl>
+            <dl class="opt"><dt>Models &amp; LoRAs</dt><dd>Pick installed checkpoints, LoRAs, VAEs and encoders. Add, toggle or remove slots in rgthree’s Power LoRA Loader.</dd></dl>
+            <dl class="opt"><dt>Sampling</dt><dd>Edit the seed, steps, CFG and schedule. Advanced samplers also expose their start and end steps.</dd></dl>
+            <dl class="opt"><dt>Size &amp; latents</dt><dd>Set dimensions and batch size or follow their links to a shared source.</dd></dl>
+            <dl class="opt"><dt>Custom nodes</dt><dd>Connect for server-provided choices and numeric limits. Unsupported structured values stay read-only so edits preserve the graph.</dd></dl>
         </div>
     </div>
     <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-controls.webp" alt="Controls for a workflow" loading="lazy" width="412" height="892"></div></div><figcaption>Text, sampler and size controls.</figcaption></figure>
 </div>
 
 <h2 id="run">Run your first workflow</h2>
-<p>Start with a text-to-image workflow that already runs on your server. Export it in API format, tap <b>Load New Template</b> and change only the positive prompt. Keep the checkpoint, seed and sampler unchanged for the first test. If the template won’t open, check that you exported the API JSON rather than the editor layout.</p>
+<p>Start with a workflow that already runs on your server. Change only the positive prompt for the first test. If an editor workflow uses unsupported widgets or subgraphs, open it in ComfyUI and use <b>Workflow → Export (API)</b>. Import that file with the same button. The server still needs the workflow’s nodes and models.</p>
 <ul>
     <li><span class="ui">GENERATE</span> sends the workflow with your values; <i data-lucide="square" style="width:16px;height:16px;vertical-align:-3px"></i> stops it.</li>
-    <li><b>LIVE MONITOR</b> shows progress and previews. If updates stop, Resolver checks the server’s job history and queue.</li>
+    <li><b>LIVE MONITOR</b> shows progress and previews. The Android notification shows the current node, step count, percentage and elapsed time when available. Progress resets for each node. If live updates stop, Resolver checks job history and queue status.</li>
     <li>If Resolver can’t confirm the result, tap <span class="ui">CHECK AGAIN</span> to look up the same job. Tapping <b>GENERATE</b> again submits a new job.</li>
     <li><b>FINISHED OUTPUTS</b> includes new and cached images returned by ComfyUI. Tap an image to view or download it. Use <span class="ui">SELECT</span> and <span class="ui">SAVE (n)</span> to keep your picks in History. <span class="ui">CLEAR</span> empties the strip.</li>
     <li><b>PARTIAL DOWNLOAD</b> means only some images arrived. Resolver keeps those images and saves the last successful download to History automatically, just as it does for a complete run.</li>

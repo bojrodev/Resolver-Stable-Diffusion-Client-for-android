@@ -16,6 +16,8 @@ public class MainActivity extends BridgeActivity {
     // The splash screen, kept over the app until the web app has shown itself (ResolverBootPlugin).
     private SplashScreenViewProvider splashView;
     private boolean bootReady = false;
+    private boolean rendererGone;
+    private boolean resumed;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -35,9 +37,33 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ResolverBootPlugin.class);
         super.onCreate(savedInstanceState);
         
-        // OLD LOCKS REMOVED:
-        // The Service (ResolverForegroundService) now manages the CPU/WiFi locks.
-        // This ensures the app stays alive even if this Activity is destroyed.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bridge != null) {
+            bridge.addWebViewListener(new com.getcapacitor.WebViewListener() {
+                @Override
+                public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                    rendererGone = true;
+                    if (view.getParent() instanceof android.view.ViewGroup) {
+                        ((android.view.ViewGroup) view.getParent()).removeView(view);
+                    }
+                    // BridgeActivity destroys this view on detach. Let the new page
+                    // restore the queue and check existing prompt IDs on return.
+                    if (detail.didCrash()) finish();
+                    else if (resumed) ui.post(MainActivity.this::recoverRenderer);
+                    return true;
+                }
+            });
+        }
+    }
+
+    private void recoverRenderer() {
+        if (resumed && rendererGone && !isFinishing() && !isDestroyed() && !isChangingConfigurations()) recreate();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        resumed = true;
+        if (rendererGone) ui.post(this::recoverRenderer);
     }
 
     // Run before BridgeActivity loads the WebView or Capgo can apply a queued bundle.
@@ -79,7 +105,7 @@ public class MainActivity extends BridgeActivity {
     public void onStart() {
         super.onStart();
         // Optimize WebView for background execution
-        if (this.bridge != null && this.bridge.getWebView() != null) {
+        if (!rendererGone && this.bridge != null && this.bridge.getWebView() != null) {
             WebSettings settings = this.bridge.getWebView().getSettings();
             settings.setJavaScriptCanOpenWindowsAutomatically(true);
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
@@ -105,9 +131,10 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        resumed = false;
         super.onPause();
         // CRITICAL: Force JS timers to continue running when backgrounded
-        if (this.bridge != null && this.bridge.getWebView() != null) {
+        if (!rendererGone && this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().resumeTimers();
         }
     }

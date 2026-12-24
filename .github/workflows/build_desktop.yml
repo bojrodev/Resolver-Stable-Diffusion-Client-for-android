@@ -49,7 +49,7 @@ jobs:
         run: node --test desktop_server/test_phone.cjs
 
       - name: Build onedir application
-        run: pyinstaller --noconfirm --onedir --windowed --version-file version_info.txt --name BojroDevPower --icon="app.ico" --add-data "app.ico;." --hidden-import=pystray._win32 main.py
+        run: pyinstaller --noconfirm --onedir --windowed --version-file version_info.txt --name BojroDevPower --icon="app.ico" --add-data "app.ico;." --hidden-import=pystray._win32 --collect-submodules zeroconf main.py
         working-directory: ./desktop_server
 
       - name: Check packaged dashboard assets

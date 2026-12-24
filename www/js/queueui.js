@@ -50,14 +50,17 @@
     }
 
     function renderList(type, data) {
-        const box = $(`list-${type}`);
+        // Large queues and completed thumbnails are redrawn on tab entry.
+        if ($('view-que')?.classList.contains('hidden')) return;
+        if (type === 'completed') Experiments.render();
+        const box = $('list-' + type);
         if (!box) return;
         if (!data.length) box.innerHTML = '<div class="empty-note" style="padding:10px;">Empty</div>';
         else box.innerHTML = data.map((j, i) => card(j, type, i)).join('');
         box.querySelectorAll('.qc').forEach(el => wire(el));
         const n = $(`qCount-${type}`);
         if (n) n.textContent = data.length ? String(data.length) : '';
-        if (window.lucide) lucide.createIcons();
+        if (window.lucide) lucide.createIcons({root:box});
     }
 
     function wire(el) {

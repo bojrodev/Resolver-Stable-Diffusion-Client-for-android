@@ -1,7 +1,7 @@
 // Resolver docs: the site map. Every page (in reading order), the sidebar's groups, and the search index.
 // A page with ready: false is listed in the sidebar as coming soon and left out of search and prev / next.
 window.SITE = {
-    version: '3.5',
+    version: '3.6',
     groups: [
         { name: 'Start', pages: ['index', 'getting-started', 'remote', 'model-downloads'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
@@ -37,7 +37,10 @@ window.SITE = {
     // Search: one entry per section. t: title, p: page, h: heading id, k: words people might search for.
     index: [
         { t: 'Welcome to Resolver', p: 'index', h: '', k: 'home overview what is resolver android client forge comfyui stable diffusion' },
-        { t: 'What’s new in 3.5', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
+        { t: 'Find PC and connection profiles', p: 'getting-started', h: 'find-pc', k: 'check servers find pc discovery diagnose wifi remote' },
+        { t: 'Compare settings', p: 'queue', h: 'compare', k: 'grid variations cfg sampler checkpoint prompt seed' },
+        { t: 'Recover a batch or ComfyUI result', p: 'queue', h: 'recovery', k: 'restore paused interrupted history resume' },
+        { t: 'What’s new in 3.6', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },
@@ -165,7 +168,7 @@ window.SITE = {
         // ComfyUI
         { t: 'Remote ComfyUI', p: 'comfyui', h: 'remote', k: 'hosted ngrok cloudflare tunnel authentication websocket bearer api key' },
         { t: 'Switching on ComfyUI', p: 'comfyui', h: 'enable', k: 'comfyui comfy connect port 8188 visible tabs' },
-        { t: 'ComfyUI templates (workflows)', p: 'comfyui', h: 'template', k: 'template workflow api format export load saved json' },
+        { t: 'ComfyUI templates (workflows)', p: 'comfyui', h: 'template', k: 'template workflow api format export load saved json standard editor import starter' },
         { t: 'ComfyUI controls', p: 'comfyui', h: 'controls', k: 'ksampler clip text encode load image mask power lora loader extra nodes' },
         { t: 'Running a ComfyUI workflow', p: 'comfyui', h: 'run', k: 'live monitor finished outputs save check again partial download cached images recovery' },
         // Dev Power

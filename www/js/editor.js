@@ -1191,7 +1191,7 @@ function painting(e) {
         strokeLayerCtx.lineCap = 'round';
         strokeLayerCtx.lineJoin = 'round';
         strokeLayerCtx.globalCompositeOperation = 'source-over';
-        strokeLayerCtx.strokeStyle = 'rgba(255, 165, 0, 1)';
+        strokeLayerCtx.strokeStyle = strokeAlpha === 1 ? activePaintColor : 'rgba(255, 165, 0, 1)';
         strokeLayerCtx.lineTo(x, y);
         strokeLayerCtx.stroke();
 
@@ -1277,7 +1277,7 @@ window.undoLastStroke = async function() {
             strokeLayerCtx.clearRect(0, 0, strokeLayerCanvas.width, strokeLayerCanvas.height);
             strokeLayerCtx.drawImage(imgS, 0, 0);
             mainCtx.clearRect(0, 0, mainCanvas.width, mainCanvas.height);
-            mainCtx.globalAlpha = 0.5;
+            mainCtx.globalAlpha = isComfyMaskingMode && activeEditorMode === 'paint' ? 1 : 0.5;
             mainCtx.drawImage(strokeLayerCanvas, 0, 0);
             mainCtx.globalAlpha = 1;
         };
@@ -1667,21 +1667,67 @@ function setCanvasMode(mode) {
 }
 
 function updatePaintColor(hexColor) {
-    activePaintColor = hexColor;
+    activePaintColor = hexColor.toLowerCase();
+    document.querySelectorAll('#paintSwatches button').forEach(b => b.setAttribute('aria-pressed', b.dataset.hex === activePaintColor));
+    const preview = document.querySelector('#paintCustom span');
+    if (preview) preview.style.backgroundColor = activePaintColor;
 }
 
-// 2. The Engine Hijack (Applies chosen paint color in Comfy PAINT mode without breaking destination-out erasers)
-const originalStroke = CanvasRenderingContext2D.prototype.stroke;
-CanvasRenderingContext2D.prototype.stroke = function() {
-    if (typeof isComfyMaskingMode !== 'undefined' && isComfyMaskingMode) {
-        if (this.globalCompositeOperation !== 'destination-out') {
-            if (typeof activeEditorMode !== 'undefined' && activeEditorMode === 'paint') {
-                this.strokeStyle = typeof activePaintColor !== 'undefined' ? activePaintColor : '#ff0000';
-            }
-        }
+function initPaintPalette(bar) {
+    const swatches = bar.querySelector('#paintSwatches');
+    for (const hex of ['ff0000','ff7a00','ffeb3b','00e676','00e5ff','2979ff','d500f9','ffffff','888888','000000']) {
+        const b = document.createElement('button');
+        b.dataset.hex = '#' + hex;
+        b.setAttribute('aria-label', b.dataset.hex);
+        b.style.backgroundColor = b.dataset.hex;
+        b.onclick = () => updatePaintColor(b.dataset.hex);
+        swatches.append(b);
     }
-    originalStroke.apply(this, arguments);
-};
+}
+
+function closePaintRgb() {
+    document.getElementById('paintRgbModal').classList.add('hidden');
+}
+
+function openPaintRgb() {
+    const hex = document.getElementById('paintHex'), apply = document.getElementById('applyPaintRgb');
+    const channels = document.getElementById('paintChannels');
+    channels.replaceChildren();
+    const fields = ['Red','Green','Blue'].map(name => {
+        const row = document.createElement('div');
+        row.innerHTML = `<b>${name[0]}</b><input type="range" min="0" max="255" aria-label="${name} slider">
+            <input type="number" min="0" max="255" inputmode="numeric" aria-label="${name}">`;
+        channels.append(row);
+        return [...row.querySelectorAll('input')];
+    });
+    function sync(source) {
+        if (source === hex) {
+            const match = /^#?([0-9a-f]{6})$/i.exec(hex.value.trim());
+            if (!match) { apply.disabled = true; return; }
+            fields.forEach(([slider,number],i) => {
+                number.value = slider.value = parseInt(match[1].slice(i*2,i*2+2),16);
+            });
+        } else {
+            if (fields.some(([,n]) => !n.value || !n.validity.valid)) { apply.disabled = true; return; }
+            hex.value = '#' + fields.map(([,n]) => (+n.value).toString(16).padStart(2,'0')).join('').toUpperCase();
+        }
+        apply.disabled = false;
+        const color = '#' + hex.value.trim().replace(/^#/,'');
+        document.getElementById('paintPreview').style.backgroundColor = color;
+        apply.onclick = () => { updatePaintColor(color); closePaintRgb(); };
+    }
+    for (const [slider,number] of fields) {
+        slider.oninput = () => { number.value = slider.value; sync(slider); };
+        number.oninput = () => {
+            if (number.value && number.validity.valid) slider.value = number.value;
+            sync(number);
+        };
+    }
+    hex.value = activePaintColor.toUpperCase();
+    hex.oninput = () => sync(hex);
+    sync(hex);
+    document.getElementById('paintRgbModal').classList.remove('hidden');
+}
 
 // 3. Fail-Safe Patch for the Delete (Trash) Button
 const originalClearMask = window.clearMask;

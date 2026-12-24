@@ -205,12 +205,8 @@ window.fetch = async function(input, init) {
 // NETWORK & API COMMUNICATION
 // -----------------------------------------------------------
 function loadHostIp() {
-    // Load from new centralized config first
-    if (typeof loadConnectionConfig === 'function') {
-        loadConnectionConfig();
-    }
-    
-    if (connectionConfig.baseIp) {
+    // cfg.js already restored the connection before boot's host migration.
+    if (connectionConfig.baseIp || connectionConfig.isRemote) {
         HOST = buildWebUIUrl();
         // Update legacy field for backward compatibility if it exists
         const legacyField = document.getElementById('hostIp');
@@ -224,6 +220,28 @@ function loadHostIp() {
             if (legacyField) legacyField.value = ip;
         }
     }
+}
+
+// Keep the connector still on automatic checks. A successful check lights
+// the bolt, while a manual connection pulses the cloud until it finishes.
+function paintConnector(btn, state) {
+    if (!btn) return;
+    const comfy = btn.id === 'comfyConnectBtn';
+    const linked = comfy ? 'CONNECTED' : 'INITIALIZED';
+    const [icon,label] = {
+        idle: ['zap-off',comfy ? 'CONNECT' : 'INITIALIZE ENGINE'],
+        pending: ['zap',linked],
+        connecting: ['cloud-lightning',comfy ? 'CONNECTING...' : 'INITIALIZING...'],
+        connected: ['zap',linked],
+        failed: ['x-circle','FAILED']
+    }[state];
+    btn.classList.toggle('engine-pending',state === 'pending');
+    btn.classList.toggle('connecting',state === 'connecting');
+    btn.classList.toggle('active',state === 'connected');
+    btn.setAttribute('aria-busy',String(state === 'pending' || state === 'connecting'));
+    btn.dataset.connection = state;
+    btn.innerHTML = '<i data-lucide="' + icon + '"></i> ' + label;
+    if (window.lucide) lucide.createIcons({root:btn});
 }
 
 window.connect = async function(silent = false) {
@@ -255,22 +273,10 @@ window.connect = async function(silent = false) {
     // TARGET THE BRICK BUTTON
     const btn = document.getElementById('initEngineBtn');
 
-    // Visual State 1: Connecting
-    if (btn) {
-        // Connecting by itself while not linked: INITIALIZED, unlit, so success only lights it up.
-        if (silent && !isEngineConnected && !btn.classList.contains('active') && !btn.classList.contains('engine-pending')) {
-            btn.classList.add('engine-pending');
-            btn.innerHTML = `<i data-lucide="zap"></i> INITIALIZED`;
-            if (window.lucide) lucide.createIcons();
-        }
-        btn.classList.remove('active'); 
-        if (!silent) {
-            btn.innerHTML = `<i data-lucide="cloud-lightning"></i> INITIALIZING...`;
-            btn.classList.add('connecting'); 
-            if(window.lucide) lucide.createIcons();
-        }
-    }
+    if (!silent) paintConnector(btn,'connecting');
+    else if (!isEngineConnected) paintConnector(btn,'pending');
 
+    const checkedHost = HOST;
     try {
         // 4. TIMEOUT FOR PERMISSIONS (Prevents Plugin Hang)
         // If permissions take longer than 500ms, skip them and proceed to connect
@@ -294,6 +300,7 @@ window.connect = async function(silent = false) {
         // 3 s on the home network; a tunnel (Cloudflare, mobile data) can take longer.
         const timeoutId = setTimeout(() => controller.abort(), connectionConfig && connectionConfig.isRemote ? 8000 : 3000);
 
+        if (HOST !== checkedHost) { clearTimeout(timeoutId); return; }
         const res = await fetch(`${HOST}/sdapi/v1/sd-models`, {
             headers: getHeaders(),
             signal: controller.signal
@@ -303,22 +310,20 @@ window.connect = async function(silent = false) {
 
         if (!res.ok) throw new Error("Status " + res.status);
 
-        // Visual State 2: Success
-        if (btn) {
-            btn.classList.remove('connecting', 'engine-pending');
-            btn.classList.add('active');
-            btn.innerHTML = `<i data-lucide="zap"></i> INITIALIZED`;
-            if(window.lucide) lucide.createIcons();
-        }
+        const checkpoints = await res.json();
+        if (HOST !== checkedHost) return;
+        if (!Array.isArray(checkpoints)) throw Error('Expected a Forge model list. Check your server address.');
+        paintConnector(btn,'connected');
         isEngineConnected = true;
         
         localStorage.setItem('bojroHostIp', HOST);
         const genBtn = document.getElementById('genBtn');
         if(genBtn) genBtn.disabled = false;
 
-        // fetchControlNetOptions() also runs on every successful connection (including re-taps of Initialize Engine), because the ControlNet lists were otherwise only populated once at boot and could stay empty if the server wasn't ready then. It also populates ADetailer's ControlNet model dropdown (populateAdetailerControlNetModels()), which depends on the same fetch.
+        // ControlNet metadata belongs to the connected Forge server.
+        void fetchControlNetTypes();
         window.ImageFormat?.refresh();
-        await Promise.all([fetchModels(), fetchSamplers(), fetchSchedulers(), fetchVaes(), fetchUpscalers(), fetchAdetailerModels(), fetchControlNetOptions()]);
+        await Promise.all([fetchModels(checkpoints), fetchSamplers(), fetchSchedulers(), fetchVaes(), fetchUpscalers(), fetchAdetailerModels(), fetchControlNetOptions()]);
         fetchEmbeddingNames();
         if (window.TagComplete) TagComplete.connected();
 
@@ -331,23 +336,13 @@ window.connect = async function(silent = false) {
         });
 
     } catch (e) {
+        if (HOST !== checkedHost) return;
         // A genuine failure means the connection is gone, so a later resume can retry (unlike a brief interruption).
         isEngineConnected = false;
         window.ImageFormat?.note(null);
-        // Visual State 3: Failure
         if (btn) {
-            btn.classList.remove('connecting');
-            btn.classList.remove('active');
-            if (btn.classList.contains('engine-pending')) {
-                btn.classList.remove('engine-pending');
-                btn.innerHTML = `<i data-lucide="zap-off"></i> INITIALIZE ENGINE`;
-                if (window.lucide) lucide.createIcons();
-            }
-            
+            paintConnector(btn,silent ? 'idle' : 'failed');
             if (!silent) {
-                btn.innerHTML = `<i data-lucide="x-circle"></i> FAILED`;
-                if(window.lucide) lucide.createIcons();
-                
                 // Readable Error Messages
                 let msg = e.message;
                 if (e.name === 'AbortError') msg = "Connection Timed Out";
@@ -357,8 +352,7 @@ window.connect = async function(silent = false) {
                 await window.appAlert("Failed: " + msg, { title: 'Connection Failed', danger: true });
                 
                 setTimeout(() => {
-                    btn.innerHTML = `<i data-lucide="zap-off"></i> INITIALIZE ENGINE`;
-                    if(window.lucide) lucide.createIcons();
+                    if (btn.dataset.connection === 'failed') paintConnector(btn,'idle');
                 }, 2000);
             }
         }
@@ -395,13 +389,13 @@ function buildGroupedModelOptions(data, arch, groupLabel) {
     return groups;
 }
 
-async function fetchModels() {
+async function fetchModels(checkpoints) {
     try {
-        const res = await fetch(`${HOST}/sdapi/v1/sd-models`, {
-            headers: getHeaders()
-        });
-        const data = await res.json();
-        
+        const host = HOST;
+        const data = Array.isArray(checkpoints) ? checkpoints :
+            await (await fetch(host + '/sdapi/v1/sd-models', {headers:getHeaders()})).json();
+        if (host !== HOST) return;
+
         // SORT MODELS ALPHABETICALLY BY NAME
         data.sort((a, b) => a.model_name.localeCompare(b.model_name, undefined, {sensitivity: 'base'}));
         window.allCheckpointModels = data;
@@ -1111,12 +1105,14 @@ async function fetchControlNetTypes() {
     const typeEls = CONTROLNET_MODES.flatMap(m => [0, 1, 2].map(u => document.getElementById(`${m}_cn_${u}_controltype`))).filter(Boolean);
     if (typeEls.length === 0) return;
     try {
-        const res = await fetch(`${HOST}/controlnet/control_types`, { headers: getHeaders() });
+        const currentHost = HOST;
+        const res = await fetch(`${currentHost}/controlnet/control_types`, { headers: getHeaders() });
         if (!res.ok) {
             console.warn(`Control Type fetch: server returned ${res.status} - the selector will only offer "All".`);
             return;
         }
         const data = await res.json();
+        if (HOST !== currentHost) return;
         const types = data?.control_types;
         if (!types || typeof types !== 'object') {
             console.warn("Control Type fetch: response didn't have the expected control_types object - the selector will only offer \"All\".");
@@ -1403,8 +1399,6 @@ window.toggleControlNetMaster = function(mode, isOn) {
 }
 
 window.initControlNet = function() {
-    fetchControlNetOptions();
-    fetchControlNetTypes();
     CONTROLNET_MODES.forEach(mode => {
         // ControlNet always starts OFF at launch (control images live only in memory). Runs only at boot (initControlNet() has no other caller). The previous session's enabled units go into the master switch's "remembered enables" slot (toggleControlNetMaster()), only if something was on, so turning the master back on restores them. The stored enable flags are reset to match the screen.
         const previouslyEnabled = [0, 1, 2].map(u => localStorage.getItem(`bojro_${mode}_cn_${u}_enable`) === 'true');

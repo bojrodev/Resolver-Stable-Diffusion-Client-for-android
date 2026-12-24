@@ -1974,4 +1974,4 @@ window.toggleFolderFav = function(folder, btn) {
     mgr.saveFavorites();
 };
 
-window.addEventListener('load', () => window.LoraManager.init());
+document.addEventListener('DOMContentLoaded', () => window.LoraManager.init());

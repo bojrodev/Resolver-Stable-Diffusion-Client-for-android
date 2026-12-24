@@ -1,6 +1,6 @@
 {
   "name": "resolver-client",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "description": "Resolver Native Client",
   "main": "index.html",
   "scripts": {

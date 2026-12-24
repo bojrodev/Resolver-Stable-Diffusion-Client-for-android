@@ -1063,7 +1063,7 @@ window.clearStyleSearch = function() {
     window.StyleManager.render();
 }
 
-window.addEventListener('load', () => window.StyleManager.init());
+document.addEventListener('DOMContentLoaded', () => window.StyleManager.init());
 // The style editor's missing-wildcard line (item 65): on typing, on opening, and when the boxes are filled by code.
 document.addEventListener('DOMContentLoaded', () => {
     const modal = document.getElementById('styleEditorModal');

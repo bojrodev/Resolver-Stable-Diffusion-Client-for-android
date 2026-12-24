@@ -31,7 +31,7 @@ public class ResolverServicePlugin extends Plugin {
     public void load() {
         super.load();
         ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
-        if (cm == null) return;
+        if (cm == null || android.os.Build.VERSION.SDK_INT < 24) return;
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
@@ -89,15 +89,27 @@ public class ResolverServicePlugin extends Plugin {
         call.resolve(currentNetworkTypeResult());
     }
 
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        ResolverForegroundService.timedOut = false;
+        android.app.NotificationManager manager = getContext().getSystemService(android.app.NotificationManager.class);
+        if (manager != null) manager.cancel(ResolverForegroundService.LIMIT_NOTIFICATION);
+    }
+
     @PluginMethod()
     public void updateProgress(PluginCall call) {
+        if (ResolverForegroundService.timedOut) {
+            call.resolve();
+            return;
+        }
         String title = call.getString("title", "Processing");
         String body = call.getString("body", "Preparing...");
         int progress = call.getInt("progress", 0);
 
         try {
             ResolverForegroundService.startOrUpdateService(getContext(), title, body, progress);
-        } catch (IllegalStateException e) {
+        } catch (IllegalStateException | SecurityException e) {
             call.reject("Android could not start the progress service", e);
             return;
         }

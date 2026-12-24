@@ -20,7 +20,32 @@ try {
     document.body.classList.remove('prompts-loading');
 }
 
-// The app is shown in one go once boot has applied the saved settings (end of window.onload), or after 3 seconds.
+// Resolve exemptions early. A slow native reply must never pop a dialog
+// over the user's work after the app has already opened.
+const backgroundPrompt = (() => {
+    const modal = document.getElementById('batteryModal');
+    if (!modal || localStorage.getItem('bojroBatteryOpt')) return Promise.resolve();
+    const dismissed = new Promise(resolve => {
+        const observer = new MutationObserver(() => {
+            if (!modal.classList.contains('hidden')) return;
+            observer.disconnect();
+            resolve();
+        });
+        observer.observe(modal, {attributes:true, attributeFilter:['class']});
+    });
+    modal.classList.remove('hidden');
+    try {
+        window.Capacitor?.Plugins?.ResolverDevice?.batteryOptStatus?.().then(result => {
+            if (result?.exempt && !batteryRequestPending) {
+                localStorage.setItem('bojroBatteryOpt','true');
+                modal.classList.add('hidden');
+            }
+        }).catch(() => {});
+    } catch { /* The manual battery option remains available. */ }
+    return dismissed;
+})();
+
+// The app is shown in one go once boot has applied the saved settings (DOMContentLoaded), or after 3 seconds.
 // Android's splash screen stays up until then (ResolverBootPlugin), so the first frame is the finished app.
 function revealApp() {
     if (!document.body.classList.contains('app-loading')) return;
@@ -111,7 +136,8 @@ try {
     console.error("Immediate Batch Size/Count/Seed reset failed:", e);
 }
 
-window.onload = function() {
+// Bind the app as soon as the DOM exists, independent of media downloads.
+document.addEventListener('DOMContentLoaded', function() {
     try {
         console.log("Booting Resolver...");
 
@@ -133,46 +159,11 @@ window.onload = function() {
             console.error("Gallery cache limit / lightbox swipe setup failed:", e);
         }
 
-        // Battery Optimization Check
-        // Only when Resolver isn't exempt already (item 75: after a config reset it usually is).
-        if (!localStorage.getItem('bojroBatteryOpt')) {
-            const show = () => {
-                const batteryModal = document.getElementById('batteryModal');
-                if (batteryModal) {
-                    batteryModal.classList.remove('hidden');
-                    console.log("Battery Modal Triggered");
-                }
-            };
-            const device = window.Capacitor?.Plugins?.ResolverDevice;
-            if (device && device.batteryOptStatus) {
-                device.batteryOptStatus().then(r => {
-                    if (r && r.exempt) localStorage.setItem('bojroBatteryOpt', 'true');
-                    else show();
-                }).catch(show);
-            } else show();
-        }
-
         // 2. Initialize Database
         if (typeof initDatabase === 'function') {
             initDatabase();
         }
 
-        // 3. Load Centralized Configuration
-        loadConnectionConfig();    // cfg.js
-        
-        // 4. First-Run Check
-        if (!connectionConfig.isConfigured) {
-            console.log("First run detected - showing configuration");
-            setTimeout(() => {
-                switchTab('cfg');
-                if (typeof Toast !== 'undefined') Toast.show({
-                    text: 'Welcome! Please configure your connection settings',
-                    duration: 'long',
-                    position: 'center'
-                });
-            }, 500);
-        }
-        
         // Each tab's last checkpoint, until the server's list arrives (network.js).
         if (typeof showCachedCheckpoints === 'function') showCachedCheckpoints();
 
@@ -190,10 +181,10 @@ window.onload = function() {
         // Number boxes that put right what's typed (numberboxes.js), once the slider boxes above are marked.
         if (window.NumberBoxes) window.NumberBoxes.start();
         if (typeof loadHostIp === 'function') loadHostIp();
-        if (typeof loadQueueState === 'function') loadQueueState();
+        // Bind navigation immediately while the stored queue opens.
+        queueReady = loadQueueState().then(() => renderQueueAll());
         // The app closed mid-job: stop Forge's job if that's turned on (jobabort.js).
         if (window.JobAbort) JobAbort.checkOnLaunch();
-        if (typeof renderQueueAll === 'function') renderQueueAll();
         if (typeof loadAutoDlState === 'function') loadAutoDlState();
         if (typeof loadLlmSettings === 'function') loadLlmSettings();
 
@@ -223,11 +214,12 @@ window.onload = function() {
         if (typeof setupEditorEvents === 'function') setupEditorEvents();
         
         // 8. Request Capacitor Notification Access (Android) - System Check
+        let permissionsDone = backgroundPrompt;
         if (typeof LocalNotifications !== 'undefined' && LocalNotifications) {
-            LocalNotifications.checkPermissions().then(perm => {
+            permissionsDone = backgroundPrompt.then(() => LocalNotifications.checkPermissions()).then(perm => {
                 console.log("Notification Perm Status:", perm.display);
-                // Asked once on first launch; Android remembers a refusal ('denied') and doesn't ask again.
-                if (perm.display === 'prompt' || perm.display === 'prompt-with-rationale') return LocalNotifications.requestPermissions();
+                // 'prompt-with-rationale' follows a refusal. Leave retries to manual connection.
+                if (perm.display === 'prompt') return LocalNotifications.requestPermissions();
             }).catch(e => console.warn("Notif check failed:", e));
         }
         
@@ -318,6 +310,7 @@ window.onload = function() {
             });
 
             // 2. Show the selected view
+            document.documentElement.toggleAttribute('data-comfy', view === 'comfy');
             const target = document.getElementById('view-' + view);
             if (target) target.classList.remove('hidden');
             if (view === 'civ' && window.CivitaiTab) CivitaiTab.opened();
@@ -351,7 +344,8 @@ window.onload = function() {
             // --- RESTORED MISSING LOGIC END ---
 
             // 3. Trigger specific view logic
-            if (view === 'cfg') loadConnectionConfig();
+            if (view === 'cfg' && !document.body.classList.contains('app-loading')) loadConnectionConfig();
+            if (view === 'que') renderQueueAll();
             // Again once the grid is drawn: before that the page may be too short to get there.
             const galY = leaving !== view ? tabScrollY.gal : null;
             if (view === 'gal' && typeof loadGallery === 'function') loadGallery(galY ? () => window.scrollTo({ top: galY, behavior: 'instant' }) : undefined);
@@ -359,7 +353,7 @@ window.onload = function() {
             if (view === 'gal' && typeof placeGalleryControls === 'function') placeGalleryControls();
             
             // 4. Auto-Connect ComfyUI if opened and not connected
-            if (view === 'comfy' && typeof connectToComfy === 'function') connectToComfy();
+            if (view === 'comfy' && typeof connectToComfy === 'function') connectToComfy(false,true);
 
             // The thumb-only sliders' fake thumbs are positioned from rendered width (0 while hidden), so resync when the tab is shown.
             if (view === 'inp' && typeof syncThumbOnlySliderPosition === 'function' && typeof THUMB_ONLY_SLIDER_IDS !== 'undefined') {
@@ -514,6 +508,9 @@ window.onload = function() {
             });
         };
 
+        // Pick the initial tab before the first visible frame.
+        if (!connectionConfig.isConfigured && !window.location.hash) switchTab('cfg');
+
         // Back on Config at the Restore or Reset button that reloaded the app (backup.js, cfg.js).
         let returnTo = null;
         try { returnTo = sessionStorage.getItem('bojroReturnTo'); sessionStorage.removeItem('bojroReturnTo'); } catch (e) {}
@@ -535,6 +532,7 @@ window.onload = function() {
         // 16. SILENT AUTO-UPDATE CHECK
         // =========================================================================
         setTimeout(async () => {
+            await permissionsDone;
             // "Update Notifications" off: no automatic update popup or notice board (manual CHECK FOR UPDATES still works).
             if (localStorage.getItem('bojroUpdateNoticesOff') === 'true') {
                 console.log("Boot: Update and notice board checks are switched off.");
@@ -563,7 +561,7 @@ window.onload = function() {
             alert("App Init Failed: " + e.message);
         }
     }
-}
+}, { once: true });
 
 
 // =========================================================================
@@ -571,67 +569,56 @@ window.onload = function() {
 // =========================================================================
 
 // Global audio object
-let keepAliveAudio = new Audio('silence.mp3');
+const keepAliveAudio = new Audio();
+keepAliveAudio.preload = 'none';
+keepAliveAudio.src = 'silence.mp3';
 keepAliveAudio.loop = true;
 keepAliveAudio.volume = 0; // fully silent
 // Muted so the WebView doesn't take Android audio focus from other apps while a generation runs.
 keepAliveAudio.muted = true;
 
-let isAudioUnlocked = false;
-let keepAliveInterval = null; // The handle for our "Heartbeat" timer
-
-// 1. One-time Unlocker
+// A queue, upscale and Comfy job may overlap. Only the last job releases
+// playback. The native tick also runs when WebView timers are throttled.
+const keepAliveOwners = new Set();
+let keepAliveTimer = null;
+let unlockingAudio = false;
 function unlockAudioEngine() {
-    if (isAudioUnlocked) return;
-    
+    if (unlockingAudio) return;
+    unlockingAudio = true;
     keepAliveAudio.play().then(() => {
-        keepAliveAudio.pause();
-        keepAliveAudio.currentTime = 0;
-        isAudioUnlocked = true;
-        console.log("[Audio] Engine Unlocked - Ready");
-        
+        if (!keepAliveOwners.size) {
+            keepAliveAudio.pause();
+            keepAliveAudio.currentTime = 0;
+        }
         document.removeEventListener('click', unlockAudioEngine);
         document.removeEventListener('touchstart', unlockAudioEngine);
-    }).catch(e => {
-        console.warn("[Audio] Unlock failed:", e);
-    });
+    }).catch(() => { unlockingAudio = false; });
 }
 
-// 2. The Shield (Now with SELF-HEALING)
-window.activateKeepAlive = function() {
-    if (!isAudioUnlocked) return;
-    
-    // Prevent double-activation
-    if (keepAliveInterval) return;
-
-    console.log("[Audio] SHIELD ACTIVATED");
-    
-    // A. Play immediately
-    keepAliveAudio.play().catch(e => console.error(e));
-
-    // B. Start the "Heartbeat" (The 5-second recovery rule)
-    keepAliveInterval = setInterval(() => {
-        if (keepAliveAudio.paused) {
-            console.warn("[Audio] Focus lost! Reclaiming...");
-            keepAliveAudio.play().catch(e => console.error("Reclaim failed:", e));
-        }
-    }, 5000); // Check every 5 seconds
+function maintainGeneration() {
+    if (!keepAliveOwners.size) return;
+    if (keepAliveAudio.paused) keepAliveAudio.play().catch(() => {});
+    refreshProgressService();
+    keepAliveTimer = BgTimer.set(maintainGeneration, 5000);
 }
 
-// 3. The Release
-window.deactivateKeepAlive = function() {
-    console.log("[Audio] SHIELD DEACTIVATED");
-    
-    // A. Stop the Heartbeat
-    if (keepAliveInterval) {
-        clearInterval(keepAliveInterval);
-        keepAliveInterval = null;
-    }
+window.activateKeepAlive = function(owner = 'forge') {
+    keepAliveOwners.add(owner);
+    if (keepAliveTimer == null) maintainGeneration();
+};
 
-    // B. Stop the Audio
+window.deactivateKeepAlive = function(owner = 'forge') {
+    keepAliveOwners.delete(owner);
+    if (keepAliveOwners.size) return;
+    if (keepAliveTimer != null) BgTimer.clear(keepAliveTimer);
+    keepAliveTimer = null;
     keepAliveAudio.pause();
     keepAliveAudio.currentTime = 0;
-}
+};
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && keepAliveOwners.size) refreshProgressService(true);
+});
 
 // Attach Unlocker
 document.addEventListener('click', unlockAudioEngine);
@@ -675,10 +662,11 @@ document.addEventListener('touchstart', () => {
 
 // Hardware back (or the back gesture) closes the topmost open window or selector the same way its own close button does, and only exits the app when nothing is open.
 const BACK_CLOSERS = {
+    experimentModal: () => Experiments.close(),
     appConfirmModal: () => window.__appConfirmResolve(false),
     wiPwModal: () => document.getElementById('wiPwCancel')?.click(),
     noticeBoardModal: () => document.getElementById('noticeBoardDismiss')?.click(),
-    batteryModal: () => window.skipBatteryPerm && window.skipBatteryPerm(),
+    batteryModal: () => { if (!batteryRequestPending) window.skipBatteryPerm(); },
     'saac-img-modal': () => window.SaacManager.closeImage(),
     lpFullscreen: () => window.closeLivePreviewFullscreen(),
     autoDeleteModal: () => window.answerAutoDelete(false),

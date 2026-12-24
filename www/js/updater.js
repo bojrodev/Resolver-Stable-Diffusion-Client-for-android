@@ -176,8 +176,8 @@ function showUpdateModal(data, UpdaterPlugin) {
     modal.classList.remove('hidden');
 }
 
-// 3.5 is the first APK that can select a web patch for its own native version.
-const MIN_NATIVE_VERSION = '3.5';
+// This bundle uses the 3.6 native discovery plugin.
+const MIN_NATIVE_VERSION = '3.6';
 (async function checkNativeVersion() {
     const Updater = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.CapacitorUpdater : null;
     if (!Updater || typeof Updater.current !== 'function') return;

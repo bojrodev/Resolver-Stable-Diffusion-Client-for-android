@@ -188,39 +188,51 @@ window.__appConfirmResolve = function(result) {
 
 // --- BATTERY OPTIMIZATION HELPERS ---
 
+let batteryRequestPending = false;
 window.requestBatteryPerm = async function() {
-    localStorage.setItem('bojroBatteryOpt', 'true');
-    document.getElementById('batteryModal').classList.add('hidden');
+    if (batteryRequestPending) return;
+    batteryRequestPending = true;
+    const modal = document.getElementById('batteryModal');
+    const buttons = modal.querySelectorAll('button');
+    buttons.forEach(button => button.disabled = true);
     const say = text => { if (typeof Toast !== 'undefined') Toast.show({ text, duration: 'short' }); };
-    // Asks Android first (item 75): nothing opens when Resolver is already exempt.
-    const device = window.Capacitor?.Plugins?.ResolverDevice;
-    if (device && device.requestBatteryExemption) {
-        try {
-            const r = await device.requestBatteryExemption();
-            say(r && r.already ? 'Background mode is already on' : r && r.opened ? 'Opening Settings...' : "Couldn't open Settings");
-            return;
-        } catch (e) { }
+    try {
+        const device = window.Capacitor?.Plugins?.ResolverDevice;
+        if (device?.requestBatteryExemption) {
+            const result = await device.requestBatteryExemption();
+            if (!result?.already && !result?.opened) throw Error('No battery settings');
+            if (result.already || result.exempt) say('Background mode is on');
+            else if (result.exempt === false) say('Battery optimization is still on');
+        } else {
+            // Legacy APKs without ResolverDevice.
+            const svc = window.Capacitor?.Plugins?.ResolverService || (typeof ResolverService !== 'undefined' && ResolverService);
+            if (!svc?.requestBatteryOpt) throw Error('No battery settings');
+            await svc.requestBatteryOpt();
+        }
+        // Hiding this dialog releases the notification permission request.
+        window.skipBatteryPerm();
+    } catch {
+        say("Couldn't open Settings. Try App info → Battery.");
+    } finally {
+        buttons.forEach(button => button.disabled = false);
+        batteryRequestPending = false;
     }
-    // An older app build: the old way.
-    const svc = window.Capacitor?.Plugins?.ResolverService || (typeof ResolverService !== 'undefined' ? ResolverService : null);
-    if (svc) svc.requestBatteryOpt();
-    say('Opening Settings...');
-}
+};
 
 window.skipBatteryPerm = function() {
     localStorage.setItem('bojroBatteryOpt', 'true');
     document.getElementById('batteryModal').classList.add('hidden');
-}
+};
 
 // --- QUEUE PERSISTENCE HELPERS ---
 
-function loadQueueState() {
-    const saved = localStorage.getItem('bojroQueueState');
-    if (saved) {
-        try {
-            const parsed = JSON.parse(saved);
+let queueReady = Promise.resolve();
+async function loadQueueState() {
+    try {
+        const parsed = await Recovery.read();
+        if (parsed) {
             if (parsed.ongoing) queueState.ongoing = parsed.ongoing;
-            if (parsed.next) queueState.next = parsed.next;
+            if (Array.isArray(parsed.next)) queueState.next = parsed.next.concat(queueState.next);
             if (parsed.completed) queueState.completed = parsed.completed;
             updateQueueBadge();
 
@@ -239,18 +251,14 @@ function loadQueueState() {
                 }
                 if (changed && typeof saveQueueState === 'function') saveQueueState();
             }
-        } catch (e) {}
-    }
+        }
+    } catch (e) { console.warn('Cannot restore the queue',e); }
 }
 
 async function saveQueueState() {
-    try {
-        localStorage.setItem('bojroQueueState', JSON.stringify(queueState));
-    } catch (e) {
-        console.error(e);
-        await window.appAlert("Couldn't save queue state: " + e.message, { title: 'Error', danger: true });
-    }
     updateQueueBadge();
+    await queueReady;
+    return Recovery.write();
 }
 
 function updateQueueBadge() {
@@ -308,81 +316,57 @@ function setupBackgroundListeners() {
     });
 }
 
-let lastNotifTime = 0; // Tracks the last time we updated Android
-let lastProgress = -1; // Tracks the last progress % we sent
-let progressNotifStopped = false; // set by stopProgressService() (engine.js)
-
-async function updateBatchNotification(title, force = false, body = "") {
-    if (progressNotifStopped && !force) {
-        if (window.dbg) window.dbg(`late notification update dropped: ${title}`);
-        return;
-    }
-    progressNotifStopped = false;
-    let progressVal = 0;
-    
-    // 1. Calculate Progress %
+// Only one foreground notification exists. Retain each running job's last
+// status so finishing one never tears down another job's CPU and Wi-Fi locks.
+const progressReports = new Map();
+let lastNotifTime = 0;
+let progressOwner = null;
+let pendingProgress = null;
+function progressService() {
+    return window.Capacitor?.Plugins?.ResolverService || window.ResolverService;
+}
+async function refreshProgressService(force = false) {
+    const report = progressReports.get(progressOwner);
+    if (!report || (!force && Date.now() - lastNotifTime < 45000)) return;
+    lastNotifTime = Date.now();
+    clearTimeout(pendingProgress);
+    pendingProgress = null;
     try {
-        // "Step 50 / 62 [1 face]": the numbers either side of the slash.
-        const m = body ? /(\d+)\s*\/\s*(\d+)/.exec(body) : null;
-        if (m) {
-            const current = parseInt(m[1], 10) || 0, total = parseInt(m[2], 10) || 1;
-            if (total > 0) progressVal = Math.min(100, Math.floor((current / total) * 100));
-        }
+        await progressService()?.updateProgress(report);
     } catch (e) {
-        progressVal = 0;
-    }
-
-    // 2. THROTTLING LOGIC (The Fix)
-    const now = Date.now();
-    // Only update if:
-    // a. 'force' is true (e.g., Generation is Done)
-    // b. OR it has been more than 250ms since the last update (Android drops updates beyond ~5 a second)
-    // c. OR progress is 0% (Start) or 100% (Finish)
-    if (!force && (now - lastNotifTime < 250) && progressVal !== 0 && progressVal !== 100) {
-        return; // SKIP this update (Prevent freezing)
-    }
-
-    // 3. Update the Timers
-    lastNotifTime = now;
-    lastProgress = progressVal;
-
-    // 4. Send to Native Service (Safely)
-    // We check multiple places where the plugin might exist
-    const svc = (typeof ResolverService !== 'undefined' ? ResolverService : null) || 
-                (window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.ResolverService : null);
-
-    // Step counts go in the title, which Android shows even when collapsed; "Step" dropped so 4-digit counts fit.
-    if (body && body.includes(" / ")) {
-        title = `${title.replace(/\.+$/, '')}: ${body.replace(/^Step /, '').replace(/\s*\/\s*/, '/')}`;
-        body = "";
-    }
-    // One line, as the button reads; nothing under it (item 53).
-    if (body) { title = `${title.replace(/\.+$/, '')}: ${body}`; body = ""; }
-
-    if (svc) {
-        try {
-            const t0 = Date.now();
-            await svc.updateProgress({
-                title: title,
-                body: body,
-                progress: progressVal
-            });
-            // Debug log: a slow reply from the native side.
-            if (window.dbg && Date.now() - t0 > 1000) window.dbg(`native notification update took ${Date.now() - t0}ms`);
-        } catch (e) {
-            if (window.dbg) window.dbg('native notification update failed: ' + e);
-            console.error("Native Service Error:", e);
-        }
+        if (window.dbg) window.dbg('Native progress unavailable: ' + e);
     }
 }
 
-async function sendCompletionNotification(msg) {
+async function updateBatchNotification(title, force = false, body = '', owner = 'forge', percent) {
+    if (!force && !progressReports.has(owner)) return;
+    const steps = body.match(/(\d+)\s*\/\s*(\d+)/);
+    const progress = percent ?? (steps && +steps[2] ? +steps[1] * 100 / +steps[2] : 0);
+    if (body && owner !== 'comfy') {
+        title = title.replace(/\.+$/, '') + ': ' + body.replace(/^Step /, '').replace(/\s*\/\s*/, '/');
+        body = '';
+    }
+    progressReports.set(owner, {title, body, progress:Math.max(0, Math.min(100, Math.round(progress)))});
+    progressOwner = owner;
+    const wait = 250 - (Date.now() - lastNotifTime);
+    if (!force && wait > 0 && progress < 100) {
+        if (pendingProgress == null) pendingProgress = setTimeout(() => {
+            pendingProgress = null;
+            refreshProgressService(true);
+        }, wait);
+        return;
+    }
+    return refreshProgressService(true);
+}
+
+async function sendCompletionNotification(msg, tab, title = 'Generation Complete') {
     // Only fire an OS notification when the app isn't in the foreground.
     if (document.hidden && LocalNotifications) {
         try {
             await LocalNotifications.schedule({
                 notifications: [{
-                    title: "Generation Complete",
+                    title,
+                    extra: { tab: tab || null },
                     body: msg,
                     id: 2002,
                     channelId: 'gen_complete_channel',
