@@ -49,7 +49,20 @@ body.nav-open .sidebar { transform: none; visibility: visible; }
 .paths span { font-size: 15px; line-height: 1.5; }
 .paths a:hover { text-decoration: none; }
 .paths a:hover b { text-decoration: underline; text-underline-offset: 4px; }
-.tour { max-width: 880px; margin-inline: auto; }
+.demo, .tour { max-width: 880px; margin-inline: auto; }
+.demo-player {
+    display: block; position: relative; width: 100%; aspect-ratio: 16 / 9;
+    overflow: hidden; border: 0; border-radius: 16px; background: #080e17;
+}
+.demo-player img { display: block; width: 100%; height: auto; }
+.demo-player span {
+    position: absolute; bottom: 5%; left: 4%; display: flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-radius: 20px; background: #fff; color: #111;
+    font-size: clamp(12px, 2vw, 16px); line-height: 1.4; font-weight: 700;
+}
+.demo-player svg { width: 1em; height: 1em; fill: currentColor; }
+.demo-player:is(:hover, :focus-visible) span { background: #ffe536; }
+.demo p { font-size: 14px; text-align: center; }
 @media (max-width: 1120px) { .home-links { display: none; } }
 @media (max-width: 800px) {
     .intro { grid-template-columns: minmax(0, 1fr); text-align: center; gap: 38px; }

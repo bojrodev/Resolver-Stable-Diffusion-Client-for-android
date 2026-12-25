@@ -13,6 +13,10 @@
 [![Read the docs](https://img.shields.io/badge/Read%20the-Docs-FF9800?style=for-the-badge&logo=readthedocs&logoColor=white)](https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/)
 [![Support the developer](https://img.shields.io/badge/SUPPORT-Donate-00C853?style=for-the-badge&logo=tether&logoColor=white)](https://bojrodev.github.io)
 
+<a href="https://www.youtube.com/watch?v=nvFnQ-r9-KQ"><img src="docs/html/assets/img/behind-resolver.webp" width="600" alt="Watch Stable Diffusion from Bed on YouTube"></a>
+
+**[Watch the 3-minute demo](https://www.youtube.com/watch?v=nvFnQ-r9-KQ)** · [Connect to Forge Neo](https://www.youtube.com/watch?v=nvFnQ-r9-KQ&t=84s) · [Edit a ComfyUI workflow](https://www.youtube.com/watch?v=nvFnQ-r9-KQ&t=144s)
+
 <table>
   <tr>
     <td align="center"><img src="docs/html/assets/img/shots/gen-sdxl.webp" width="190" alt="Forge generation with the SDXL tab selected"><br><b>Forge generation</b></td>

@@ -246,6 +246,22 @@
     // ---------- widgets ----------
     const W = {};
 
+    // Keep the poster local until the visitor chooses to play the demo.
+    W.video = link => {
+        link.addEventListener('click', e => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            e.preventDefault();
+            const player = document.createElement('iframe');
+            player.className = link.className;
+            player.title = 'Stable Diffusion from bed with Resolver';
+            player.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+            player.referrerPolicy = 'strict-origin-when-cross-origin';
+            player.src = 'https://www.youtube-nocookie.com/embed/' + new URL(link.href).searchParams.get('v') + '?autoplay=1';
+            link.replaceWith(player);
+            player.focus({ preventScroll: true });
+        });
+    };
+
     // Home: the app tour. The dock switches the phone between tabs; on Generate, the model chips switch model (and accent).
     W.tour = el => {
         const TABS = {
