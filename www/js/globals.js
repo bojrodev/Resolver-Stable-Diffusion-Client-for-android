@@ -4,7 +4,7 @@ if (typeof lucide !== 'undefined') {
 }
 
 // Single source of truth for the app version (used by the backup version check).
-const APP_VERSION = '3.6';
+const APP_VERSION = '3.7';
 const BRIDGE_SETUP_URL = 'https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/resolver-bridge.html';
 const BRIDGE_ZIP_URL = 'https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest/download/resolver-bridge.zip';
 

@@ -3023,7 +3023,13 @@ window.loadGallery = function(onShown, fresh = false) {
             // The small thumbnail (generateThumbnail(), utils.js); the full image only if there's none.
             img.src = item.thumbnail || item.data;
             // The viewer's full image starts loading as the finger goes down.
-            if (window.GalleryLite) img.addEventListener('pointerdown', () => GalleryLite.prefetch(item.id), { passive: true });
+            if (item.video) {
+                const play = document.createElement('span');
+                play.className = 'cn-video-play';
+                play.textContent = '▶';
+                container.appendChild(play);
+                img.alt = 'Play ' + item.video.name;
+            } else if (window.GalleryLite) img.addEventListener('pointerdown', () => GalleryLite.prefetch(item.id), { passive: true });
             img.className = 'gal-thumb';
             // A long press (and slide) is selection's: not Android's image drag.
             img.draggable = false;
@@ -3057,7 +3063,7 @@ window.loadGallery = function(onShown, fresh = false) {
             const badgesOff = galleryBadgesOff();
             const badgeNames = [...(item.badges || []), ...(item.upscale ? ['UP'] : []), fmt.toUpperCase()].filter(n => !badgesOff.has(n));
             const badgeOrder = ['JPG', 'PNG', 'WEBP', 'HR', 'INP', 'IMG', 'AD', 'CN', 'FC', 'UP'];
-            if (badgeNames.length) {
+            if (!item.video && badgeNames.length) {
                 const badgeRow = document.createElement('div');
                 badgeRow.className = 'gal-badges';
                 badgeOrder.filter(n => badgeNames.includes(n)).forEach(n => {
@@ -3478,6 +3484,10 @@ window.downloadSelectedImages = async function() {
     const todo = ids.filter(id => !skip.has(id));
     let n = 0;
     for (const id of todo) {
+        if (allGalleryImagesData.some(item => item.id === id && item.video)) {
+            if ((await ComfyVideo.historyAction(id,true))?.cancelled) break;
+            continue;
+        }
         const data = await GalleryLite.load(id);
         if (data && await saveToMobileGallery(data, 'bojro', '', null, true)) n++;
     }
@@ -3527,7 +3537,7 @@ window.deleteSelectedImages = async function() {
     const sel = [...selectedImageIds], n = sel.length;
     // Favourites only with Include N favourites ticked; the title counts what would go.
     const favs = window.GalleryFavs ? GalleryFavs.ids() : new Set(), k = sel.filter(id => favs.has(id)).length;
-    const titleOf = withFavs => { const m = withFavs ? n : n - k; return `Delete ${m} image${m === 1 ? '' : 's'}?`; };
+    const titleOf = withFavs => { const m = withFavs ? n : n - k; return `Delete ${m} item${m === 1 ? '' : 's'}?`; };
     const box = document.getElementById('appConfirmCheck'), okBtn = document.getElementById('appConfirmOkBtn');
     const onShow = () => {
         if (!k || !box) return;
@@ -3566,7 +3576,7 @@ window.shareSelectedImages = async function() {
     const ids = [...selectedImageIds];
     if (!ids.length) return;
     const device = window.Capacitor?.Plugins?.ResolverDevice;
-    const HOLD = `Preparing ${ids.length} image${ids.length === 1 ? '' : 's'}...`;
+    const HOLD = `Preparing ${ids.length} item${ids.length === 1 ? '' : 's'}...`;
     if (ids.length > 2 && typeof Toast !== 'undefined') Toast.show({ text: HOLD, duration: 'hold' });
     try {
         const files = [], names = new Set();
@@ -3578,6 +3588,11 @@ window.shareSelectedImages = async function() {
                     q.onerror = () => res(null);
                 } catch (e) { res(null); }
             });
+            if (rec?.video) {
+                if (rec.video.file) await window.Capacitor.Plugins.ComfyVideo.stageShare({file:rec.video.file,reset:!files.length});
+                files.push({blob:rec.videoBlob,name:rec.video.name,video:true,mime:rec.videoBlob?.type || 'video/*'});
+                continue;
+            }
             const data = rec && rec.data;
             if (!data) continue;
             let name = typeof buildOutputFileName === 'function' ? await buildOutputFileName(data, 'bojro', '', null) : `bojro-${ids[i]}.png`;
@@ -3589,10 +3604,13 @@ window.shareSelectedImages = async function() {
             files.push({ data, name, mime });
         }
         if (!files.length) throw new Error('no images');
-        if (device && device.shareStaged) await device.shareStaged();
+        if (device && device.shareStaged) {
+            const videos = files.filter(f => f.video).length;
+            await device.shareStaged({mime:videos === files.length ? 'video/*' : videos ? '*/*' : 'image/*'});
+        }
         else if (device && device.shareImage && files.length === 1) await device.shareImage({ data: files[0].data.split(',')[1], name: files[0].name, mime: files[0].mime });
         else {
-            const list = await Promise.all(files.map(async f => new File([await fetchImageBlob(f.data)], f.name, { type: f.mime })));
+            const list = await Promise.all(files.map(async f => new File([f.blob || await fetchImageBlob(f.data)], f.name, { type: f.mime })));
             await navigator.share({ files: list });
         }
     } catch (e) {
@@ -4123,9 +4141,11 @@ function setImageSizeFromPng(img, dataUrl) {
 
 // Converts the tapped thumbnail's page index to its absolute position in the full dataset, so navigation crosses pages.
 window.openFullscreenFromGallery = function(index) {
+    const item = allGalleryImagesData[(galleryPage - 1) * galleryPerPage() + index];
+    if (item?.video) return ComfyVideo.historyAction(item.id);
     fullscreenOpenedFromGalleryGrid = true;
-    currentGalleryImages = [...allGalleryImagesData];
-    currentGalleryIndex = (galleryPage - 1) * galleryPerPage() + index;
+    currentGalleryImages = allGalleryImagesData.filter(entry => !entry.video);
+    currentGalleryIndex = currentGalleryImages.indexOf(item);
     updateLightboxImage();
     document.getElementById('fullScreenModal').classList.remove('hidden');
 }
@@ -4709,7 +4729,9 @@ window.downloadCurrent = async function() {
 window.closeFsModal = () => {
     document.getElementById('fullScreenModal').classList.add('hidden');
     if (fullscreenOpenedFromGalleryGrid && currentGalleryImages && currentGalleryImages.length > 0) {
-        const newPage = Math.floor(currentGalleryIndex / galleryPerPage()) + 1;
+        // Videos occupy grid cells but have their own player outside the photo swipe list.
+        const gridIndex = allGalleryImagesData.findIndex(item => item.id === currentGalleryImages[currentGalleryIndex]?.id);
+        const newPage = Math.floor((gridIndex < 0 ? currentGalleryIndex : gridIndex) / galleryPerPage()) + 1;
         if (newPage !== galleryPage) {
             galleryPage = newPage;
             if (typeof loadGallery === 'function') loadGallery();

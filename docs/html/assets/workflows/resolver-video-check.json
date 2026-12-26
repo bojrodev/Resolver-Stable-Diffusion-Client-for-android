@@ -1,0 +1,18 @@
+{
+  "1": {
+    "class_type": "LoadVideo",
+    "inputs": {"file": ""},
+    "_meta": {"title": "Choose a short test clip"}
+  },
+  "2": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "video": ["1", 0],
+      "filename_prefix": "Resolver/video-check",
+      "format": "mp4",
+      "format.codec": "h264",
+      "codec": "h264"
+    },
+    "_meta": {"title": "Save MP4"}
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "version": "3.7",
+  "isNativeRequired": true,
+  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.7",
+  "note": "Resolver 3.7 brings ComfyUI video workflows to Android. Upload and preview input clips, watch results on loop, save from fullscreen and replay videos from History.\n\nInstall the 3.7 APK over your current app to keep settings and History."
+}

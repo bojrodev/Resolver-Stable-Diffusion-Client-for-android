@@ -665,8 +665,12 @@ let IMAGE_SAVE_TIMEOUT_MS = 15000;
 // `upscale` ({scale, seed}) marks an Upscale result; `badges` lists its gallery badges.
 // `wc`: the image's wildcard picks (Reroll, wcreroll.js).
 function saveImageToDBInBackground(base64, upscale = null, badges = null, wc = null) {
+    return queueHistorySave(() => saveImageToDB(base64, upscale, badges, wc));
+}
+
+function queueHistorySave(write) {
     imageSavesPending++;
-    const saved = imageSaveChain.then(() => saveImageToDB(base64, upscale, badges, wc)).catch(() => null);
+    const saved = imageSaveChain.then(write).catch(err => { console.warn('History save failed',err); return null; });
     imageSaveChain = saved.then(() => {
         imageSavesPending--;
         if (!imageSavesPending && typeof scheduleGalleryRefresh === 'function') scheduleGalleryRefresh();

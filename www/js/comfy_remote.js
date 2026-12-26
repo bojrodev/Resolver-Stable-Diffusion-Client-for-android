@@ -100,7 +100,7 @@ const ComfyRemote = (() => {
             else options.body.push({
                 key, type: 'base64File', value: (await comfyBlobDataUrl(value)).split(',')[1],
                 fileName: value.name.replace(/[^\w. -]/g, '_'),
-                contentType: /^image\/[\w.+-]+$/.test(value.type) ? value.type : 'application/octet-stream'
+                contentType: /^(image|video)\/[\w.+-]+$/.test(value.type) ? value.type : 'application/octet-stream'
             });
         }
     }

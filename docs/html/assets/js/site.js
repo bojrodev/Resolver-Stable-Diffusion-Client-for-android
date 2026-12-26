@@ -1,7 +1,7 @@
 // Resolver docs: the site map. Every page (in reading order), the sidebar's groups, and the search index.
 // A page with ready: false is listed in the sidebar as coming soon and left out of search and prev / next.
 window.SITE = {
-    version: '3.6',
+    version: '3.7',
     groups: [
         { name: 'Start', pages: ['index', 'getting-started', 'remote', 'model-downloads'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
@@ -40,7 +40,7 @@ window.SITE = {
         { t: 'Find PC and connection profiles', p: 'getting-started', h: 'find-pc', k: 'check servers find pc discovery diagnose wifi remote' },
         { t: 'Compare settings', p: 'queue', h: 'compare', k: 'grid variations cfg sampler checkpoint prompt seed' },
         { t: 'Recover a batch or ComfyUI result', p: 'queue', h: 'recovery', k: 'restore paused interrupted history resume' },
-        { t: 'What’s new in 3.6', p: 'index', h: 'whats-new', k: 'release changelog update latest apk' },
+        { t: 'What’s new in 3.7', p: 'index', h: 'whats-new', k: 'release changelog update latest apk video' },
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },
@@ -169,6 +169,7 @@ window.SITE = {
         { t: 'Remote ComfyUI', p: 'comfyui', h: 'remote', k: 'hosted ngrok cloudflare tunnel authentication websocket bearer api key' },
         { t: 'Switching on ComfyUI', p: 'comfyui', h: 'enable', k: 'comfyui comfy connect port 8188 visible tabs' },
         { t: 'Import and save ComfyUI workflows', p: 'comfyui', h: 'template', k: 'template workflow api format export load saved json standard editor import starter save as copy draft' },
+        { t: 'ComfyUI video workflows', p: 'comfyui', h: 'video', k: 'upload preview clip mp4 loadvideo savevideo vhs video combine playback loop fullscreen download history' },
         { t: 'ComfyUI controls', p: 'comfyui', h: 'controls', k: 'ksampler clip text encode load image mask power lora loader extra nodes' },
         { t: 'Running a ComfyUI workflow', p: 'comfyui', h: 'run', k: 'live monitor finished outputs save check again partial download cached images recovery' },
         // Dev Power

@@ -1,10 +1,12 @@
-const CACHE_NAME = 'resolver-v3.6';
+const CACHE_NAME = 'resolver-v3.7';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './style.css',
   './css/workspace.css',
   './js/comfy_import.js',
+  './js/comfy_remote.js',
+  './js/comfy_video.js',
   './js/comfy_nodes.js',
   './js/comfy_logic.js',
   './js/experiments.js',
@@ -48,7 +50,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   
   // Exclude API calls or data URIs
-  if (['/sdapi/', '/resolver-bridge/', '/forge-neo-progress-bridge/'].some(path => url.pathname.includes(path)) || url.protocol === 'data:') {
+  if (['/sdapi/', '/resolver-bridge/', '/forge-neo-progress-bridge/', '/_capacitor_file_/'].some(path => url.pathname.includes(path)) || url.protocol === 'data:' || url.protocol === 'blob:') {
     return; 
   }
 

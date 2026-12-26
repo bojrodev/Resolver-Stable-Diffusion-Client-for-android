@@ -281,6 +281,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const TAB_SCROLL_KEPT = ['gen', 'inp', 'gal', 'cfg'];
         const tabScrollY = {};
         window.switchTab = function(view) {
+            if (view !== 'comfy' && typeof ComfyVideo !== 'undefined') ComfyVideo.leave();
             // "Configuration Saved" fires when CFG is left for another tab (checked before views are hidden).
             const cfgViewEl = document.getElementById('view-cfg');
             const leavingCfg = view !== 'cfg' && cfgViewEl && !cfgViewEl.classList.contains('hidden');
@@ -353,6 +354,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (view === 'gal' && typeof placeGalleryControls === 'function') placeGalleryControls();
             
             // 4. Auto-Connect ComfyUI if opened and not connected
+            if (view === 'comfy' && typeof ComfyVideo !== 'undefined') ComfyVideo.enter();
             if (view === 'comfy' && typeof connectToComfy === 'function') connectToComfy(false,true);
 
             // The thumb-only sliders' fake thumbs are positioned from rendered width (0 while hidden), so resync when the tab is shown.
@@ -662,6 +664,7 @@ document.addEventListener('touchstart', () => {
 
 // Hardware back (or the back gesture) closes the topmost open window or selector the same way its own close button does, and only exits the app when nothing is open.
 const BACK_CLOSERS = {
+    rvFullscreen: () => ComfyVideo.close(),
     experimentModal: () => Experiments.close(),
     appConfirmModal: () => window.__appConfirmResolve(false),
     wiPwModal: () => document.getElementById('wiPwCancel')?.click(),
@@ -780,7 +783,7 @@ document.addEventListener('DOMContentLoaded', wireBackdrops);
 })();
 
 function topmostOverlay() {
-    const open = [...document.querySelectorAll('.modal:not(.hidden), #saac-img-modal.active')]
+    const open = [...document.querySelectorAll('.modal:not(.hidden), #saac-img-modal.active, #rvFullscreen')]
         .filter(el => el.getClientRects().length && getComputedStyle(el).display !== 'none');
     if (!open.length) return null;
     const z = el => parseInt(getComputedStyle(el).zIndex, 10) || 0;

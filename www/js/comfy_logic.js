@@ -805,6 +805,10 @@ function comfyNodeProgress(run, node, value, max) {
 
 async function queueComfyPrompt() {
     if (comfyActiveRun || !comfyLoadedWorkflow) return;
+    if (typeof ComfyVideo !== 'undefined') {
+        if (ComfyVideo.uploading) return window.appAlert('Wait for the video upload to finish.');
+        ComfyVideo.hide();
+    }
     if (!comfyConnection?.ready) return window.appAlert("Not Connected!");
     const run = comfyActiveRun = newComfyRun(comfyConnection);
     Recovery.refresh();
@@ -961,12 +965,11 @@ function handleComfyRunMessage(run, { type, data }) {
 
     if (type === 'executed') {
         run.started = true;
-        for (const image of data.output?.images || []) {
-            if (!image?.filename) continue;
-            const path = comfyImagePath(image.filename, image.type || 'output', image.subfolder);
+        for (const image of ComfyVideo.outputs(data.output)) {
+            const path = comfyImagePath(image.filename, image.type, image.subfolder);
             if (run.images.has(path)) continue;
             run.images.set(path, image);
-            if (!run.session.remote) showComfyOutput(run, run.session.baseUrl + path);
+            if (!run.session.remote && !image.video) showComfyOutput(run, run.session.baseUrl + path);
         }
     } else if (type === 'execution_start' || (type === 'executing' && data.node != null)) {
         comfyNodeProgress(run, data.node);
@@ -993,21 +996,28 @@ function handleComfyRunMessage(run, { type, data }) {
 }
 
 function showComfyOutput(run, url) {
+    const video = typeof url !== 'string';
     run.outputs.push(url);
     const gallery = document.getElementById('comfyGalleryContainer');
     if (gallery) {
         const tile = document.createElement('div');
         tile.className = 'gallery-item';
-        const img = new Image();
-        img.src = url;
+        if (video) ComfyVideo.tile(tile,url);
+        else {
+            const img = new Image();
+            img.src = url;
+            tile.append(img);
+        }
         const tag = document.createElement('div');
         tag.className = 'gallery-tag';
-        tag.textContent = 'OUTPUT ' + (gallery.children.length + 1);
-        tile.append(img, tag);
+        tag.textContent = (video ? 'VIDEO ' : 'OUTPUT ') + (gallery.children.length + 1);
+        tile.append(tag);
         tile.onclick = () => handleComfyItemClick(tile, url);
         gallery.appendChild(tile);
     }
     releaseComfyPreview();
+    if (video) return ComfyVideo.show(url);
+    ComfyVideo.hide();
     const preview = document.getElementById('comfyLivePreview');
     preview.src = url;
     preview.style.opacity = 1;
@@ -1020,20 +1030,25 @@ async function downloadComfyOutputs(run) {
     BgTimer.clear(run.historyTimer);
     let failure;
     // Local images were already displayed as their events or history arrived.
-    if (!run.session.remote) return finishComfyRun(run, 'COMPLETE');
-    let index = 0;
-    for (const image of run.images.values()) {
-        reportComfy(run, 'Downloading', `Image ${++index} / ${run.images.size}`, (index - 1) * 100 / run.images.size);
+    let index = run.outputs.length;
+    for (const [path,image] of run.images) {
+        if (!run.session.remote && !image.video) continue;
+        reportComfy(run, 'Downloading', `${image.video ? 'Video' : 'Image'} ${++index} / ${run.images.size}`, (index - 1) * 100 / run.images.size);
         document.getElementById('comfyProgressText').innerText = 'DOWNLOADING';
         try {
-            const url = await comfyImageUrl(run.session, image.filename, image.type || 'output', image.subfolder);
-            if (run !== comfyActiveRun) return;
+            const url = image.video ? await ComfyVideo.download(run.session,image,path)
+                : await comfyImageUrl(run.session, image.filename, image.type, image.subfolder);
+            if (run !== comfyActiveRun) {
+                if (image.video) ComfyVideo.release(url);
+                return;
+            }
             showComfyOutput(run, url);
+            if (image.video) ComfyVideo.remember(url);
         } catch (e) { failure = e; }
     }
     if (run !== comfyActiveRun) return;
     finishComfyRun(run, !failure ? 'COMPLETE' : run.outputs.length ? 'PARTIAL DOWNLOAD' : 'DOWNLOAD FAILED');
-    if (failure) window.appAlert(`Retrieved ${run.outputs.length} of ${run.images.size} images. ${failure.message}`, { title: 'ComfyUI download', danger: true });
+    if (failure) window.appAlert(`Retrieved ${run.outputs.length} of ${run.images.size} outputs. ${failure.message}`, { title: 'ComfyUI download', danger: true });
 }
 
 // A proxy may accept HTTP but reject the socket upgrade, or drop it mid-job.
@@ -1207,10 +1222,15 @@ function finishComfyRun(run, status) {
     if (completed) {
         const count = run.outputs.length;
         const elapsed = Math.round((Date.now() - run.trackingSince) / 1000);
-        const detail = partial ? `${count} / ${run.images.size} images downloaded` : `${count} image${count === 1 ? '' : 's'}`;
+        const videos = run.outputs.filter(o => typeof o !== 'string');
+        const images = count - videos.length;
+        const detail = partial ? `${count} / ${run.images.size} outputs downloaded` :
+            [images && `${images} image${images === 1 ? '' : 's'}`, videos.length && `${videos.length} video${videos.length === 1 ? '' : 's'}`].filter(Boolean).join(', ') || 'No media returned';
         sendCompletionNotification(`${detail} · ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2,'0')}`,
             'comfy', partial ? 'ComfyUI · Partial download' : 'ComfyUI · Complete');
-        const lastImage = run.outputs[run.outputs.length - 1];
+        if (!count) comfyNote('No media returned. Connect a Save Video or Save Image node and check the server output.');
+        if (videos.length && typeof run.outputs[count-1] === 'string') ComfyVideo.show(videos[videos.length-1]);
+        const lastImage = run.outputs.filter(o => typeof o === 'string').pop();
         if (lastImage) {
             saveComfyToMainGallery(lastImage).catch(error => {
                 window.appAlert(error.message, { title: 'Could Not Save ComfyUI Output', danger: true });
@@ -1303,6 +1323,9 @@ async function forceComfyDownload(url) {
 
 // --- 7. CLEAR UI ---
 function clearComfyResults() {
+    if (comfyActiveRun) return comfyNote('Wait for the job to finish before clearing outputs.');
+    ComfyVideo.clear();
+    selectedComfyImages.clear();
     releaseComfyPreview();
     const gallery = document.getElementById('comfyGalleryContainer');
     if (gallery) gallery.innerHTML = "";
@@ -1319,7 +1342,6 @@ function clearComfyResults() {
     const txt = document.getElementById('comfyProgressText');
     if (txt) txt.innerText = "IDLE";
     
-    if (comfyActiveRun) comfyActiveRun.outputs.length = 0;
     
     // Force exit selection mode if active
     if(isComfySelectionMode) toggleComfySelectionMode();
@@ -1365,7 +1387,8 @@ function handleComfyItemClick(element, url) {
         updateComfySelectionUI();
     } else {
         // Standard View Mode (Fullscreen)
-        viewComfyImage(url);
+        if (typeof url === 'string') viewComfyImage(url);
+        else ComfyVideo.show(url,true);
     }
 }
 
@@ -1391,10 +1414,17 @@ async function saveSelectedComfyImages() {
     btn.disabled = true;
     btn.innerText = 'SAVING...';
     try {
-        const results = await Promise.allSettled([...selectedComfyImages.values()].map(saveComfyToMainGallery));
-        const failed = results.filter(result => result.status === 'rejected').length;
+        // Android opens one destination picker at a time for selected videos.
+        const selected = [...selectedComfyImages.values()];
+        let failed = 0;
+        for (const item of selected) {
+            try {
+                if (typeof item === 'string') await saveComfyToMainGallery(item);
+                else if ((await ComfyVideo.save(item))?.cancelled) break;
+            } catch { failed++; }
+        }
         if (failed) {
-            await window.appAlert(`Could not save ${failed} of ${results.length} selected images.`, { title: 'Save Failed', danger: true });
+            await window.appAlert(`Could not save ${failed} of ${selected.length} selected outputs.`, { title: 'Save Failed', danger: true });
         }
         if (isComfySelectionMode) toggleComfySelectionMode();
     } finally {

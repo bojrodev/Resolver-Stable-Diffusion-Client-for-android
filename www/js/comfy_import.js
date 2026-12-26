@@ -9,6 +9,7 @@ const ComfyImport = (() => {
         KSamplerAdvanced: 'add_noise noise_seed steps cfg sampler_name scheduler start_at_step end_at_step return_with_leftover_noise',
         VAEDecode: '', VAEEncode: '', PreviewImage: '', SaveImage: 'filename_prefix',
         LoadImage: 'image', LoadImageMask: 'image channel', VAELoader: 'vae_name',
+        LoadVideo: 'file', SaveWEBM: 'filename_prefix codec fps crf', GetVideoComponents: '',
         LoraLoader: 'lora_name strength_model strength_clip', LoraLoaderModelOnly: 'lora_name strength_model',
         UNETLoader: 'unet_name weight_dtype', CLIPLoader: 'clip_name type device',
         DualCLIPLoader: 'clip_name1 clip_name2 type device', CLIPSetLastLayer: 'stop_at_clip_layer',
@@ -43,21 +44,32 @@ const ComfyImport = (() => {
         return graph;
     }
 
-    async function fieldsFor(node, schema) {
-        if (core.has(node.type)) return core.get(node.type).split(' ').filter(Boolean).map(name => ({name}));
-        const info = await schema?.(node.type);
-        if (!info?.input) fail('Cannot read ' + node.type + '. Connect to ComfyUI with this node installed.');
+    function widgetFields(info, prefix = '') {
         const fields = [];
         for (const group of ['required', 'optional']) {
             const specs = info.input[group] || {};
             for (const name of info.input_order?.[group] || Object.keys(specs)) {
                 const [type, opts] = specs[name] || [];
-                if (!opts?.forceInput && (Array.isArray(type) || ['STRING','INT','FLOAT','BOOLEAN','COMBO'].includes(type))) {
-                    fields.push({name:key(name), control:opts?.control_after_generate, type, optional:group === 'optional'});
+                if (!opts?.forceInput && (Array.isArray(type) || ['STRING','INT','FLOAT','BOOLEAN','COMBO','COMFY_DYNAMICCOMBO_V3'].includes(type))) {
+                    fields.push({name:prefix+key(name), control:opts?.control_after_generate, type, optional:group === 'optional',
+                        branches:type === 'COMFY_DYNAMICCOMBO_V3' ? opts?.options : null});
                 }
             }
         }
         return fields;
+    }
+
+    async function fieldsFor(node, schema) {
+        if (core.has(node.type)) return core.get(node.type).split(' ').filter(Boolean).map(name => ({name}));
+        const info = await schema?.(node.type);
+        if (info?.input) return widgetFields(info);
+        // Older exports have a flat codec. Newer servers declare nested format.codec.
+        if (node.type === 'SaveVideo') {
+            const nested = node.widgets_values?.length === 4 || node.widgets_values?.['format.codec'] != null;
+            return ['filename_prefix','format',...(nested ? ['format.codec'] : []),'codec'].map(name=>({name,optional:name==='codec'}));
+        }
+        if (node.type === 'CreateVideo') return ['fps','bit_depth','color_space','chroma_subsampling','codec'].map(name=>({name,optional:name!=='fps'}));
+        fail('Cannot read ' + node.type + '. Connect to ComfyUI with this node installed.');
     }
 
     // A saved subgraph is a reusable definition. Give every instance its own
@@ -185,7 +197,8 @@ const ComfyImport = (() => {
             let pos = 0;
             const compact = !named && fields.some(f => f.name in inputs) &&
                 fields.filter(f => !(f.name in inputs)).length === values.length;
-            for (const {name,type,optional,control:hasControl} of fields) {
+            for (let i=0; i<fields.length; i++) {
+                const {name,type,optional,control:hasControl,branches} = fields[i];
                 if ((compact || named) && name in inputs) continue;
                 const v = named ? named[name] : values[pos++];
                 if (!named && (name === 'seed' || name === 'noise_seed' || hasControl) && control.has(values[pos])) pos++;
@@ -196,8 +209,19 @@ const ComfyImport = (() => {
                     (type === 'BOOLEAN' && typeof v !== 'boolean') ||
                     (type === 'STRING' && typeof v !== 'string')) fail('Cannot map ' + n.type + ' #' + id + ' · ' + name + '.');
                 inputs[name] = v;
+                if (branches) {
+                    const branch = branches.find(b=>b.key===v);
+                    if (!branch) fail('Unknown option for ' + n.type + ' · ' + name + '.');
+                    fields.splice(i+1,0,...widgetFields({input:branch.inputs},name+'.'));
+                }
             }
-            if (!named && pos < values.length && !['LoadImage','LoadImageMask','PreviewImage'].includes(n.type)) fail('Extra widgets on ' + n.type + ' #' + id + '.');
+            // VideoHelperSuite adds encoder widgets to the selected format at runtime.
+            if (named && n.type === 'VHS_VideoCombine') {
+                for (const [k,v] of Object.entries(named)) {
+                    if (!(k in inputs) && k !== 'videopreview' && ['string','number','boolean'].includes(typeof v)) inputs[key(k)] = v;
+                }
+            }
+            if (!named && pos < values.length && !['LoadImage','LoadImageMask','LoadVideo','PreviewImage'].includes(n.type)) fail('Extra widgets on ' + n.type + ' #' + id + '.');
             result[id] = {class_type:n.type,inputs,_meta:{title:typeof n.title === 'string' && n.title || n.type}};
         }
         for (const n of Object.values(result)) {

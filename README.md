@@ -68,11 +68,12 @@ Tap any screenshot to open it at full size.
 
 - **[Forge Neo][forge]** — Keep separate checkpoints, prompts and settings for SDXL, Anima, Qwen/Z-Image, Flux and Krea.
 - **[ComfyUI][comfy]** — Import standard workflow JSON or API exports, edit node inputs and save a copy with **Save As**.
+- **[ComfyUI video][video]** — Upload a clip from Android, preview it before generating, then watch the result on loop or save it from fullscreen.
 - **[Prompt tools][prompts]** — Mix LoRAs, styles and wildcards, or expand an idea with [Magic Prompt][magic].
 - **[Queue and compare][queue]** — Try up to 12 combinations of settings side by side with the same seed.
 - **[Background mode][background]** — Lock your phone and check progress from Android notifications.
 - **[Image editing][edit]** — Use inpainting to fix a detail, redraw with img2img or upscale a favorite result.
-- **[History][history]** — Search past images by prompt, checkpoint or date and reuse their settings.
+- **[History][history]** — Replay videos, search images by prompt, checkpoint or date, and reuse generation settings.
 - **[Analyze][analyze]** — Read generation settings from an image and tap **Use In** to try them yourself.
 - **[Extensions][extensions]** — Choose which model tabs show ControlNet, ADetailer and Forge Couple.
 
@@ -262,6 +263,7 @@ Resolver is licensed under [GPLv3](LICENSE). Resolver Bridge uses the [MIT licen
 [obtainium]: https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/getting-started.html#obtainium
 [forge]: https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/generate.html
 [comfy]: https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html
+[video]: https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/comfyui.html#video
 [prompts]: https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/prompting.html
 [queue]: https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/queue.html
 [background]: https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/background.html

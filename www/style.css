@@ -3454,6 +3454,47 @@ body.hide-gen-spinner #inpLoadingSpinner { display: none !important; }
     aspect-ratio: 1;
 }
 
+.cn-video-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.cn-video-actions button { min-width:0; min-height:44px; padding:8px 5px; white-space:normal; }
+.cn-video-actions .cn-video-preview { color:var(--accent-primary); }
+.rv-player { width:100%; min-width:0; color:#fff; background:#000; --rv-yellow:#ffe64d; }
+.rv-screen { position:relative; min-height:120px; display:grid; place-items:center; }
+.rv-screen video { display:block; width:100%; max-height:58vh; object-fit:contain; }
+.rv-message { position:absolute; padding:16px; font-size:13px; pointer-events:none; text-align:center; }
+.rv-controls { background:#151519; padding:10px 12px; }
+.rv-info, .rv-buttons { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.rv-name { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#ddd; }
+.rv-clock { font:12px monospace; flex:none; color:#efefef; }
+.rv-player .rv-seek {
+    display:block; width:100%; margin:0; padding:0; height:32px; border:0; box-shadow:none; appearance:none;
+    background:linear-gradient(to right,var(--rv-yellow) var(--pos,0%),#494951 var(--pos,0%)) center/100% 4px no-repeat;
+    touch-action:pan-y; accent-color:var(--rv-yellow);
+}
+.rv-seek::-webkit-slider-thumb { appearance:none; background:var(--rv-yellow); width:14px; height:14px; border-radius:50%; }
+.rv-buttons { max-width:390px; margin:auto; }
+.rv-buttons .btn-icon { flex-shrink:1; min-width:0; border-radius:50%; }
+.rv-buttons .btn-icon:not(.fs-download) { background:#2d2d35; color:white; border:0; }
+.rv-buttons .btn-icon.rv-toggle { color:#171716; background:var(--rv-yellow); }
+.rv-buttons .btn-icon.rv-loop[aria-pressed=true] { color:var(--rv-yellow); background:#ffe64d20; }
+.rv-buttons .btn-icon svg { width:20px; height:20px; }
+.rv-buttons :is(.rv-toggle,.rv-sound):not(.active) > :last-child,
+.rv-buttons .active > :first-child, #comfyVideoPanel .fs-close, #rvFullscreen .rv-expand { display:none; }
+#rvFullscreen {
+    position:fixed; inset:0; z-index:3500; display:flex; flex-direction:column; overscroll-behavior:none;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    box-sizing:border-box; touch-action:none;
+}
+#rvFullscreen .rv-screen { flex:1; min-height:0; display:flex; }
+#rvFullscreen video { height:100%; max-height:none; }
+#rvFullscreen .rv-message { width:100%; box-sizing:border-box; }
+#rvFullscreen .rv-controls { padding:12px 16px 16px; background:#0f0f12; }
+#view-comfy .cn-video-play, #savedGalleryGrid .cn-video-play {
+    pointer-events:none;
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    border-radius:50%; background:#000b; color:#ffe64d; padding:10px 14px;
+}
+#view-comfy .gallery-item video { pointer-events:none; }
+#view-comfy .gallery-item video,
 #view-comfy .gallery-item img {
     width: 100%;
     height: 100%;

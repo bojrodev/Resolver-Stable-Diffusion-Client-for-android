@@ -5519,6 +5519,27 @@
                 
                 <div style="background: #000; border-radius: var(--radius-sm); min-height: 200px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--border-color);">
                     <img id="comfyLivePreview" style="max-width: 100%; opacity: 0.3;">
+                    <div id="comfyVideoPanel" class="rv-player" hidden>
+                        <div class="rv-screen">
+                            <video id="comfyVideoPlayer" muted loop playsinline preload="metadata" aria-label="Video"></video>
+                            <span class="rv-message" role="status"></span>
+                        </div>
+                        <div class="rv-controls">
+                            <div class="rv-info">
+                                <small id="comfyVideoName" class="rv-name"></small>
+                                <span class="rv-clock"></span>
+                            </div>
+                            <input class="rv-seek" type="range" aria-label="Seek video" min="0" max="1" step="any" value="0">
+                            <div class="rv-buttons">
+                                <button type="button" class="btn-icon fs-act rv-toggle" aria-label="Play"><i data-lucide="play"></i><i data-lucide="pause"></i></button>
+                                <button type="button" class="btn-icon fs-act rv-sound" aria-label="Unmute"><i data-lucide="volume-x"></i><i data-lucide="volume-2"></i></button>
+                                <button type="button" class="btn-icon fs-act rv-loop" aria-label="Loop" aria-pressed="true"><i data-lucide="repeat"></i></button>
+                                <button type="button" class="btn-icon fs-act fs-download" id="comfyVideoSave" aria-label="Save video"><i data-lucide="download"></i></button>
+                                <button type="button" class="btn-icon fs-act rv-expand" aria-label="Fullscreen"><i data-lucide="maximize"></i></button>
+                                <button type="button" class="btn-icon fs-act fs-close" aria-label="Close"><i data-lucide="x"></i></button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <div style="margin-top: 20px; border-top: 1px solid var(--border-color); padding-top: 10px;">
@@ -8031,6 +8052,7 @@
     <script src="js/jobabort.js"></script>
     <script src="js/comfy_remote.js"></script>
     <script src="js/comfy_import.js"></script>
+    <script src="js/comfy_video.js"></script>
     <script src="js/comfy_nodes.js"></script>
     <script src="js/comfy_logic.js"></script>
     <script src="js/updater.js"></script>

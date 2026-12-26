@@ -19,7 +19,7 @@ function isPowerSlot(field, value) {
 }
 
 const ComfyNodes = (() => {
-    const groups = ['Prompts','Images & masks','Models & LoRAs','Sampling','Size & latents','Conditioning','Processing','Outputs','Other nodes'];
+    const groups = ['Prompts','Video inputs','Images & masks','Models & LoRAs','Sampling','Size & latents','Conditioning','Processing','Outputs','Other nodes'];
     const lists = new Map(Object.entries({
         ckpt_name:'checkpoints', lora_name:'loras', vae_name:'vaes', unet_name:'unets',
         sampler_name:'samplers', scheduler:'schedulers'
@@ -34,7 +34,8 @@ const ComfyNodes = (() => {
     const linked = (graph,v) => Array.isArray(v) && v.length === 2 && Number.isInteger(v[1]) &&
         ['string','number'].includes(typeof v[0]) && Object.prototype.hasOwnProperty.call(graph,v[0]);
     function group({class_type:type,inputs}) {
-        if (/^(save|preview)|output|comparer|maskpreview/i.test(type)) return 'Outputs';
+        if (/^(save|preview)|output|comparer|maskpreview|VideoCombine/i.test(type)) return 'Outputs';
+        if (Object.keys(inputs).some(k=>typeof inputs[k]==='string' && ComfyVideo.input(type,k))) return 'Video inputs';
         if (/textencode|primitivestring|prompt/i.test(type) ||
             Object.keys(inputs).some(k => isText(type,k) && typeof inputs[k] === 'string')) return 'Prompts';
         if (/loadimage|image.*color|^mask|mask$|blur|inpaint|^imagecrop/i.test(type)) return 'Images & masks';
@@ -67,6 +68,47 @@ const ComfyNodes = (() => {
             }
         }
         return roles;
+    }
+
+    // Newer SaveVideo versions nest codec and encoder settings under the format.
+    // Follow the server's selected branch, retaining the flat keys on older servers.
+    function specFor(info,inputs,key) {
+        let group = info?.input, prefix = '', spec;
+        for (const name of key.split('.')) {
+            spec = group?.required?.[name] ?? group?.optional?.[name];
+            prefix = prefix ? prefix+'.'+name : name;
+            group = spec?.[0] === 'COMFY_DYNAMICCOMBO_V3'
+                ? spec[1]?.options?.find(o=>o.key===inputs[prefix])?.inputs : null;
+        }
+        return spec;
+    }
+
+    function dynamicField(row,id,node,key,options) {
+        const inputs = node.inputs;
+        const select = document.createElement('select');
+        select.id = 'in_'+safeId(id)+'_'+safeId(key);
+        const keys = options.map(o=>o.key);
+        if (!keys.includes(inputs[key])) keys.unshift(inputs[key]);
+        keys.forEach(k=>select.add(new Option(k,k,false,k===inputs[key])));
+        const title = row.querySelector('label');
+        title.textContent = key.replaceAll('.', ' / ');
+        row.replaceChildren(title,select);
+        select.onchange = () => {
+            // Drop obsolete encoder fields when switching containers.
+            for (const k of Object.keys(inputs)) if (k.startsWith(key+'.')) delete inputs[k];
+            function defaults(path,branch) {
+                for (const [field,[kind,opts]] of Object.entries(branch?.inputs?.required || {})) {
+                    const name = path+'.'+field;
+                    if (kind === 'COMFY_DYNAMICCOMBO_V3' && opts?.options?.length) {
+                        inputs[name] = opts.options[0].key;
+                        defaults(name,opts.options[0]);
+                    } else if (opts?.default != null) inputs[name] = opts.default;
+                }
+            }
+            defaults(key,options.find(o=>o.key===select.value));
+            updateComfyValue(safeId(id),key,select.value);
+            buildComfyUI(comfyLoadedWorkflow);
+        };
     }
 
     function fieldControl(parent, id, node, key, onSchema) {
@@ -104,6 +146,7 @@ const ComfyNodes = (() => {
         } else control.type = 'text';
         control.value = value;
         row.append(control);
+        if (typeof value==='string' && ComfyVideo.input(type,key)) ComfyVideo.addUpload(row,id,node,key);
         let slider;
         if (typeof value === 'number' && ranges.has(key)) {
             const [min,max,step] = ranges.get(key);
@@ -135,13 +178,20 @@ const ComfyNodes = (() => {
         // Enhance only this field when metadata arrives. Never replace an active
         // edit, a different workflow or a value with the server's default.
         onSchema(info => {
-            const spec = info?.input?.required?.[key] ?? info?.input?.optional?.[key];
+            const spec = info?.input?.required?.[key] ?? info?.input?.optional?.[key] ?? specFor(info,node.inputs,key);
             if (!Array.isArray(spec) || !row.isConnected || document.activeElement === control || node.inputs[key] !== value) return;
             const [kind, opts] = spec;
+            if (kind === 'COMFY_DYNAMICCOMBO_V3' && Array.isArray(opts?.options)) {
+                if (opts.hidden && key==='codec' && 'format.codec' in node.inputs) return row.remove();
+                return dynamicField(row,id,node,key,opts.options);
+            }
+            const video = typeof value==='string' && ComfyVideo.input(type,key,opts);
+            if (video) ComfyVideo.addUpload(row,id,node,key);
             const choices = kind === 'COMBO' ? opts?.options : kind;
             if (Array.isArray(choices) && choices.length && choices.every(x => typeof x === typeof value)) {
                 row.replaceChildren();
                 addComfyDropdown(row,id,key,label,choices,value);
+                if (video) ComfyVideo.addUpload(row,id,node,key);
             } else if (typeof value === 'number') {
                 if (kind === 'INT') control.step = 1;
                 if (Number.isFinite(opts?.min)) control.min = Math.min(value,opts.min);
@@ -239,7 +289,7 @@ const ComfyNodes = (() => {
             header.append(name,count);
             section.append(header);
             remember(section, name === 'Models & LoRAs' ? 'resources' : 'group_' + name,
-                ['Prompts','Sampling','Images & masks','Models & LoRAs'].includes(name));
+                ['Prompts','Sampling','Video inputs','Images & masks','Models & LoRAs'].includes(name));
             sections.set(section,{ids,count});
             root.append(section);
             for (const id of ids) {

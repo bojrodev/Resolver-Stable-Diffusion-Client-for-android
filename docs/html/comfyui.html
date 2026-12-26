@@ -84,14 +84,25 @@
     <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/tab-comfy-controls.webp" alt="Node search above the positive and negative CLIP text inputs" loading="lazy" width="412" height="892"></div></div><figcaption>Search by node name, ID or input.</figcaption></figure>
 </div>
 
+<h2 id="video">Use a video workflow in Resolver 3.7</h2>
+<p>Connect to the ComfyUI installation that has your workflow’s nodes. For a quick test, <a href="assets/workflows/resolver-video-check.json" download>download the video check workflow</a>. It uses ComfyUI’s built-in Load Video and Save Video nodes to save a short clip without loading a generation model.</p>
+<ol>
+    <li>Open <b>COMFY → Import Workflow · JSON</b>. For a custom workflow, use the editor JSON or an API export.</li>
+    <li>Under <b>Video inputs</b>, select a server file or tap <b>Upload video</b>. When the filename appears, tap <b>Preview</b> to check the clip before generating. Choose reference images under <b>Images &amp; masks</b>.</li>
+    <li>Check <b>Outputs</b> for a Save Video or Video Combine node. MP4 with H.264 is a good first choice for Android. Tap <b>Generate</b>.</li>
+    <li>Videos start muted and loop in Live Monitor. Tap a clip in <b>Outputs</b> to switch videos. Use the speaker for sound, the repeat button to stop looping, or the expand button for fullscreen.</li>
+    <li>Resolver adds each output video to <b>History</b> with a play badge. It stays there when you clear Outputs and follows your History limit. Tap the green download button in either player to keep a separate copy on your phone, even if the codec won’t play.</li>
+</ol>
+<p>Some custom nodes accept only a path on the server. Others write files to disk without returning a filename to ComfyUI. In those cases, select the file on the server or add a compatible output node. For an HTTP 413 error, check the server and proxy upload limits.</p>
+
 <h2 id="run">Run your first workflow</h2>
 <p>Start with a workflow that already runs on your server. Change only the positive prompt for the first test. If an editor workflow uses unsupported widgets or subgraphs, open it in ComfyUI and use <b>Workflow → Export (API)</b>. Import that file with the same button. The server still needs the workflow’s nodes and models.</p>
 <ul>
     <li><span class="ui">GENERATE</span> sends the workflow with your values; <i data-lucide="square" style="width:16px;height:16px;vertical-align:-3px"></i> stops it.</li>
     <li><b>LIVE MONITOR</b> shows progress and previews. The Android notification shows the current node, step count, percentage and elapsed time when available. Progress resets for each node. If live updates stop, Resolver checks job history and queue status.</li>
     <li>If Resolver can’t confirm the result, tap <span class="ui">CHECK AGAIN</span> to look up the same job. Tapping <b>GENERATE</b> again submits a new job.</li>
-    <li><b>FINISHED OUTPUTS</b> includes new and cached images returned by ComfyUI. Tap an image to view or download it. Use <span class="ui">SELECT</span> and <span class="ui">SAVE (n)</span> to keep your picks in History. <span class="ui">CLEAR</span> empties the strip.</li>
-    <li><b>PARTIAL DOWNLOAD</b> means only some images arrived. Resolver keeps those images and saves the last successful download to History automatically, just as it does for a complete run.</li>
+    <li><b>OUTPUTS</b> includes new and cached images and videos. Use <span class="ui">SELECT</span> and <span class="ui">SAVE (n)</span> to keep images in History and choose where to save each video. <span class="ui">CLEAR</span> empties the strip.</li>
+    <li><b>PARTIAL DOWNLOAD</b> means some files could not be retrieved. Resolver keeps the successful results and adds the last downloaded still image to History.</li>
 </ul>
 <div class="callout note"><i data-lucide="archive"></i><div><b>Templates are in backups</b><p>Tick <b>Comfy Templates</b> in <a href="backup.html">BACK UP</a> to keep your saved workflows.</p></div></div>
 

@@ -40,6 +40,7 @@
     class Item {
         constructor(r) { Object.assign(this, r); }
         get data() {
+            if (this.video) return '';
             if (full.has(this.id)) { const d = full.get(this.id); remember(this.id, d); return d; }
             load(this.id);
             return this.thumbnail || '';
@@ -84,6 +85,8 @@
         } catch (e) { return []; }
     }
     async function liteOf(rec) {
+        if (rec.video) return {id:rec.id,ts:rec.ts,date:rec.date,thumbnail:rec.thumbnail,video:rec.video,
+            fmt:'video',key:'video-'+rec.id,search:[rec.video.name,'ComfyUI video']};
         const out = { id: rec.id, key: rec.data ? imageDataKey(rec.data) : '', thumbnail: rec.thumbnail || null, date: rec.date, jpg: imageMimeFromBase64(rec.data || '') === 'image/jpeg', fmt: { 'image/jpeg': 'jpg', 'image/webp': 'webp' }[imageMimeFromBase64(rec.data || '')] || 'png', search: await searchTextsOf(rec.data || '') };
         if (!out.thumbnail && rec.data && typeof generateThumbnail === 'function') out.thumbnail = await generateThumbnail(rec.data);
         ['ts', 'badges', 'upscale'].forEach(k => { if (rec[k] !== undefined) out[k] = rec[k]; });
@@ -116,7 +119,11 @@
             const gone = lites.filter(l => !there.has(l.id)).map(l => l.id);
             if (gone.length) {
                 const s = ldb.transaction([STORE], 'readwrite').objectStore(STORE);
-                gone.forEach(id => { s.delete(id); full.delete(id); have.delete(id); });
+                gone.forEach(id => {
+                    const video = have.get(id)?.video;
+                    if (video) ComfyVideo.forget(video);
+                    s.delete(id); full.delete(id); have.delete(id);
+                });
             }
             const missing = keys.filter(k => !have.has(k));
             for (let i = 0; i < missing.length; i++) {

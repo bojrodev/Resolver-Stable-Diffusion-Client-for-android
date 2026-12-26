@@ -176,8 +176,8 @@ function showUpdateModal(data, UpdaterPlugin) {
     modal.classList.remove('hidden');
 }
 
-// This bundle uses the 3.6 native discovery plugin.
-const MIN_NATIVE_VERSION = '3.6';
+// Video uploads and playback require the 3.7 native transport.
+const MIN_NATIVE_VERSION = '3.7';
 (async function checkNativeVersion() {
     const Updater = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.CapacitorUpdater : null;
     if (!Updater || typeof Updater.current !== 'function') return;

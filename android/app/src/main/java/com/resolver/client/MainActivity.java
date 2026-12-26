@@ -34,6 +34,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ResolverServicePlugin.class);
         registerPlugin(ResolverDevicePlugin.class);
         registerPlugin(ComfySocketPlugin.class);
+        registerPlugin(ComfyVideoPlugin.class);
         registerPlugin(ResolverBootPlugin.class);
         super.onCreate(savedInstanceState);
         
