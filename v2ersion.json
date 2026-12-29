@@ -1,6 +1,6 @@
 {
-  "version": "3.7",
+  "version": "3.8",
   "isNativeRequired": true,
-  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.7",
-  "note": "Resolver 3.7 brings ComfyUI video workflows to Android. Upload and preview input clips, watch results on loop, save from fullscreen and replay videos from History.\n\nInstall the 3.7 APK over your current app to keep settings and History."
+  "nativeUrl": "https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/tag/v3.8",
+  "note": "Resolver 3.8 adds fullscreen inpainting, a prompt formatting bar, tag checking, wildcard locks, 179 starter wildcards, ADetailer Ultimate support and more reliable batch cancellation. Huge shout-out to Bungles for contributing the Forge, Bridge, wildcard and editing improvements!\n\nInstall the 3.8 APK over your current app to keep settings and History. Update Resolver Bridge on your PC for multi-phone pairing."
 }
