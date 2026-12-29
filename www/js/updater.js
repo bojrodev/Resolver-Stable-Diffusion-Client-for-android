@@ -176,8 +176,8 @@ function showUpdateModal(data, UpdaterPlugin) {
     modal.classList.remove('hidden');
 }
 
-// Video uploads and playback require the 3.7 native transport.
-const MIN_NATIVE_VERSION = '3.7';
+// Pairing identities and scanner rotation ship with the 3.8 APK.
+const MIN_NATIVE_VERSION = '3.8';
 (async function checkNativeVersion() {
     const Updater = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.CapacitorUpdater : null;
     if (!Updater || typeof Updater.current !== 'function') return;

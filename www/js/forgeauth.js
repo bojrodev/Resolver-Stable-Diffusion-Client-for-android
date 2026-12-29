@@ -46,7 +46,34 @@
     function clearImages() {
         blobs.forEach(b => URL.revokeObjectURL(b));
         blobs.clear();
+        pkey = null;
     }
+    // Preview key (our Resolver Bridge 1.8): previews as plain <img src> links (preview route only, ten minutes), so they
+    // load and cache like any picture. Fetched pictures (blobs) when there's none: remote tunnels (Cloudflare/ngrok need
+    // request headers WebView <img> drops), the dev's bridge, or a failed ask.
+    let pkey = null, pkeyAsk = null;
+    const keyLeft = () => pkey && pkey.host === host() ? pkey.until - Date.now() : 0;
+    const needsBlobPreview = () => typeof connectionConfig !== 'undefined' && !!connectionConfig.isRemote;
+    async function askPreviewKey() {
+        if (pkeyAsk || !ready() || !/\./.test(get('bojroBridgeVer'))) return;
+        const target = host(), secret = token();
+        pkeyAsk = (async () => {
+            try {
+                const r = await fetch(target + '/resolver-bridge/preview-key', addTo(target + '/resolver-bridge/preview-key', { signal: AbortSignal.timeout(8000) }));
+                const d = r.ok ? await r.json() : null;
+                if (d && typeof d.key === 'string' && /^[\w.]+$/.test(d.key) && host() === target && token() === secret) {
+                    const ttlMs = Number(d.ttl) > 0
+                        ? Number(d.ttl) * 1000
+                        : Math.max(0, Math.min(600000, (Number(d.expires) || 0) * 1000 - Date.now()));
+                    pkey = { key: d.key, until: Date.now() + ttlMs, host: target };
+                }
+            } catch (e) {}
+        })();
+        try { await pkeyAsk; } finally { pkeyAsk = null; }
+    }
+    // Asked again two minutes before it runs out, while paired.
+    setInterval(() => { if (ready() && keyLeft() < 120000) askPreviewKey(); }, 30000);
+    const isPreview = url => relative(String(url).replace(/&amp;/g, '&')) === '/resolver-bridge/preview';
     function status(message) {
         for (const el of document.querySelectorAll('.bridge-status')) el.textContent = message;
     }
@@ -55,6 +82,7 @@
         pairedHost = host();
         const active = ready();
         if (!active) { clearImages(); window.CivitaiTab?.clearPc(); }
+        else if (keyLeft() < 120000) askPreviewKey();
         document.querySelectorAll('.bridge-entry').forEach(el => el.classList.toggle('hidden', active));
         $('bridgeForget')?.classList.toggle('hidden', !token());
         $('civPair')?.classList.toggle('hidden', active);
@@ -66,6 +94,14 @@
         status(active ? 'Paired with ' + host() : next?.tokenRequired
             ? next.pairingActive ? 'Scan the QR or enter the code from the PC.' : 'In Forge on the PC, open Resolver Bridge and choose Pair a phone.'
             : 'Browse without pairing. Install Resolver Bridge on the PC for downloads and file management.');
+    }
+    // What the PC allows, as the bridge says in each Forge & Extensions read (our 1.8): no reconnect needed after
+    // ticking something in the Resolver Bridge tab.
+    function setCaps(caps) {
+        if (!ready() || !caps || typeof caps !== 'object') return;
+        const now = info.capabilities || {};
+        if (['system', 'restart', 'permanentDelete'].every(k => (now[k] === true) === (caps[k] === true))) return;
+        update({ ...info, capabilities: { ...now, ...caps } });
     }
     function forget() {
         put(TOKEN, ''); put(ORIGIN, '');
@@ -112,13 +148,14 @@
         if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return status('Enter the eight characters shown on the PC.');
         button.disabled = true;
         try {
-            let device = 'Android phone';
-            try { device = (await scanner()?.pairingDevice())?.name || device; } catch {}
+            let identity;
+            try { identity = await scanner()?.pairingDevice(); } catch {}
+            const device = identity?.name || 'Android phone';
             if (host() !== before) return status('Forge address changed. Try again.');
             const send = first ? window.originalFetch : window.fetch;
             const response = await send.call(window, target + '/resolver-bridge/pair', {
                 method: 'POST', headers: { ...getHeaders(), 'Content-Type': 'application/json' },
-                body: JSON.stringify({ code, device }), redirect: 'error', credentials: 'omit',
+                body: JSON.stringify({ code, device, installId: identity?.installId }), redirect: 'error', credentials: 'omit',
                 signal: AbortSignal.timeout(10000)
             });
             if (!response.ok) throw new Error(response.status === 401 ? 'Check the code and Forge API login, or request a new code on the PC.' : 'Check that Resolver Bridge is installed and running.');
@@ -188,12 +225,15 @@
             .forEach(img => { if (img.dataset.authOn) return; img.dataset.authOn = '1'; if (io) io.observe(img); else load(img); });
     }
     // The src attribute for a picture Forge serves: plain without a login.
-    const imgSrc = url => header() || isBridge(url) ? `data-auth-src="${url}"` : `src="${url}"`;
+    const imgSrc = url => {
+        if (!needsBlobPreview() && isBridge(url) && isPreview(url) && keyLeft() > 30000) return `src="${url}${url.includes('?') ? '&amp;' : '?'}k=${pkey.key}"`;
+        return header() || isBridge(url) ? `data-auth-src="${url}"` : `src="${url}"`;
+    };
     function start() {
         paint(); update(null);
         if (typeof MutationObserver === 'function') new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) watch(n); }))).observe(document.body, { childList: true, subtree: true });
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
-    window.ForgeAuth = { header, isForge, relative, addTo, save, show, paint, imgSrc, pair, scan, forget, update, ready, allowed, keys: { USER, PASS } };
+    window.ForgeAuth = { header, isForge, relative, addTo, save, show, paint, imgSrc, pair, scan, forget, update, setCaps, ready, allowed, previewKey: askPreviewKey, keys: { USER, PASS } };
 })();

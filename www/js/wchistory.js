@@ -153,7 +153,7 @@
             taken.add(keyOf(w.name));
             list.push(w);
         });
-        if (!Wildcards._lib.write(list)) return;
+        if (Wildcards._lib.write(list) === false) return;
         await change(s => s.delete(id));
         Wildcards.render();
     }
@@ -166,5 +166,31 @@
         await change(s => list.forEach(i => s.delete(i.id)));
         deletedOpen();
     }
-    window.WcHistory = { saved, deleted, deletedMany, versions, deletedOpen, close, restoreDeleted, emptyDeleted };
+    // For the Wildcards backup: every version and deleted entry (text only). A backup made before these were kept
+    // has none, and leaves the app's as they are.
+    const okW = w => w && typeof w === 'object' && typeof w.name === 'string' && Array.isArray(w.lines) && w.lines.every(l => typeof l === 'string');
+    const okItem = i => i && typeof i === 'object' && typeof i.at === 'number' && (i.kind === 'v' || i.kind === 'd' ? okW(i.w) && typeof i.key === 'string' : i.kind === 'D' && Array.isArray(i.ws) && i.ws.every(okW));
+    async function dump() { return (await all()).map(i => { const o = Object.assign({}, i); delete o.id; return o; }); }
+    const valid = items => Array.isArray(items) && items.every(okItem);
+    async function load(items) {
+        if (!valid(items)) return;
+        const d = await db();
+        if (!d) return;
+        // In one go, finished before the app reloads.
+        await new Promise(res => {
+            const t = d.transaction([STORE], 'readwrite'), s = t.objectStore(STORE);
+            t.oncomplete = t.onerror = t.onabort = () => res();
+            s.clear();
+            items.forEach(i => { const o = Object.assign({}, i); delete o.id; s.add(o); });
+        });
+    }
+    // When each wildcard was last edited, from its versions: { key: ms }. One saved version alone is a new wildcard
+    // (not an edit); an edited one has its first state too, or later saves.
+    async function lastEdits() {
+        const out = {}, by = {};
+        (await all()).filter(i => i.kind === 'v').forEach(i => { (by[i.key] = by[i.key] || []).push(i); });
+        Object.keys(by).forEach(k => { const v = by[k]; if (v.length > 1) { const t = Math.max(0, ...v.filter(i => i.ts).map(i => i.at || 0)); if (t) out[k] = t; } });
+        return out;
+    }
+    window.WcHistory = { lastEdits, saved, deleted, deletedMany, versions, deletedOpen, close, restoreDeleted, emptyDeleted, dump, load, valid };
 })();

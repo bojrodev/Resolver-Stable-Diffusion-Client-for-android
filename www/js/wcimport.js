@@ -511,9 +511,12 @@
         const http = typeof CapacitorHttp !== 'undefined' && CapacitorHttp;
         const head = (h, n) => { if (!h) return ''; if (typeof h.get === 'function') return h.get(n) || ''; const k = Object.keys(h).find(x => x.toLowerCase() === n); return k ? String(h[k]) : ''; };
         const fileOf = cd => { const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd || ''); return m ? decodeURIComponent(m[1]) : ''; };
+        // How long Civitai took, in the Debug Log (the address without its query: never the key).
+        const t0 = Date.now(), took = st => { if (window.dbg) dbg(`Civitai ${civWhere(url)}: HTTP ${st} in ${Date.now() - t0} ms`); };
         if (http) {
             const r = await Promise.race([http.get({ url: u, headers, disableRedirects: !!headers.Authorization, responseType: kind === 'bytes' ? 'arraybuffer' : 'text', readTimeout: TIMEOUT_MS * 3, connectTimeout: TIMEOUT_MS }),
                 new Promise((_, no) => setTimeout(() => no(new Error('timed out')), TIMEOUT_MS * 3 + 1000))]);
+            took(r.status);
             let data = r.data;
             if (kind === 'bytes') data = typeof data === 'string' ? b64Bytes(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
             else if (typeof data !== 'string') data = JSON.stringify(data);
@@ -522,6 +525,7 @@
         const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS * 3);
         try {
             const r = await fetch(u, { headers, signal: ctrl.signal, redirect: headers.Authorization ? 'error' : 'follow' });
+            took(r.status);
             const data = kind === 'bytes' ? new Uint8Array(await r.arrayBuffer()) : await r.text();
             return { status: r.status, type: r.headers.get('content-type') || '', name: fileOf(r.headers.get('content-disposition')), data };
         } finally { clearTimeout(timer); }
@@ -818,8 +822,8 @@
         const label = i => (i.status === 'new' ? ['NEW', ''] : i.status === 'same' ? ['HAVE', 'muted']
             : how(i) === 'keep' ? ['KEPT', 'muted'] : how(i) === 'merge' ? [`MERGES +${added(i).length}`, ''] : ['REPLACES', 'bad']);
         const list = p.filter === 'all' ? p.items : p.items.filter(i => (p.filter === 'empty' ? i.empty : i.status === p.filter)), shown = list.slice(0, 300);
-        // The tick: left out (SKIP) or brought back; ones that will be imported have a highlighted border. The rest of
-        // the row opens it.
+        // The row (tick and name): left out (SKIP) or brought back; ones that will be imported have a highlighted border.
+        // The arrow opens it.
         $('wiRows').innerHTML = shown.map((i, n) => {
             const P = pool(i, how(i)), got = pickedOf(i, P), part = would(i) && !i.off && P.length && got < P.length;
             const lb = i.off && would(i) ? ['SKIP', 'muted'] : part ? [`${got.toLocaleString()} of ${P.length.toLocaleString()}`, i.status === 'replaces' ? 'bad' : ''] : label(i), on = would(i) && !i.off;
@@ -828,13 +832,13 @@
         const again = () => { const top = $('wiRows').scrollTop; paintPreview(); $('wiRows').scrollTop = top; };
         $('wiRows').querySelectorAll('.wi-row').forEach(r => {
             const i = shown[+r.dataset.n];
-            r.onclick = () => openDetail(i);
-            r.querySelector('.lg-check').onclick = e => {
-                e.stopPropagation();
+            r.onclick = () => {
                 if (!would(i)) return;
                 if (i.off || (i.skip && i.skip.size)) { i.off = false; i.skip = null; } else i.off = true;
                 again();
             };
+            const ch = r.querySelector('.wi-chev');
+            if (ch) ch.parentElement.onclick = e => { e.stopPropagation(); openDetail(i); };
         });
         // Names the import calls that won't exist afterwards.
         const after = result(), lib = E().compile(after), missing = new Set();
@@ -844,12 +848,15 @@
         const k = toWrite().length;
         $('wiGo').textContent = k ? `IMPORT ${k.toLocaleString()}` : 'NOTHING NEW';
         $('wiGo').disabled = !k;
+        fitWholeRowsSoon($('wiRows'));
     }
     // Imported: a new one, or one with the same name replaced, or merged when that adds any of theirs.
     const would = i => i.status === 'new' || i.status === 'replaces' && (how(i) === 'replace' || how(i) === 'merge' && added(i).length > 0);
     const toWrite = () => pending.items.filter(i => would(i) && !i.off).map(i => (i.status === 'replaces' && how(i) === 'merge' ? merged(i) : picked(i)));
     const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
-    const CHEV = '<svg class="wi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
+    const CHEV_SVG = '<svg class="wi-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
+    // The arrow in its own tap area (the rest of the row picks); the uninstall list's rows keep theirs as before.
+    const CHEV = `<button type="button" class="wi-open" aria-label="Open">${CHEV_SVG}</button>`;
 
     // ---- one opened: its options, or (same name as yours) a comparison and its own choice ----
     let detail = null;
@@ -910,13 +917,14 @@
             + (xs.length || cmp ? '' : '<p class="wc-hint" style="margin: 0;">No options: it\'s empty.</p>');
         $('wiDetailRows').querySelectorAll('.wo-row').forEach(el => {
             const k = el.dataset.k, x = k[0] === 'x' ? +k.slice(1) : null;
-            el.onclick = () => { if (detail.open.has(k)) detail.open.delete(k); else detail.open.add(k); el.classList.toggle('open'); };
+            el.onclick = () => { if (detail.open.has(k)) detail.open.delete(k); else detail.open.add(k); el.classList.toggle('open'); fitWholeRows($('wiDetailRows')); };
             const c = el.querySelector('.lg-check');
             if (c) c.onclick = e => { e.stopPropagation(); pickOne(x); };
         });
         detail.rows = rows.map(r => r.key);
         $('wiDetailHint').textContent = detail.orig ? 'How the file wrote them. Picks are the same in both views.'
             : P.length ? 'Tick: import or leave out. Tap one to see all of it.' : 'Tap one to see all of it.';
+        fitWholeRowsSoon($('wiDetailRows'));
     }
     // One option picked or left out; none left: the whole wildcard skipped.
     function pickOne(x) {
@@ -967,7 +975,7 @@
         const k = toWrite().length, empty = toWrite().filter(w => !w.lines.length).length;
         const mixed = pending.items.filter(i => would(i) && !i.off && i.status === 'replaces' && how(i) === 'merge').length;
         if (!k) return;
-        if (!Wildcards._lib.write(result())) return;
+        if (Wildcards._lib.write(result()) === false) return;
         // What was loaded from where, for CHECK.
         remember(pending.src);
         pending = null;
@@ -1008,6 +1016,15 @@
         m.classList.remove('hidden');
         if (window.lucide) lucide.createIcons();
     }
+    // A tap outside closes Import only on its start view; after picking a file, link or library it does nothing (choices
+    // made there aren't lost by a stray tap). Read by the window's own onclick and boot.js's backdrop wiring (data-stay).
+    (function () {
+        const src = document.getElementById('wiSources'), m = document.getElementById('wcImportModal');
+        if (!src || !m || !window.MutationObserver) return;
+        const set = () => { m.dataset.stay = src.classList.contains('hidden') ? 'true' : ''; };
+        new MutationObserver(set).observe(src, { attributes: true, attributeFilter: ['class'] });
+        set();
+    })();
     function close() {
         const m = $('wcImportModal');
         // A pack opened from Civitai Search: back to its results (the Import window as it was under them).
@@ -1106,7 +1123,7 @@
         const list = u.filter === 'all' ? u.items : u.items.filter(kinds[u.filter]);
         $('wuRows').innerHTML = list.map((i, x) => {
             const t = i.on ? [['REMOVE', 'bad']] : tags(i).length ? tags(i) : [['KEEP', 'muted']];
-            return `<div class="inset-card wi-row ${i.on ? 'on' : 'keep'}" data-n="${x}"><span class="lg-check${i.on ? ' on' : ''}">${i.on ? TICK : ''}</span><span class="wi-row-name">${esc(i.w.name)}</span>${t.map(b => `<span class="wc-badge ${b[1]}" style="margin: 0;">${b[0]}</span>`).join('')}${CHEV}</div>`;
+            return `<div class="inset-card wi-row ${i.on ? 'on' : 'keep'}" data-n="${x}"><span class="lg-check${i.on ? ' on' : ''}">${i.on ? TICK : ''}</span><span class="wi-row-name">${esc(i.w.name)}</span>${t.map(b => `<span class="wc-badge ${b[1]}" style="margin: 0;">${b[0]}</span>`).join('')}${CHEV_SVG}</div>`;
         }).join('');
         $('wuRows').querySelectorAll('.wi-row').forEach(r => {
             const i = list[+r.dataset.n];
@@ -1138,7 +1155,7 @@
         if (!going.size && !u.l) return;
         if (going.size) {
             const list = Wildcards._lib.read(), gone = list.filter(w => going.has(E().nameKey(w.name)));
-            if (!Wildcards._lib.write(list.filter(w => !going.has(E().nameKey(w.name))))) return;
+            if (Wildcards._lib.write(list.filter(w => !going.has(E().nameKey(w.name)))) === false) return;
             if (window.WcHistory) WcHistory.deletedMany(gone);
         }
         const all = seen();
@@ -1267,7 +1284,7 @@
         const list = $('csList');
         list.innerHTML = '';
         list.scrollTop = 0;
-        if (!items.length) { list.innerHTML = `<div class="empty-note" style="padding: 15px;">${cs.page ? 'No more results' : 'No wildcard packs found'}</div>`; return; }
+        if (!items.length) { list.innerHTML = `<div class="empty-note" style="padding: 15px;">${cs.page ? 'No more results.' : 'No wildcard packs found.'}</div>`; return; }
         const mine = new Set(links().map(l => l.url));
         items.forEach(m => {
             const v = (m.modelVersions || [])[0] || {}, st = m.stats || {};
@@ -1319,8 +1336,19 @@
     const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const toast = (text, duration = 'short') => { if (typeof Toast !== 'undefined') Toast.show({ text, duration }); };
     let picked = new Set(), content = false, openGroup = null, shown = [];
+    // Options left out per wildcard (key -> Set of line indices); the list's order (key -> rank), kept between taps.
+    let skip = new Map(), rank = null, lastQ = null, detail = null;
     const SNAP_KEY = 'bojroWcExportSnap';
-    const lib = () => Wildcards._lib.read().slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    const isOpt = l => { const t = String(l).trim(); return t && !t.startsWith('#'); };
+    // A-Z, kept until the saved library changes (sorting with localeCompare's options built a collator per comparison).
+    const COLL = new Intl.Collator(undefined, { sensitivity: 'base' });
+    let libRaw = null, libSorted = null;
+    const lib = () => {
+        let raw = null;
+        try { raw = localStorage.getItem('bojroWildcards'); } catch (e) {}
+        if (raw !== libRaw || !libSorted) { libRaw = raw; libSorted = Wildcards._lib.read().slice().sort((a, b) => COLL.compare(a.name, b.name)); }
+        return libSorted;
+    };
     const key = n => E().nameKey(n);
     // The wildcards one calls directly, globs (__outfits/*__) included.
     function calls(list) {
@@ -1335,17 +1363,40 @@
         return out;
     }
     let graph = new Map(), names = new Map();
+    // A trimmed wildcard calls only what its ticked options call (worked out when its ticks change: trimmed()).
+    let trimCalls = new Map();
+    const callsOf = k => (skip.has(k) && trimCalls.has(k) ? trimCalls.get(k) : graph.get(k) || []);
+    function trimmed(k) {
+        const sk = skip.get(k);
+        if (!sk || !sk.size) { trimCalls.delete(k); return; }
+        const w = lib().find(x => key(x.name) === k);
+        if (!w) return;
+        const text = w.lines.filter((l, i) => !sk.has(i) && !String(l).trim().startsWith('#')).join('\n'), set = new Set();
+        E().callsIn(text).forEach(c => { if (names.has(c) && c !== k) set.add(c); });
+        if (!compiledLib) compiledLib = E().compile(lib());
+        for (const m of text.matchAll(new RegExp(E().GLOB.source, 'g'))) E().globNames(compiledLib, m[1]).forEach(n => { const c = key(n); if (names.has(c) && c !== k) set.add(c); });
+        trimCalls.set(k, set);
+    }
+    let compiledLib = null;
     // Everything going out: the picked ones and all they call, however deep.
     function closure() {
         const all = new Set(), stack = [...picked];
-        while (stack.length) { const k = stack.pop(); if (all.has(k)) continue; all.add(k); (graph.get(k) || []).forEach(n => stack.push(n)); }
+        while (stack.length) { const k = stack.pop(); if (all.has(k)) continue; all.add(k); [...callsOf(k)].forEach(n => stack.push(n)); }
         return all;
     }
+    // Picked first, then NEEDED, then the rest (each as it was), set at open / search / SELECT menu.
+    function reorder() {
+        const out = closure();
+        rank = new Map();
+        names.forEach((n, k) => rank.set(k, picked.has(k) ? 0 : out.has(k) ? 1 : 2));
+    }
+    const byRank = list => (rank ? list.map((w, i) => [w, i]).sort((a, b) => (rank.get(key(a[0].name)) ?? 2) - (rank.get(key(b[0].name)) ?? 2) || a[1] - b[1]).map(x => x[0]) : list);
     function open() {
         const list = lib();
         graph = calls(list);
         names = new Map(list.map(w => [key(w.name), w.name]));
         picked = new Set();
+        skip = new Map(); trimCalls = new Map(); compiledLib = null; rank = null; lastQ = null; closeDetail();
         openGroup = null;
         $('wxpName').value = $('wxpName').value || 'wildcards';
         $('wxpSearch').value = '';
@@ -1370,12 +1421,18 @@
         const box = $('wxpList');
         if (!box) return;
         const raw = $('wxpSearch').value, q = typeof searchQuery === 'function' ? searchQuery(raw) : raw.trim().toLowerCase();
+        if ($('wxpSearchClear')) $('wxpSearchClear').classList.toggle('hidden', !raw);
         const btn = $('wxpSearchContent');
         if (btn) { btn.classList.toggle('active', content); btn.setAttribute('aria-pressed', content ? 'true' : 'false'); }
         let list = lib();
+        if (q !== lastQ) { lastQ = q; reorder(); }
         if (q) {
             const named = searchFilter(list, w => [w.name], q), has = new Set(named);
-            list = content ? named.concat(list.filter(w => !has.has(w) && searchMatches(w.lines.join('\n'), q + ' '))) : named;
+            if (content) {
+                const rank = new Map();
+                list.forEach(w => { if (has.has(w)) return; const r = Wildcards.contentMatch(w, q); if (r >= 0) rank.set(w, r); });
+                list = named.concat(list.filter(w => rank.has(w)).sort((a, b) => rank.get(a) - rank.get(b)));
+            } else list = named;
         }
         const out = closure();
         shown = list.map(w => key(w.name));
@@ -1383,8 +1440,8 @@
         if (gb) { gb.classList.toggle('on', gOn); gb.setAttribute('aria-pressed', gOn ? 'true' : 'false'); }
         const row = (w, child) => {
             const k = key(w.name), on = out.has(k), need = on && !picked.has(k);
-            const n = w.lines.filter(l => l.trim() && !l.trim().startsWith('#')).length;
-            return `<div class="wxp-row${on ? ' picked' : ''}${child ? ' child' : ''}" data-k="${esc(k)}"><span class="n">${esc(w.name)}</span>${need ? '<span class="need">NEEDED</span>' : ''}<span class="c">${n}</span></div>`;
+            const xs = w.lines.map((l, i) => (isOpt(l) ? i : -1)).filter(i => i >= 0), sk = skip.get(k), n = xs.length, got = sk ? xs.filter(i => !sk.has(i)).length : n;
+            return `<div class="wxp-row${on ? ' picked' : ''}${child ? ' child' : ''}" data-k="${esc(k)}"><span class="n">${esc(w.name)}</span>${need ? '<span class="need">NEEDED</span>' : ''}<span class="c">${on && got < n ? `${got}/${n}` : n}</span><button type="button" class="wxp-open" aria-label="Open"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button></div>`;
         };
         const ring = ks => { const c = ks.filter(k => out.has(k)).length; return c && c === ks.length ? 'all' : c ? 'some' : ''; };
         let html = '';
@@ -1392,15 +1449,15 @@
         else if (gOn && !q) {
             // Groups as in the Wildcards window (one open at a time); a header's circle picks the whole group.
             const G = Wildcards.groupsOf(list);
-            [...G.groups.keys()].sort((a, b) => (a === 'other') - (b === 'other') || a.localeCompare(b, undefined, { sensitivity: 'base' })).forEach(g => {
-                const m = G.groups.get(g).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })), open = openGroup === g;
+            [...G.groups.keys()].sort((a, b) => (a === 'other') - (b === 'other') || COLL.compare(a, b)).forEach(g => {
+                const m = byRank(G.groups.get(g).slice().sort((a, b) => COLL.compare(a.name, b.name))), open = openGroup === g;
                 html += `<div class="lora-item-row wc-group${open ? ' open' : ''}" data-g="${esc(g)}"><i data-lucide="${open ? 'chevron-down' : 'chevron-right'}" width="18" height="18"></i><span>${esc(G.shown(g))}</span><span class="wc-count">${m.length}</span><button type="button" class="wxp-gring" aria-label="Pick the group"><span class="wxp-ring ${ring(m.map(w => key(w.name)))}"></span></button></div>`;
                 if (open) html += m.map(w => row(w, true)).join('');
             });
             box._groups = G.groups;
-        } else html = list.map(w => row(w)).join('');
+        } else html = byRank(list).map(w => row(w)).join('');
         box.innerHTML = html;
-        box.querySelectorAll('.wxp-row').forEach(r => { r.onclick = () => tap(r.dataset.k); });
+        box.querySelectorAll('.wxp-row').forEach(r => { r.onclick = () => tap(r.dataset.k); r.querySelector('.wxp-open').onclick = e => { e.stopPropagation(); openDetail(r.dataset.k); }; });
         box.querySelectorAll('.wc-group').forEach(h => {
             h.onclick = () => { openGroup = openGroup === h.dataset.g ? null : h.dataset.g; render(); };
             h.querySelector('.wxp-gring').onclick = e => { e.stopPropagation(); pickMany(box._groups.get(h.dataset.g).map(w => key(w.name))); };
@@ -1419,6 +1476,84 @@
         if (ks.length && ks.every(k => out.has(k))) ks.forEach(k => picked.delete(k));
         else ks.forEach(k => picked.add(k));
         render();
+    }
+    // ---- an opened wildcard: its options, each exported or left out ----
+    const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+    const wOf = k => lib().find(w => key(w.name) === k);
+    function openDetail(k) {
+        if (!wOf(k)) return;
+        detail = { k, top: $('wxpList').scrollTop, open: new Set() };
+        $('wcExportModal').querySelector('.wxp-content').classList.add('detail');
+        $('wxpDetail').classList.remove('hidden');
+        paintDetail();
+        $('wxpDetailRows').scrollTop = 0;
+        if (window.lucide) lucide.createIcons();
+    }
+    function closeDetail() {
+        const m = $('wcExportModal');
+        if (m) m.querySelector('.wxp-content').classList.remove('detail');
+        if ($('wxpDetail')) $('wxpDetail').classList.add('hidden');
+        if (!detail) return;
+        const top = detail.top;
+        detail = null;
+        render();
+        $('wxpList').scrollTop = top;
+    }
+    function paintDetail() {
+        const { k } = detail, w = wOf(k), out = closure(), sk = skip.get(k) || new Set();
+        const xs = w.lines.map((l, i) => (isOpt(l) ? i : -1)).filter(i => i >= 0);
+        const isOn = i => out.has(k) && !sk.has(i), got = xs.filter(isOn).length;
+        $('wxpDetailHead').innerHTML = `<b>${esc(w.name)}</b> • ${got < xs.length ? `${got} of ${xs.length}` : xs.length} option${xs.length === 1 ? '' : 's'}`;
+        const ring = $('wxpDetailRing');
+        ring.classList.toggle('on', xs.length > 0 && got === xs.length);
+        ring.classList.toggle('some', got > 0 && got < xs.length);
+        ring.innerHTML = xs.length && got === xs.length ? TICK : '';
+        const colour = t => (window.PromptColors && PromptColors.on() ? PromptColors.html(t, false) : esc(t));
+        $('wxpDetailRows').innerHTML = xs.map(i => {
+            const on = isOn(i), o = E().parseOption(w.lines[i]), wt = o.weight !== 1 ? `<span class="wo-w">${o.weight}×</span>` : '';
+            return `<div class="inset-card wo-row ${on ? 'on' : 'off'}${detail.open.has(i) ? ' open' : ''}" data-i="${i}"><span class="lg-check${on ? ' on' : ''}">${on ? TICK : ''}</span><span class="wo-text pc-text">${colour(o.text)}</span>${wt}</div>`;
+        }).join('') + (xs.length ? '' : '<p class="wc-hint" style="margin: 0;">No options: it\'s empty.</p>');
+        $('wxpDetailRows').querySelectorAll('.wo-row').forEach(el => {
+            const i = +el.dataset.i;
+            el.onclick = () => { if (detail.open.has(i)) detail.open.delete(i); else detail.open.add(i); el.classList.toggle('open'); };
+            el.querySelector('.lg-check').onclick = e => { e.stopPropagation(); pickOne(i); };
+        });
+        detail.xs = xs;
+    }
+    const keepTop = f => { const top = $('wxpDetailRows').scrollTop; f(); if (detail) trimmed(detail.k); paintDetail(); $('wxpDetailRows').scrollTop = top; };
+    // Who else going out calls it (it can't be left out whole while they do).
+    const userOf = k => { const out = closure(); return [...out].find(o => o !== k && new Set(callsOf(o)).has(k)); };
+    function pickOne(i) {
+        keepTop(() => {
+            const { k, xs } = detail, out = closure();
+            if (!out.has(k)) { picked.add(k); skip.set(k, new Set(xs.filter(x => x !== i))); }
+            else {
+                const sk = skip.get(k) || new Set();
+                if (sk.has(i)) sk.delete(i); else sk.add(i);
+                if (xs.every(x => sk.has(x))) {
+                    const u = userOf(k);
+                    if (u) { sk.delete(i); toast(`${names.get(k) || k} is used by ${names.get(u) || u}`); }
+                    else { picked.delete(k); skip.delete(k); return; }
+                }
+                if (sk.size) skip.set(k, sk); else skip.delete(k);
+            }
+        });
+    }
+    function pickAll() {
+        if (!detail) return;
+        keepTop(() => {
+            const { k, xs } = detail, out = closure(), sk = skip.get(k);
+            if (!out.has(k)) { picked.add(k); skip.delete(k); return; }
+            if (sk && sk.size) { skip.delete(k); return; }
+            const u = userOf(k);
+            if (u) { toast(`${names.get(k) || k} is used by ${names.get(u) || u}`); return; }
+            picked.delete(k); skip.delete(k);
+        });
+    }
+    function openAll() {
+        if (!detail || !detail.xs) return;
+        if (detail.open.size < detail.xs.length) detail.xs.forEach(i => detail.open.add(i)); else detail.open.clear();
+        keepTop(() => {});
     }
     const toggleAll = () => pickMany(shown.slice());
     function toggleGroups() {
@@ -1450,6 +1585,7 @@
     function add(kind) {
         const before = closure().size;
         SETS[kind]().forEach(k => picked.add(k));
+        reorder();
         render();
         const n = closure().size - before;
         toast(n ? `Added ${n} ${LABEL[kind]} · ${closure().size} selected` : `Nothing to add · ${closure().size} selected`);
@@ -1457,9 +1593,10 @@
     function invert() {
         const out = closure();
         shown.forEach(k => { if (out.has(k)) picked.delete(k); else picked.add(k); });
+        reorder();
         render();
     }
-    function clear() { picked = new Set(); render(); }
+    function clear() { picked = new Set(); skip = new Map(); trimCalls = new Map(); reorder(); render(); }
     function menu(btn) {
         document.getElementById('thumbMenu')?.remove();
         const m = document.createElement('div');
@@ -1487,9 +1624,10 @@
     function tap(k) {
         const out = closure();
         if (!out.has(k)) { picked.add(k); render(); return; }
-        const user = [...out].find(o => o !== k && (graph.get(o) || new Set()).has(k));
+        const user = [...out].find(o => o !== k && new Set(callsOf(o)).has(k));
         if (user) { toast(`${names.get(k) || k} is used by ${names.get(user) || user}`); return; }
         picked.delete(k);
+        skip.delete(k);
         render();
     }
     function fileName() {
@@ -1501,15 +1639,20 @@
         const ver = typeof appVersionLabel === 'function' ? appVersionLabel() : '';
         return {
             app: 'Resolver', type: 'wildcards', name, version: '1', exportedAt: new Date().toISOString(), ...(ver ? { appVersion: ver } : {}),
-            wildcards: lib().filter(w => out.has(key(w.name))).map(w => ({ name: w.name, lines: w.lines.slice(), ...(w.inOrder ? { inOrder: true } : {}) }))
+            wildcards: lib().filter(w => out.has(key(w.name))).map(w => { const sk = skip.get(key(w.name)); return { name: w.name, lines: sk ? w.lines.filter((l, i) => !sk.has(i)) : w.lines.slice(), ...(w.inOrder ? { inOrder: true } : {}) }; })
         };
     }
     const b64 = text => btoa(unescape(encodeURIComponent(text)));
     async function save() {
-        const name = fileName(), text = JSON.stringify(payload(), null, 2);
+        let name = fileName();
+        const text = JSON.stringify(payload(), null, 2);
         try {
             const fs = typeof Filesystem !== 'undefined' ? Filesystem : null;
             if (fs) {
+                // A name already in Documents: the first free "name (1)", "name (2)" ...
+                const exists = async n => { try { await fs.stat({ path: n, directory: 'DOCUMENTS' }); return true; } catch (e) { return false; } };
+                const base = name.replace(/\.json$/i, '');
+                for (let i = 1; await exists(name); i++) name = `${base} (${i}).json`;
                 await fs.writeFile({ path: name, data: b64(text), directory: 'DOCUMENTS' });
                 remember();
                 toast(`Saved to Documents as ${name}`);
@@ -1550,5 +1693,6 @@
         box.style.left = `${Math.max(8, Math.min(r.right - box.offsetWidth, window.innerWidth - box.offsetWidth - 8))}px`;
         box.style.top = `${Math.max(8, r.top - 6 - box.offsetHeight)}px`;
     }
-    window.WcExport = { open, close, render, toggleContent, choose, tap, payload, fileName, toggleAll, toggleGroups, menu, add, invert, clear, _sets: SETS, _picked: () => [...closure()] };
+    function clearSearch() { const i = $('wxpSearch'); i.value = ''; render(); i.focus(); }
+    window.WcExport = { open, close, render, clearSearch, toggleContent, choose, tap, payload, fileName, toggleAll, toggleGroups, menu, add, invert, clear, openDetail, closeDetail, pickAll, openAll, detailOpen: () => !!detail, _save: save, _sets: SETS, _picked: () => [...closure()] };
 })();

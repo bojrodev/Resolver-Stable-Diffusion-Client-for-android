@@ -43,6 +43,7 @@
 #resolver-desktop .rb-actions { margin: 16px 0 0; justify-content: flex-start; }
 #resolver-desktop .rb-item { padding: 9px 0; border-top: 1px solid var(--rb-border); }
 #resolver-desktop .rb-item span:first-child { overflow-wrap: anywhere; flex: 1; }
+#resolver-desktop .rb-when { display: block; }
 #rb-pair { text-align: center; padding: 12px 0; }
 #rb-pair canvas { display: block; margin: 0 auto 8px; width: 222px; max-width: 100%; image-rendering: pixelated; }
 #rb-code { font: bold 26px monospace; letter-spacing: 3px; user-select: all; }

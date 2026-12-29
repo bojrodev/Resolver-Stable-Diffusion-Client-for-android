@@ -62,7 +62,7 @@
     if (!BROWSE_KINDS.includes(st.kind) && st.kind !== ALL) st.kind = 'lora';
     if (!KINDS[st.pcKind] && st.pcKind !== ALL) st.pcKind = 'lora';
     const save = () => store(ST, { kind: st.kind, pcKind: st.pcKind, sort: st.sort, period: st.period, bases: st.bases, nsfw: st.nsfw, hideInstalled: st.hideInstalled, updates: st.updates, src: st.src, hfSort: st.hfSort });
-    const run = { q: '', items: [], next: null, loading: false, n: 0, bases: BASES0.slice(), enums: false, pane: 'browse', active: 0 };
+    const run = { q: '', items: [], next: null, loading: false, n: 0, bases: BASES0.slice(), enums: false, pane: 'browse', active: 0, by: null };
 
     // ---- folders: Civitai's base model and the LoRA Type to a folder name ----
     const FOLDERS = 'bojroCivFolders';
@@ -90,11 +90,13 @@
     // loaded pictures, so a card or row drawn again shows it at once instead of loading it again (the flashing between
     // BROWSE, ON THE PC and DOWNLOADS). Only small copies (cards 320px, rows 120px), so a few MB.
     const KEEP_MAX = 300, kept = new Map();
-    function keepPic(u) {
-        if (!u || /^(blob|data):/.test(u)) return;
+    function keepPic(src) {
+        if (!src || /^(blob|data):/.test(src)) return;
+        // Kept by its address without the preview key (forgeauth.js), which changes every ten minutes.
+        const u = src.replace(/[?&]k=[\w.]+$/, '');
         const k = kept.get(u);
         if (k) { kept.delete(u); kept.set(u, k); return; }
-        const im = new Image(); im.decoding = 'async'; im.src = u; kept.set(u, im);
+        const im = new Image(); im.decoding = 'async'; im.src = src; kept.set(u, im);
         if (kept.size > KEEP_MAX) kept.delete(kept.keys().next().value);
     }
     // A kept picture drawn at once (no lazy wait, no decode left for later).
@@ -110,6 +112,7 @@
         try { data = await r.json(); } catch (e) {}
         if (!ForgeAuth.ready() || bridgeUrl(p) !== target) throw new Error('Forge address changed.');
         if (r.status === 401) ForgeAuth.update(null);
+        if (!r.ok && window.ForgeSys?.refused?.(r.status, data && (data.error || data.detail))) setTimeout(() => ForgeSys.probe(true), 0);
         // FastAPI's own 404 (no such route): Forge is still running an older Resolver Bridge.
         if (r.status === 404 && data && data.detail === 'Not Found' && !data.error) throw new Error(`Resolver Bridge on the PC doesn't have /${p.split('?')[0]} yet. Restart Forge after updating it.`);
         if (!r.ok) throw new Error((data && (data.error || data.detail)) || `the bridge answered ${r.status}`);
@@ -167,7 +170,7 @@
     function indexModels(all, failed, warning) {
         have.failed = failed;
         have.warning = warning;
-        have.sha = new Set(); have.ver = new Set(); have.model = new Map(); have.modelKind = new Map(); have.hf = new Map(); have.hfKind = new Map(); have.path = new Map(); have.hfPath = new Map(); have.basesBy = {}; have.modelBase = new Map(); have.paths = {};
+        have.sha = new Set(); have.ver = new Set(); have.verKinds = new Map(); have.model = new Map(); have.modelKind = new Map(); have.hf = new Map(); have.hfKind = new Map(); have.path = new Map(); have.hfPath = new Map(); have.basesBy = {}; have.modelBase = new Map(); have.paths = {};
         all.forEach(([k, d]) => (d.models || []).forEach(m => {
             const b = m.info && typeof m.info.baseModel === 'string' ? m.info.baseModel.trim() : '';
             const bs = have.basesBy[k] = have.basesBy[k] || new Map();
@@ -176,7 +179,7 @@
             // From Hugging Face: its repo and file ("repo::file" -> the checksum it had).
             if (m.info && m.info.hfRepo && m.info.hfFile) { const hk = `${m.info.hfRepo}::${m.info.hfFile}`; have.hf.set(hk, m.sha256 ? String(m.sha256).toUpperCase() : ''); have.hfPath.set(hk, m.path); have.hfKind.set(hk, k); }
             const v = Number(m.info && m.info.modelVersionId), id = Number(m.info && m.info.modelId);
-            if (v) { have.ver.add(v); if (!have.path.has(v)) have.path.set(v, m.path); }
+            if (v) { have.ver.add(v); if (!have.path.has(v)) have.path.set(v, m.path); have.verKinds.set(v, (have.verKinds.get(v) || new Set()).add(k)); }
             if (id) { have.model.set(id, (have.model.get(id) || []).concat(v || 0)); have.modelKind.set(id, k); if (b) have.modelBase.set(id, (have.modelBase.get(id) || []).concat(b)); }
             (have.paths[k] = have.paths[k] || new Set()).add(m.path);
         }));
@@ -209,7 +212,11 @@
                     if (epoch === scanEpoch) have.busy = null;
                     return false;
                 }
+                // Ignored files: tidied from the kinds read (never from a kind that couldn't be read).
+                try { ignTidy(rows.filter(([k]) => !failed.includes(k))); } catch (e) { dlog(`ignored: ${e.message || e}`); }
                 indexModels(rows, failed, warning);
+                // Gone from the PC (NO LONGER ON THE PC): only from a complete list, never with a type that couldn't be read.
+                if (!failed.length) { try { goneCheck(rows); } catch (e) { dlog(`gone check: ${e.message || e}`); } }
             } catch (e) {
                 have.ok = false;
                 have.warning = 'Could not process the PC model list. Pull down to retry.';
@@ -226,10 +233,21 @@
     const shaOf = v => { const f = ((v && v.files) || [])[0]; return f && f.hashes && f.hashes.SHA256 ? String(f.hashes.SHA256).toUpperCase() : ''; };
     // Hugging Face: a file downloaded from this repo is installed while its checksum is the one the repo has now (or isn't
     // known yet: the list has no checksums).
+    // A Civitai version: one of its model files on the PC (by checksum), or a file saved from it (its version id). A VAE,
+    // config or training data file of the version doesn't make the model installed (a checkpoint whose VAE alone was
+    // downloaded showed "v1 installed" and UPDATE), nor does a VAE or text encoder file saved from it, unless the
+    // version's own file is a VAE.
+    const AUX_FILE = /^(vae|config|training data|archive)$/i, AUX_KIND = k => k === 'vae' || k === 'text_encoder';
     const verInstalled = v => {
-        if ((v.files || []).some(f => f.hashes && f.hashes.SHA256 && have.sha.has(String(f.hashes.SHA256).toUpperCase()))) return true;
-        if (v._hf) { const k = have.hf.get(v.id); return k !== undefined && (!shaOf(v) || !k || k === shaOf(v)); }
-        return have.ver.has(Number(v.id));
+        if (v._hf) {
+            if ((v.files || []).some(f => f.hashes && f.hashes.SHA256 && have.sha.has(String(f.hashes.SHA256).toUpperCase()))) return true;
+            const k = have.hf.get(v.id); return k !== undefined && (!shaOf(v) || !k || k === shaOf(v));
+        }
+        const main = fileOf(v), auxModel = !!(main && /^vae$/i.test(main.type || ''));
+        if ((v.files || []).some(f => (auxModel || !AUX_FILE.test(f.type || '')) && f.hashes && f.hashes.SHA256 && have.sha.has(String(f.hashes.SHA256).toUpperCase()))) return true;
+        const kinds = have.verKinds && have.verKinds.get(Number(v.id));
+        if (!kinds) return have.ver.has(Number(v.id)) && !have.verKinds;
+        return [...kinds].some(k => auxModel || !AUX_KIND(k));
     };
     // INSTALLED / UPDATE on a card: 'update' only when, for a base model you have a version of, Civitai lists a newer
     // version of that same base model and kind (v-pred apart; versions come newest first; see updatesOf / newerOf); a
@@ -310,18 +328,31 @@
     const pageOf = m => (m._hf ? `${HF}/${m.id}` : `${adult(m) ? 'https://civitai.red' : 'https://civitai.com'}/models/${m.id}`);
     const img = (u, w) => { const t = String(u || ''); if (!/^https:\/\/image\.civitai\.com\//i.test(t)) return t; const o = /\/((?:[a-z]+=[^/,]*,?)+)\/(?=[^/]*$)/i; return o.test(t) ? t.replace(o, `/anim=false,width=${w}/`) : t.replace(/\/([^/]+)$/, `/anim=false,width=${w}/$1`); };
     const firstImg = m => { for (const v of m.modelVersions || []) for (const i of v.images || []) if (i.url && i.type !== 'video' && (st.nsfw || (Number(i.nsfwLevel) || 1) < 4)) return i.url; return ''; };
+    // Civitai's base models and types. The last list is kept on the phone and used at once (a search needn't wait for
+    // one more Civitai answer each time the app opens); it's read again behind the search. The first time, it's waited for.
+    const ENUMS = 'bojroCivEnums';
+    function applyEnums(j) {
+        const b = j && (j.BaseModel || j.baseModels || j.ActiveBaseModel);
+        if (Array.isArray(b) && b.length) run.bases = b.map(String);
+        const t = j && (j.ModelType || j.modelTypes);
+        if (Array.isArray(t) && !t.includes('Detection')) KINDS.adetailer.types = t.includes('Other') ? ['Other'] : KINDS.adetailer.types;
+        detOk = !Array.isArray(t) || t.includes('Detection');
+    }
     async function loadEnums() {
         if (run.enums || !window.WcImport || !WcImport.civGet) return;
         run.enums = true;
-        try {
-            const r = await WcImport.civGet('https://civitai.com/api/v1/enums', 'text', 'header');
-            const j = JSON.parse(r.data);
-            const b = j && (j.BaseModel || j.baseModels || j.ActiveBaseModel);
-            if (Array.isArray(b) && b.length) run.bases = b.map(String);
-            const t = j && (j.ModelType || j.modelTypes);
-            if (Array.isArray(t) && !t.includes('Detection')) KINDS.adetailer.types = t.includes('Other') ? ['Other'] : KINDS.adetailer.types;
-            detOk = !Array.isArray(t) || t.includes('Detection');
-        } catch (e) { run.enums = false; dlog(`enums: ${e.message || e}`); }
+        const kept = store(ENUMS);
+        if (kept && kept.j) applyEnums(kept.j);
+        const fresh = (async () => {
+            try {
+                const r = await WcImport.civGet('https://civitai.com/api/v1/enums', 'text', 'header');
+                const j = JSON.parse(r.data), keep = {};
+                ['BaseModel', 'baseModels', 'ActiveBaseModel', 'ModelType', 'modelTypes'].forEach(k => { if (Array.isArray(j && j[k])) keep[k] = j[k]; });
+                applyEnums(keep);
+                store(ENUMS, { j: keep, at: Date.now() });
+            } catch (e) { if (!kept) run.enums = false; dlog(`enums: ${e.message || e}`); }
+        })();
+        if (!kept || !kept.j) await fresh;
     }
     let detOk = true;
     const best = () => st.sort === 'Best Match';
@@ -341,6 +372,7 @@
         p.set('limit', best() && q ? '100' : '24');
         (st.kind === ALL ? BROWSE_KINDS.flatMap(k => (k === 'adetailer' ? (detOk ? ['Detection'] : []) : KINDS[k].types)) : KINDS[st.kind].types).forEach(t => p.append('types', t));
         if (q) p.set('query', q);
+        if (run.by) p.set('username', run.by);
         // BEST MATCH: by downloads from Civitai, then ranked here (rank()).
         if (best()) p.set('sort', 'Most Downloaded');
         else if (!run.q || st.sort !== 'Highest Rated') p.set('sort', st.sort);
@@ -366,12 +398,59 @@
         };
         return items.map((m, i) => [m, score(m), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(x => x[0]);
     }
+    // The last search's first page, shown the moment the tab opens while Civitai (or Hugging Face) answers; only for the
+    // same source, TYPE, sort, base models, NSFW setting, search and creator. MORE waits for the fresh results.
+    const LAST = 'bojroCivLast';
+    const lastSig = () => JSON.stringify([st.src, st.kind, st.src === 'hf' ? st.hfSort : st.sort, st.period, st.bases, !!st.nsfw, run.q, run.by || '']);
+    const slim = m => {
+        const o = { ...m };
+        delete o.description;
+        if (o._raw) o._raw = Object.fromEntries(['downloads', 'likes', 'lastModified', 'createdAt', 'trendingScore', st.hfSort].filter(k => k && o._raw[k] != null).map(k => [k, o._raw[k]]));
+        o.modelVersions = (m.modelVersions || []).slice(0, 3).map(v => { const x = { ...v, images: (v.images || []).slice(0, 2) }; delete x.description; return x; });
+        return o;
+    };
+    function saveLast() {
+        try { localStorage.setItem(LAST, JSON.stringify({ sig: lastSig(), items: run.items.slice(0, 24).map(slim), at: Date.now() })); } catch (e) { try { localStorage.removeItem(LAST); } catch (x) {} }
+    }
+    function lastItems() { const c = store(LAST); return c && c.sig === lastSig() && Array.isArray(c.items) && c.items.length ? c.items : null; }
+    // Fresh results while the old ones are shown: swapped in when still near the top; scrolled down, NEW RESULTS offers them.
+    const awayFromTop = () => { const g = $('civGrid'); return !!g && g.getBoundingClientRect().top < -window.innerHeight * 0.5; };
+    function newChip(on) {
+        let c = $('civNewRes');
+        if (!on) { if (c) c.remove(); return; }
+        if (!c) {
+            c = Object.assign(document.createElement('button'), { type: 'button', id: 'civNewRes', className: 'btn-small btn-save civ-new-res', textContent: 'NEW RESULTS' });
+            c.onclick = () => { const f = run.fresh; run.fresh = null; newChip(false); if (!f) return; run.items = f.items; run.next = f.next; run.curs = f.curs; paintGrid(); paintMore(); const g = $('civGrid'); if (g) window.scrollTo({ top: Math.max(0, window.scrollY + g.getBoundingClientRect().top - 140), behavior: 'smooth' }); };
+            document.body.appendChild(c);
+        }
+    }
+    // One request at a time per address (a pull to refresh while a search waits joins it, not a second request).
+    const inflight = new Map();
+    const civPage = url => { if (!inflight.has(url)) inflight.set(url, WcImport.civGet(url, 'text', 'header').finally(() => inflight.delete(url))); return inflight.get(url); };
+    // A slow answer says so on the LOADING button (seconds counted from 10).
+    let slowTimer = 0;
+    function slowTick() { clearInterval(slowTimer); slowTimer = setInterval(() => { if (!run.loading) { clearInterval(slowTimer); return; } paintMore(); }, 1000); }
+    const SEARCH_CAP = 20000;
     async function search(more) {
         if (run.loading && more) return;
+        if (more && run.stale) return;
         const n = ++run.n;
-        run.loading = true;
-        if (!more) { run.items = []; run.next = null; run.curs = null; paintGrid(); }
+        run.loading = true; run.t0 = Date.now(); slowTick();
+        if (!more) {
+            run.items = []; run.next = null; run.curs = null; run.stale = false; run.fresh = null; newChip(false);
+            const kept = !st.updates && lastItems();
+            if (kept) { run.items = kept; run.stale = true; }
+            paintGrid();
+        }
         paintMore();
+        // Fresh first-page results over shown old ones: false when held for NEW RESULTS.
+        const land = (items, next, curs) => {
+            if (more || !run.stale) return true;
+            run.stale = false;
+            if (awayFromTop()) { run.fresh = { items, next, curs }; newChip(true); return false; }
+            run.items = [];
+            return true;
+        };
         try {
             const installed = loadInstalled();
             if (st.updates) await installed;
@@ -381,17 +460,19 @@
                 const q = run.q.toLowerCase(), list = await loadUpdates();
                 if (n !== run.n) return;
                 const has = m => { const nm = String(m.name).toLowerCase(); return st.anyOrder ? q.split(/\s+/).every(w => nm.includes(w)) : nm.includes(q); };
-                run.items = list.filter(m => (!q || has(m)) && (!st.bases.length || st.bases.includes(((m.modelVersions || [])[0] || {}).baseModel)));
+                run.items = list.filter(m => (!q || has(m)) && (!run.by || (m.creator && m.creator.username) === run.by) && (!st.bases.length || st.bases.includes(((m.modelVersions || [])[0] || {}).baseModel)));
                 run.next = null;
-                $('civEmpty').textContent = run.items.length ? '' : have.warning || (!ForgeAuth.ready() ? 'Pair with the PC to check for updates.' : '') || `No updates for your ${oneOf(st.kind)}s`;
+                $('civEmpty').textContent = run.items.length ? '' : have.warning || (!ForgeAuth.ready() ? 'Pair with the PC to check for updates.' : '') || `No updates for your ${oneOf(st.kind)}s.`;
                 return;
             }
             if (st.src === 'hf') {
                 const got = await hfSearch(more ? run.next : null);
                 if (n !== run.n) return;
+                if (!land(got.items, got.next, null)) return;
                 run.items = run.items.concat(got.items);
                 run.next = got.next;
-                $('civEmpty').textContent = run.items.length ? '' : 'Nothing found';
+                if (!more) saveLast();
+                $('civEmpty').textContent = run.items.length ? '' : 'Nothing found.';
                 return;
             }
             // Hidden here: NSFW ones (Civitai's nsfw=false still sends some) and, for ADETAILER, what isn't a detector:
@@ -400,9 +481,9 @@
             // Each word order its own search (its own cursor for MORE).
             const qs = run.q ? orders(run.q) : [''], from = more ? (run.curs || [run.next]) : qs.map(() => null);
             const one = async (q, cursor) => {
-                let items = [], pages = 0;
+                let items = [], pages = 0, total = null;
                 do {
-                    const r = await WcImport.civGet(query(cursor, q), 'text', 'header');
+                    const r = await civPage(query(cursor, q));
                     if (n !== run.n) return null;
                     if (r.status !== 200) throw new Error(`Civitai answered ${r.status}`);
                     const j = JSON.parse(r.data);
@@ -411,25 +492,32 @@
                     if (st.kind === 'adetailer') got = got.filter(isDetector);
                     items = items.concat(got);
                     cursor = j.metadata && j.metadata.nextCursor || null;
+                    if (j.metadata && typeof j.metadata.totalItems === 'number') total = j.metadata.totalItems;
                     pages++;
-                } while (cursor && items.length < want && pages < 5);
-                return { items, cursor };
+                    // At most about 20 seconds in all once there's something to show (a slow Civitai, NSFW hidden).
+                } while (cursor && items.length < want && pages < 5 && !(items.length && Date.now() - run.t0 > SEARCH_CAP));
+                return { items, cursor, total };
             };
             const res = await Promise.all(qs.map((q, i) => (more && !from[i] ? Promise.resolve({ items: [], cursor: null }) : one(q, from[i]))));
             if (n !== run.n || res.some(x => !x)) return;
             const ids = new Set();
             let items = res.flatMap(x => x.items).filter(m => !ids.has(m.id) && ids.add(m.id));
             const curs = res.map(x => x.cursor), cursor = curs.find(Boolean) || null;
-            run.curs = curs;
             if (best() && run.q) items = rank(items, run.q);
             else if (qs.length > 1) items = sortMerged(items);
+            if (!land(items, cursor, curs)) return;
+            run.curs = curs;
             const seen = new Set(run.items.map(m => m.id));
             run.items = run.items.concat(items.filter(m => !seen.has(m.id)));
             run.next = cursor;
-            $('civEmpty').textContent = run.items.length ? '' : 'Nothing found';
+            if (!more) saveLast();
+            run.byN = run.by && res.length === 1 && res[0].total != null ? res[0].total : null;
+            paintBy();
+            $('civEmpty').textContent = run.items.length ? '' : 'Nothing found.';
         } catch (e) {
             if (n !== run.n) return;
-            $('civEmpty').textContent = `Couldn't search ${st.src === 'hf' ? 'Hugging Face' : 'Civitai'}: ${(e && e.message) || e}`;
+            const who = st.src === 'hf' ? 'Hugging Face' : 'Civitai';
+            $('civEmpty').textContent = /timed out|timeout|abort/i.test(String((e && (e.message || e.name)) || e)) ? `${who} didn't answer. Pull down to try again.` : `Couldn't search ${who}: ${(e && e.message) || e}`;
             dlog(`search: ${(e && e.message) || e}`);
         } finally {
             if (n === run.n) { run.loading = false; paintGrid(); paintMore(); }
@@ -471,7 +559,9 @@
     function paintDock() { const sig = lsGet(UPD_SIG); $('dock-civ')?.classList.toggle('civ-dot', shown() && !!sig && sig !== lsGet(UPD_SEEN) && !tabOpen()); }
     function paintMore() {
         const b = $('civMore');
-        if (b) { b.classList.toggle('hidden', !run.next && !run.loading); b.disabled = run.loading; b.textContent = run.loading ? 'LOADING...' : 'MORE'; }
+        const secs = run.loading && run.t0 ? Math.round((Date.now() - run.t0) / 1000) : 0;
+        const slow = secs >= 10 ? `${st.src === 'hf' ? 'HUGGING FACE' : 'CIVITAI'} IS SLOW TO ANSWER · ${secs}S` : 'LOADING...';
+        if (b) { b.classList.toggle('hidden', !run.next && !run.loading); b.disabled = run.loading || !!run.stale; b.textContent = run.loading ? slow : 'MORE'; }
     }
     // The grid: a card is kept while its look is the same (MORE adds the new page's cards only; a changed badge makes
     // that one card again), so pictures aren't fetched and decoded again. Pictures more than two screens away are let
@@ -543,11 +633,18 @@
         $('civUpdChip').textContent = upd.kind === st.kind && upd.src === st.src && upd.at ? `UPDATES (${upd.items.length})` : 'UPDATES';
         // The source: CIVITAI / HUGGING FACE; Hugging Face's own sorts, no period.
         document.querySelectorAll('#civSrcSeg [data-s]').forEach(b => b.classList.toggle('active', b.dataset.s === st.src));
-        $('civQ').placeholder = 'Search or paste a link';
+        $('civQ').placeholder = run.by ? `Search ${run.by}'s models` : 'Search or paste a link';
+        paintBy();
         $('civFilters').classList.toggle('civ-src-hf', st.src === 'hf');
         $('civNsfwChip').classList.toggle('on', st.nsfw);
         if (!$('civFiltModal').classList.contains('hidden')) paintFilt();
         $('civQClear').classList.toggle('hidden', !$('civQ').value);
+    }
+    // The uploader's name chip above the search (the model count when Civitai gives one).
+    function paintBy() {
+        $('civByRow').classList.toggle('hidden', !run.by);
+        $('civByName').textContent = run.by || '';
+        $('civByN').textContent = run.by && run.byN != null ? `${run.byN} model${run.byN === 1 ? '' : 's'}` : '';
     }
     function setKind(k) { if ((!BROWSE_KINDS.includes(k) && k !== ALL) || k === st.kind) return; st.kind = k; save(); paintBar(); search().then(() => { if (!st.updates) countUpdates(); }); }
     function toggle(what) { st[what] = !st[what]; save(); paintBar(); if (what === 'hideInstalled') paintGrid(); else search(); }
@@ -603,6 +700,25 @@
         } catch (e) { toast(`Couldn't open the link: ${(e && e.message) || e}`); dlog(`link ${t}: ${(e && e.message) || e}`); }
     }
     function clearQ() { $('civQ').value = ''; run.q = ''; paintBar(); search(); }
+    // The uploader's name in the model window: BROWSE on that site with only their models (any open settings windows
+    // close, as UPDATE does). × on the name chip goes back to everyone's.
+    function byCreator() {
+        const m = cur.m, who = m && m.creator && m.creator.username;
+        if (!who) return;
+        nav = []; hide('civModelModal');
+        if (!$('civFileModal').classList.contains('hidden')) hide('civFileModal');
+        if (!$('loraConfigModal').classList.contains('hidden') && typeof closeConfigModal === 'function') closeConfigModal();
+        if (!$('checkpointConfigModal').classList.contains('hidden') && typeof closeCheckpointConfig === 'function') closeCheckpointConfig();
+        if (typeof switchTab === 'function') switchTab('civ');
+        const src = m._hf ? 'hf' : 'civitai';
+        if (st.src !== src) { st.src = src; save(); }
+        if (st.updates) { st.updates = false; save(); }
+        setPane('browse');
+        run.by = who; run.byN = null; run.q = ''; $('civQ').value = '';
+        paintBar(); search();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+    function clearBy() { if (!run.by) return; run.by = null; run.byN = null; paintBar(); search(); }
     // A small menu under a button (as the sort menus): one choice.
     function menu(btn, title, opts, cur, pick, extra) {
         document.getElementById('thumbMenu')?.remove();
@@ -780,7 +896,7 @@
         $('civExHead').classList.toggle('open', cur.ex);
         $('civExBody').classList.toggle('hidden', !cur.ex);
         // 18 at a time (LOAD MORE), as Images from users.
-        $('civEx').innerHTML = cur.ex ? ex.slice(0, cur.exN).map((i, k) => `<button type="button" data-k="${k}"><img loading="lazy" decoding="async" src="${esc(img(i.url, 200))}" alt="">${badge(i)}</button>`).join('') : '';
+        $('civEx').innerHTML = cur.ex ? ex.slice(0, cur.exN).map((i, k) => `<button type="button" data-k="${k}"><img decoding="async" src="${esc(img(i.url, 200))}" data-full="${esc(i.url)}" onerror="civRetryPic(this)" alt="">${badge(i)}</button>`).join('') : '';
         $('civEx').querySelectorAll('button').forEach(b => { b.onclick = () => openPic('ex', 1 + +b.dataset.k); });
         $('civExMore').classList.toggle('hidden', !cur.ex || ex.length <= cur.exN);
         paintUsers();
@@ -793,7 +909,7 @@
         $('civDesc').querySelectorAll('a[data-url]').forEach(a => { a.onclick = e => { e.preventDefault(); if (!modelLink(a.dataset.url) && window.openExternalLink) openExternalLink(a.dataset.url); }; });
         requestAnimationFrame(() => { const d = $('civDesc'); $('civDescMore').classList.toggle('hidden', cur.desc || d.scrollHeight <= d.clientHeight + 2); });
         // The model's page (reviews, its whole gallery, other files, licence) from the maker line.
-        $('civModelMeta').innerHTML = `<span>${m.creator && m.creator.username ? `by ${esc(m.creator.username)}` : ''}</span><span>⬇ ${short(m.stats && m.stats.downloadCount)}</span><span>♥ ${short(m.stats && (m.stats.thumbsUpCount || m.stats.favoriteCount))}</span><button type="button" class="civ-meta-page" onclick="CivitaiTab.openPage()"><i data-lucide="external-link" width="13" height="13"></i><span id="civPageBtnT"></span></button>`;
+        $('civModelMeta').innerHTML = `${m.creator && m.creator.username ? `<button type="button" class="civ-meta-by" onclick="CivitaiTab.byCreator()"><i data-lucide="user" width="13" height="13"></i>by ${esc(m.creator.username)}<i data-lucide="chevron-right" width="13" height="13"></i></button>` : '<span></span>'}<span>⬇ ${short(m.stats && m.stats.downloadCount)}</span><span>♥ ${short(m.stats && (m.stats.thumbsUpCount || m.stats.favoriteCount))}</span><button type="button" class="civ-meta-page" onclick="CivitaiTab.openPage()"><i data-lucide="external-link" width="13" height="13"></i><span id="civPageBtnT"></span></button>`;
         if (window.lucide) lucide.createIcons();
         // Yours: ✓ INSTALLED; the newer one for a base model you have: ● UPDATE.
         const ups = updatesOf(m), upOf = x => ups.find(u => u.v === x), mineOf = x => ups.find(u => u.mine === x);
@@ -853,6 +969,14 @@
     // Images from users: Civitai's images of the version (most reactions first), 18 at a time, small copies (200px);
     // read when the section is opened. Not for Hugging Face. NSFW off: only images Civitai rates safe.
     const NSFW_LEVEL = { None: 1, Soft: 2, Mature: 4, X: 8 };
+    // A small copy that didn't load: tried once more, then the full picture.
+    window.civRetryPic = el => {
+        const n = +(el.dataset.tries || 0);
+        if (n >= 2) { el.onerror = null; return; }
+        el.dataset.tries = n + 1;
+        const src = el.getAttribute('src') || '';
+        setTimeout(() => { el.src = n === 0 ? src + (src.includes('?') ? '&' : '?') + 'r=1' : el.dataset.full; }, 400);
+    };
     const usr = { vid: null, items: [], next: null, loading: false, done: false, err: '', n: 0, reset() { Object.assign(this, { vid: null, items: [], next: null, loading: false, done: false, err: '' }); this.n++; } };
     async function loadUsers(more) {
         const v = cur.v;
@@ -888,7 +1012,7 @@
         if (usr.vid !== v.id || (!usr.done && !usr.loading && !usr.err)) { if (!usr.loading) setTimeout(() => loadUsers(false), 0); }
         const items = usr.vid === v.id ? usr.items : [];
         const badge = i => (i.meta && i.meta.prompt ? '<span class="civ-shot-p">PROMPT</span>' : '');
-        $('civUser').innerHTML = items.map((i, k) => `<button type="button" data-u="${k}"><img loading="lazy" decoding="async" src="${esc(img(i.url, 200))}" alt="">${badge(i)}</button>`).join('');
+        $('civUser').innerHTML = items.map((i, k) => `<button type="button" data-u="${k}"><img decoding="async" src="${esc(img(i.url, 200))}" data-full="${esc(i.url)}" onerror="civRetryPic(this)" alt="">${badge(i)}</button>`).join('');
         $('civUser').querySelectorAll('[data-u]').forEach(b => { b.onclick = () => openPic('users', +b.dataset.u); });
         $('civUserNote').textContent = usr.err || (usr.done && !items.length && !usr.loading ? 'No images from users yet.' : usr.loading && !items.length ? 'Loading...' : '');
         const more = $('civUserMore');
@@ -1110,7 +1234,7 @@
     }
     // switchTab (boot.js) says when the tab changes: the scroll kept; ANALYZE's way back kept only while on Analyze.
     function tabChange(leaving, view) {
-        if (leaving === 'civ') scrolls[run.pane] = window.scrollY;
+        if (leaving === 'civ') { scrolls[run.pane] = window.scrollY; newChip(false); }
         fromAna = leaving === 'ana' && view === 'civ';
         if (view !== 'civ' && view !== 'ana') anaRet = null;
     }
@@ -1241,7 +1365,7 @@
             hide('civDlModal'); hide('civModelModal');
             toast(run.active > 0 ? 'Added to the queue' : 'Downloading on the PC');
             run.active++;
-            setPane('downloads');
+            toDownloads();
         } catch (e) { toast(`Couldn't start the download: ${e.message}`, true); }
     }
 
@@ -1302,14 +1426,32 @@
         if (Date.now() - (Number(lsGet(UPD_AT)) || 0) > 12 * 3600000) countUpdates().then(() => { if (!tabOpen()) have.at = 0; });
     }
     let poll = null, dlHtml = null;
+    // A failed download's reason in a few words (the full message behind DETAILS); null: the message is short already.
+    const errOpen = new Set();
+    function errShort(err) {
+        const e = String(err || ''), host = (/host='([^']+)'/.exec(e) || /https?:\/\/([^/\s'"]+)/.exec(e) || [])[1] || 'the site';
+        if (/NameResolution|getaddrinfo|Name or service not known|nodename nor servname/i.test(e)) return `Couldn't reach ${host}: the PC couldn't look up the address (no internet, or DNS).`;
+        if (/timed? ?out|Timeout/i.test(e)) return `Couldn't reach ${host}: it took too long to answer.`;
+        if (/Connection(Refused|Reset|Error|Aborted)|refused|reset by peer|Max retries/i.test(e)) return `Couldn't reach ${host}.`;
+        if (/\b(401|403)\b/.test(e)) return `${host} refused the download (an API key or sign-in may be needed).`;
+        if (/\b404\b/.test(e)) return `${host} has no file at that link now.`;
+        if (/\b429\b/.test(e)) return `${host} asked to wait (too many downloads). Try again later.`;
+        if (/\b5\d\d\b/.test(e)) return `${host} had a server error. Try again later.`;
+        if (/No space left|Errno 28|disk full/i.test(e)) return "The PC's drive is full.";
+        return e.length > 110 ? e.split(/(?<=[.:])\s/)[0].slice(0, 110) + '…' : null;
+    }
     // After a button's action: drawn again even if the list reads the same (a failed one's button usable again).
     const redrawDownloads = () => { dlHtml = null; return paintDownloads(); };
     // Back in the app on DOWNLOADS: drawn at once.
     document.addEventListener('visibilitychange', () => { if (!document.hidden && tabOpen() && run.pane === 'downloads') paintDownloads(); });
     // A finished download no longer on the PC: 'archived' / 'deleted' (null while the PC's list isn't read, or it's there:
     // its path, else its checksum, so moved or renamed ones count).
+    // Finished after the PC's list was read: not marked until it's read again.
+    const readFor = new Set();
+    let readAgain = false;
     function goneNow(d) {
         if (have.ok !== true || have.failed.includes(d.kind) || !KINDS[d.kind]) return null;
+        if (d.finished && !readFor.has(d.id) && (!have.at || d.finished * 1000 > have.at - 5000)) { readFor.add(d.id); readAgain = true; return null; }
         const ps = jobFiles(d);
         if (!ps.length) return null;
         const here = have.paths[d.kind] || new Set();
@@ -1384,20 +1526,23 @@
                 : d.state === 'failed' ? `<button type="button" class="civ-thin civ-thin-go" data-retry="${d.id}">RETRY</button>`
                 : d.state === 'done' && !del && !away && files.length ? `<button type="button" class="civ-thin civ-thin-del" data-del="${d.id}">DELETE</button>` : '';
             const right = `<div class="civ-dl-r"><span class="civ-st ${stat[1]}">${stat[0]}</span>${thin}</div>`;
-            const sub = d.state === 'failed' ? esc(d.error || '') : d.state === 'running' ? `${size}${d.speed ? ` · ${bytes(d.speed)}/s` : ''}` : d.state === 'queued' ? (d.total ? bytes(d.total) : '') : [when(d.finished), d.total ? bytes(d.total) : ''].filter(Boolean).join(' · ');
+            const short = d.state === 'failed' ? errShort(d.error) : null;
+            const sub = d.state === 'failed' ? esc(short || d.error || '') : d.state === 'running' ? `${size}${d.speed ? ` · ${bytes(d.speed)}/s` : ''}` : d.state === 'queued' ? (d.total ? bytes(d.total) : '') : [when(d.finished), d.total ? bytes(d.total) : ''].filter(Boolean).join(' · ');
             const rp = d.state === 'done' && replaced()[d.id], stem = rp && rp.path.split('/').pop().replace(/\.[^.]+$/, '');
             const was = rp ? `<div class="civ-meta civ-dl-was"><span>${rp.label ? `Your version "${esc(rp.label)}" (${esc(stem)})` : `Your earlier copy (${esc(stem)})`} is still on the PC.${rp.carried ? ' Settings copied.' : ''}</span></div>${binRefs(d.id, rp)}
                 <div class="row civ-file-btns" style="margin-top: 8px;"><button type="button" class="btn-small" data-keep="${d.id}">KEEP BOTH</button><button type="button" class="btn-small civ-del" data-bin="${d.id}">${esc(binLabel(rp.label))}</button></div>` : '';
             const dir = d.path && KINDS[d.kind] ? winDir(d.kind, d.path.split('/').slice(0, -1).join('/')) : (d.path || '').split('/').slice(0, -1).join('\\') || d.kind;
-            return `<div class="civ-dl"><div class="civ-dl-top">${right}<div class="civ-dl-t"><b>${esc(d.name)}</b><div class="civ-meta"><span>${esc(dir)}</span></div>${sub ? `<div class="civ-meta"><span>${sub}</span></div>` : ''}</div></div>${d.state === 'running' ? `<div class="civ-bar"><i style="width:${pc}%"></i></div>` : ''}${was}</div>`;
+            return `<div class="civ-dl"><div class="civ-dl-top">${right}<div class="civ-dl-t"><b>${esc(d.name)}</b><div class="civ-meta"><span>${esc(dir)}</span></div>${sub ? `<div class="civ-meta${d.state === 'failed' ? ' civ-dl-err' : ''}"><span>${sub}</span></div>` : ''}${short ? `<button type="button" class="civ-dl-more" data-err="${esc(d.id)}">${errOpen.has(d.id) ? 'HIDE DETAILS' : 'DETAILS'}<i data-lucide="${errOpen.has(d.id) ? 'chevron-up' : 'chevron-down'}" width="14" height="14"></i></button>${errOpen.has(d.id) ? `<div class="civ-meta civ-dl-err civ-dl-full"><span>${esc(d.error || '')}</span></div>` : ''}` : ''}</div></div>${d.state === 'running' ? `<div class="civ-bar"><i style="width:${pc}%"></i></div>` : ''}${was}</div>`;
         };
         // DOWNLOADING (N) over the ones going; none: a taller empty window, the words in its middle.
         const going = paused.concat(active, locked);
-        const dlNow = (going.length ? `<div class="civ-sec">Downloading (${going.length})</div>` + going.map(row).join('') : '<div class="empty-note civ-dl-empty">Nothing downloading</div>') + (done.length ? `<div class="civ-sec">Done<button type="button" class="civ-clear" onclick="CivitaiTab.clearDone()">CLEAR</button></div>` + done.map(row).join('') : '');
+        const dlNow = (going.length ? `<div class="civ-sec">Downloading (${going.length})</div>` + going.map(row).join('') : '<div class="empty-note civ-dl-empty">Nothing downloading.</div>') + (done.length ? `<div class="civ-sec">Done<button type="button" class="civ-clear" onclick="CivitaiTab.clearDone()">CLEAR</button></div>` + done.map(row).join('') : '');
         const drawn = !quiet && dlNow !== dlHtml;
         if (drawn) {
             dlHtml = dlNow;
             $('civDlList').innerHTML = dlNow;
+            $('civDlList').querySelectorAll('[data-err]').forEach(b => { b.onclick = () => { if (errOpen.has(b.dataset.err)) errOpen.delete(b.dataset.err); else errOpen.add(b.dataset.err); redrawDownloads(); }; });
+            if (window.lucide) lucide.createIcons();
             $('civDlList').querySelectorAll('[data-retry]').forEach(b => { b.onclick = () => { b.disabled = true; retryOne(b.dataset.retry); }; });
             $('civDlList').querySelectorAll('[data-del]').forEach(b => { b.onclick = () => dlDelete(list.find(d => d.id === b.dataset.del), b); });
             $('civDlList').querySelectorAll('[data-x]').forEach(b => { b.onclick = () => bridge(`downloads/${b.dataset.x}/cancel`, {}).then(paintDownloads).catch(e => toast(e.message)); });
@@ -1416,6 +1561,8 @@
         const lost = [...pending].filter(([id, v]) => !ids.has(id) && Date.now() - (v.at || 0) > 600000).map(e => e[0]);
         if (lost.length) { lost.forEach(id => pending.delete(id)); savePending(); }
         if (kinds.size) { have.at = 0; refreshLists([...kinds]).then(repaintArch); }
+        // One just finished, or newer than the list read: read again now, the rows redrawn with it.
+        if ((kinds.size || readAgain) && !have.busy) { readAgain = false; loadInstalled(true).then(() => { if (run.pane === 'downloads' && tabOpen()) redrawDownloads(); }).catch(() => {}); }
         // Every 5 s only when nothing on screen shows a download's % (the app in the background, or no row showing one).
         const slow = document.hidden || (quiet && ![...document.querySelectorAll('.arch-pct[data-dl]')].some(x => x.offsetParent));
         clearTimeout(poll);
@@ -1515,6 +1662,7 @@
             }
         }
         if (kind === 'adetailer') adFileGone(path, '');
+        seenDrop(kind, path);
         return !!(d && d.permanent === true);
     }
     const gone = e => { if (e.inUse && window.ForgeSys) ForgeSys.inUse(e.message); else toast(`Couldn't delete it: ${e.message}`, true); };
@@ -1600,6 +1748,7 @@
     }
     const clearDone = () => bridge('downloads/clear', {}).then(paintDownloads).catch(e => toast(e.message));
     function setPane(p) {
+        if (p !== 'browse') newChip(false);
         const showing = tabOpen();
         if (p !== run.pane && showing) scrolls[run.pane] = window.scrollY;
         run.pane = p;
@@ -1643,7 +1792,9 @@
     const hfUrl = (repo, path) => `${HF}/${repo}/resolve/main/${String(path).split('/').map(encodeURIComponent).join('/')}`;
     const hfAbs = (repo, u) => (/^https?:\/\//i.test(u) ? u : hfUrl(repo, String(u).replace(/^\.?\//, '')));
     async function hfGet(url, as) {
-        const r = await fetch(url, { headers: { Accept: as === 'text' ? 'text/plain' : 'application/json' } });
+        const t0 = Date.now();
+        const r = await fetch(url, { headers: { Accept: as === 'text' ? 'text/plain' : 'application/json' }, signal: AbortSignal.timeout(45000) });
+        if (window.dbg) { let w = url; try { const x = new URL(url); w = x.host + x.pathname; } catch (e) {} dbg(`Hugging Face ${w}: HTTP ${r.status} in ${Date.now() - t0} ms`); }
         if (r.status === 404) return { status: 404, data: null, r };
         if (!r.ok) throw new Error(`Hugging Face answered ${r.status}`);
         return { status: r.status, data: as === 'text' ? await r.text() : await r.json(), r };
@@ -1688,6 +1839,7 @@
             const p = new URLSearchParams();
             const q = run.q || spec.search || '';
             if (q) p.set('search', q);
+            if (run.by) p.set('author', run.by);
             (spec.filter || []).forEach(f => p.append('filter', f));
             p.set('sort', st.hfSort); p.set('direction', '-1'); p.set('limit', '30');
             ['author', 'downloads', 'likes', 'trendingScore', 'tags', 'siblings', 'cardData', 'gated', 'lastModified', 'createdAt'].forEach(x => p.append('expand[]', x));
@@ -1761,12 +1913,12 @@
             hide('civDlModal'); hide('civModelModal');
             toast(run.active > 0 ? 'Added to the queue' : 'Downloading on the PC');
             run.active++;
-            setPane('downloads');
+            toDownloads();
         } catch (e) { toast(`Couldn't start the download: ${e.message}`, true); }
     }
     function setSrc(s) {
         if (s === st.src || !['civitai', 'hf'].includes(s)) return;
-        st.src = s; save(); paintBar();
+        st.src = s; save(); run.by = null; run.byN = null; paintBar();
         search().then(() => { if (!st.updates) countUpdates(); });
     }
     // Config > Connection > Hugging Face token: kept on this phone only (backups: only when ticked).
@@ -1791,15 +1943,63 @@
     const BUILT_BY = { forge: ['Built into Forge', 'Built into Forge Neo', 'Forge'], adetailer: ['Comes with ADetailer', 'Comes with ADetailer-Neo', 'ADetailer'] };
     // A file's kind: its own under ALL (m._k), else the TYPE's.
     const kOf = m => (m && m._k) || pc.kind;
-    const noInfo = m => !m.readOnly && !builtIn(m, kOf(m)) && !(m.info && (Number(m.info.modelVersionId) || m.info.hfRepo));
-    // How many of a kind's files (the bridge's list) have no info.
-    const noInfoIn = (list, k) => (list || []).filter(m => !m.readOnly && !builtIn(m, k) && !(m.info && (Number(m.info.modelVersionId) || m.info.hfRepo))).length;
+    // A file without info (added by hand), ignored or not.
+    const infoLess = (m, k) => !m.readOnly && !builtIn(m, k) && !(m.info && (Number(m.info.modelVersionId) || m.info.hfRepo));
+    // IGNORE (Ollie 2026-12-26): files without info the user keeps as they are (made by hand, on no site): no NO INFO notice,
+    // FIND ON CIVITAI skips them, TYPE > Ignored lists them. Kept by kind and checksum (by path while the PC is still
+    // reading the file), so a move or rename on the PC keeps it; dropped once the file has info, or when a complete read of
+    // the PC no longer has it. On this phone, in backups.
+    const IGN = 'bojroCivIgnored';
+    let ignRaw = null, ignObj = {};
+    const ignAll = () => { let raw = null; try { raw = localStorage.getItem(IGN); } catch (e) {} if (raw !== ignRaw) { ignRaw = raw; try { ignObj = JSON.parse(raw) || {}; } catch (e) { ignObj = {}; } } return ignObj; };
+    const ignSave = all => { store(IGN, all); ignRaw = null; };
+    const shaId = (k, sha) => `${k}|sha:${String(sha).toUpperCase()}`, pathId = (k, p) => `${k}|p:${p}`;
+    const isIgnored = (m, k) => { const all = ignAll(); return !!((m.sha256 && all[shaId(k, m.sha256)]) || all[pathId(k, m.path)]); };
+    const noInfo = m => infoLess(m, kOf(m)) && !isIgnored(m, kOf(m));
+    // How many of a kind's files (the bridge's list) have no info and aren't ignored.
+    const noInfoIn = (list, k) => (list || []).filter(m => infoLess(m, k) && !isIgnored(m, k)).length;
+    function setIgnored(m, k, on) {
+        const all = { ...ignAll() };
+        Object.keys(all).forEach(id => { const e = all[id]; if (e && e.k === k && (e.path === m.path || (m.sha256 && e.sha && String(e.sha).toUpperCase() === String(m.sha256).toUpperCase()))) delete all[id]; });
+        if (on) all[m.sha256 ? shaId(k, m.sha256) : pathId(k, m.path)] = { k, path: m.path, sha: m.sha256 ? String(m.sha256).toUpperCase() : null, at: Date.now() };
+        ignSave(all);
+        if (files.list[k]) (have.noInfo = have.noInfo || {})[k] = noInfoIn(files.list[k], k);
+        paintPcBar();
+    }
+    // A move or rename here: a file still known by its path keeps being ignored.
+    function ignoreMoved(k, from, to) {
+        const all = { ...ignAll() }, e = all[pathId(k, from)];
+        Object.values(all).forEach(x => { if (x && x.k === k && x.path === from) x.path = to; });
+        if (e) { delete all[pathId(k, from)]; all[pathId(k, to)] = e; }
+        ignSave(all);
+    }
+    // After a complete read of the PC (only kinds read in it): gone files and files that now have info leave the list; a
+    // file known by its path gets its checksum once the PC has read it; a moved file's path is noted.
+    function ignTidy(rows) {
+        const all = { ...ignAll() };
+        let changed = false;
+        rows.forEach(([k, d]) => {
+            const list = (d && d.models) || [];
+            Object.keys(all).forEach(id => {
+                const e = all[id];
+                if (!e || e.k !== k) return;
+                const f = (e.sha && list.find(m => m.sha256 && String(m.sha256).toUpperCase() === e.sha)) || list.find(m => m.path === e.path);
+                if (!f || !infoLess(f, k)) { delete all[id]; changed = true; return; }
+                if (!e.sha && f.sha256) { delete all[id]; all[shaId(k, f.sha256)] = { ...e, sha: String(f.sha256).toUpperCase(), path: f.path }; changed = true; }
+                else if (e.path !== f.path) { e.path = f.path; changed = true; }
+            });
+        });
+        if (changed) ignSave(all);
+    }
+    // TYPE > Ignored: the ignored files on the PC now, each with its kind.
+    const ignList = () => Object.keys(KINDS).flatMap(k => (files.list[k] || []).filter(m => infoLess(m, k) && isIgnored(m, k)).map(m => ({ m: { ...m, _k: k } })));
     const dirOf = p => p.split('/').slice(0, -1).join('/');
     const winPath = (kind, p) => `${KINDS[kind].root}\\${p.replace(/\//g, '\\')}`;
     // A folder as Windows writes it, ending in "\" (the root: "Lora\").
     const winDir = (kind, d) => `${KINDS[kind].root}\\${d ? d.replace(/\//g, '\\') + '\\' : ''}`;
     async function loadPc() {
         if (pc.arch) { ++pc.n; pc.err = ''; pc.done = false; pc.rows = []; paintPcBar(); paintArch(); loadInstalled().then(() => { if (pc.arch) paintArch(); }); return; }
+        if (pc.ign) { ++pc.n; pc.err = ''; pc.done = false; pc.rows = []; paintPcBar(); paintIgn(); loadInstalled().then(() => { if (pc.ign) paintIgn(); }); return; }
         findUpKinds();
         const kind = st.pcKind, n = ++pc.n;
         pc.kind = kind; pc.err = ''; pc.warning = ''; pc.done = false; pc.rows = [];
@@ -1878,7 +2078,7 @@
         if (hashing) h += `<div class="civ-pc-why">${hashing} still being read on the PC.</div>`;
         if (!all.length) { b.innerHTML = pc.warning ? h : h + '<div class="empty-note">Nothing here yet.</div>'; return; }
         h += `<div class="civ-pc-q"><input type="text" id="civPcQ" placeholder="Search ${all.length} ${esc(oneOf(kind))}s" value="${esc(pc.q)}" spellcheck="false" autocomplete="off" oninput="CivitaiTab.pcSearch(this.value)"><button type="button" class="civ-q-x${pc.q ? '' : ' hidden'}" id="civPcQX" onclick="CivitaiTab.pcSearch('', true)" aria-label="Clear search"><i data-lucide="x" width="16" height="16"></i></button></div>
-            <div class="civ-pc-show"><button type="button" class="civ-tg${pc.show === 'all' ? ' on' : ''}" data-show="all">ALL</button>${shown() ? `<button type="button" class="civ-tg${pc.show === 'upd' ? ' on' : ''}" data-show="upd">UPDATES (${ups.length})</button>` : ''}<button type="button" class="civ-tg${pc.show === 'none' ? ' on' : ''}" data-show="none">NO INFO (${none.length})</button></div>`;
+            <div class="civ-pc-show"><button type="button" class="civ-tg${pc.show === 'all' ? ' on' : ''}" data-show="all">ALL</button>${shown() ? `<button type="button" class="civ-tg${pc.show === 'upd' ? ' on' : ''}" data-show="upd">UPDATES (${ups.length})</button>` : ''}${none.length || pc.show === 'none' ? `<button type="button" class="civ-tg${pc.show === 'none' ? ' on' : ''}" data-show="none">NO INFO (${none.length})</button>` : ''}</div>`;
         h += '<div id="civPcList"></div>';
         b.innerHTML = h;
         b.querySelectorAll('[data-show]').forEach(x => { x.onclick = () => { pc.show = x.dataset.show; paintPc(); }; });
@@ -1896,14 +2096,14 @@
         const row = f => {
             const i = pc.info.get(pkey(f)) || {}, name = f.path.split('/').pop().replace(/\.[^.]+$/, ''), bi = builtIn(f, kOf(f));
             const src = i.name ? `Civitai · ${i.v || i.name}` : f.info && f.info.hfRepo ? 'Hugging Face' : bi ? BUILT_BY[bi][0] : '';
-            const badge = f.readOnly ? '<span class="civ-pc-b">LINKED · READ ONLY</span>' : i.up && shown() ? '<span class="civ-pc-b upd">UPDATE</span>' : noInfo(f) ? '<span class="civ-pc-b">NO INFO</span>' : '';
+            const badge = f.readOnly ? '<span class="civ-pc-b">LINKED · READ ONLY</span>' : i.up && shown() ? '<span class="civ-pc-b upd">UPDATE</span>' : noInfo(f) ? '<span class="civ-pc-b">NO INFO</span>' : infoLess(f, kOf(f)) && isIgnored(f, kOf(f)) ? '<span class="civ-pc-b">IGNORED</span>' : '';
             const pv = f.preview ? bridgeUrl(`preview?kind=${kOf(f)}&path=${encodeURIComponent(f.path)}&w=120`) : '';
             const img = f.preview ? `<img data-pv="${esc(pv)}" ${picAttrs(pv)} ${authSrc(esc(pv))} alt="" onload="if (!this.dataset.authSrc) CivitaiTab.keepPic(this.getAttribute('src'))" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'civ-pc-noimg'}))">` : '<span class="civ-pc-noimg"></span>';
             // The name breaks at _ - ., up to two lines; NO INFO / UPDATE under it.
             return `<button type="button" class="civ-pc-row" data-path="${esc(f.path)}" data-k="${esc(kOf(f))}">${img}<div class="civ-pc-t"><b>${esc(name).replace(/([_\-.])/g, '$1<wbr>')}</b><small>${[f.readOnly ? 'Forge checkpoint' : bytes(f.size), src].filter(Boolean).map(esc).join(' · ')}</small>${badge ? `<div class="civ-pc-bs">${badge}</div>` : ''}</div><i data-lucide="chevron-right" width="16" height="16"></i></button>`;
         };
         let h = '';
-        if (!list.length) h = `<div class="empty-note">${q ? 'Nothing found' : pc.show === 'upd' ? 'No updates' : 'All have Civitai info'}</div>`;
+        if (!list.length) h = `<div class="empty-note">${q ? 'Nothing found.' : pc.show === 'upd' ? 'No updates.' : 'All have Civitai info.'}</div>`;
         else if (q || pc.show !== 'all') h = list.map(row).join('');
         else {
             const groups = new Map();
@@ -1999,27 +2199,33 @@
     function paintPcBar() {
         const chip = $('civPcKindChip');
         if (!chip) return;
-        chip.querySelector('b').textContent = pc.arch ? 'Archived' : KIND_NAME[st.pcKind] || KINDS[st.pcKind].label;
-        const other = (pc.arch || st.pcKind !== ALL) && Object.keys(KINDS).some(k => (pc.arch || k !== st.pcKind) && missingIn(k));
+        chip.querySelector('b').textContent = pc.arch ? 'Archived' : pc.ign ? 'Ignored' : KIND_NAME[st.pcKind] || KINDS[st.pcKind].label;
+        const away = pc.arch || pc.ign;
+        const other = (away || st.pcKind !== ALL) && Object.keys(KINDS).some(k => (away || k !== st.pcKind) && missingIn(k));
         let dot = chip.querySelector('.civ-dot');
         if (other && !dot) chip.insertAdjacentHTML('beforeend', '<span class="civ-dot" aria-label="Another type has files without info or an update"></span>');
         else if (!other && dot) dot.remove();
     }
-    // ALL, a line, then the kinds A-Z (as BROWSE's), each with how many files it has; ARCHIVED after a line, with its count.
-    const pcKindMenu = btn => menu(btn, 'TYPE', [[ALL, 'ALL']].concat(byLabel(Object.keys(KINDS)).map(k => [k, KINDS[k].label]), [['archived', 'ARCHIVED']]), pc.arch ? 'archived' : st.pcKind, k => {
+    // ALL, a line, then the kinds A-Z (as BROWSE's), each with how many files it has; ARCHIVED and IGNORED after a line,
+    // with their counts.
+    const pcKindMenu = btn => menu(btn, 'TYPE', [[ALL, 'ALL']].concat(byLabel(Object.keys(KINDS)).map(k => [k, KINDS[k].label]), [['archived', 'ARCHIVED'], ['ignored', 'IGNORED']]), pc.arch ? 'archived' : pc.ign ? 'ignored' : st.pcKind, k => {
         if (pc.busy) return;
         pc.arch = k === 'archived';
-        if (!pc.arch) { st.pcKind = k; save(); }
+        pc.ign = k === 'ignored';
+        if (!pc.arch && !pc.ign) { st.pcKind = k; save(); }
         paintPcBar(); loadPc();
     }, box => {
         sepAfterAll(box);
         box.classList.add('civ-kind-menu');
         const nOf = k => (have.paths[k] ? have.paths[k].size : 0);
-        box.querySelectorAll('button[data-k]').forEach(b => { const k = b.dataset.k; if (k !== 'archived') b.insertAdjacentHTML('beforeend', `<span class="civ-menu-n">${k === ALL ? Object.keys(KINDS).reduce((t, x) => t + nOf(x), 0) : nOf(k)}</span>`); });
+        const extra = k => k === 'archived' || k === 'ignored';
+        box.querySelectorAll('button[data-k]').forEach(b => { const k = b.dataset.k; if (!extra(k)) b.insertAdjacentHTML('beforeend', `<span class="civ-menu-n">${k === ALL ? Object.keys(KINDS).reduce((t, x) => t + nOf(x), 0) : nOf(k)}</span>`); });
         // Each kind with files without info or an update (and ALL) gets a dot (before its count).
-        box.querySelectorAll('button[data-k]').forEach(b => { if (b.dataset.k !== 'archived' && missingIn(b.dataset.k)) b.querySelector('.civ-menu-n').insertAdjacentHTML('beforebegin', '<span class="civ-dot"></span>'); });
+        box.querySelectorAll('button[data-k]').forEach(b => { if (!extra(b.dataset.k) && missingIn(b.dataset.k)) b.querySelector('.civ-menu-n').insertAdjacentHTML('beforebegin', '<span class="civ-dot"></span>'); });
         const ar = box.querySelector('[data-k="archived"]');
         if (ar) { ar.insertAdjacentHTML('beforebegin', '<div class="civ-menu-sep"></div>'); ar.insertAdjacentHTML('beforeend', `<span class="civ-menu-n">${allArchived().length}</span>`); }
+        const ig = box.querySelector('[data-k="ignored"]');
+        if (ig) ig.insertAdjacentHTML('beforeend', `<span class="civ-menu-n">${ignList().length}</span>`);
     });
     // What a file added by hand lacks, for the TYPE.
     const missing = kind => (kind === 'lora' ? 'trigger words, thumbnail or Type' : kind === 'embedding' ? 'thumbnail or trigger words' : 'thumbnail or Civitai link');
@@ -2045,8 +2251,8 @@
         }
         const row = r => {
             const m = r.m, name = m.path.split('/').pop();
-            const tag = { wait: ['NO INFO', 'cancelled'], hashing: ['READING', 'cancelled'], looking: ['LOOKING...', 'cancelled'], found: [r.moved ? 'MOVED' : 'FOUND', 'done'], none: ['NOT ON CIVITAI', 'cancelled'], error: ['FAILED', 'failed'], extra: ['ONLY AN EXTRA', 'lock'] }[r.state];
-            const k = kOf(m);
+            const k = kOf(m), ign = (r.state === 'none' || r.state === 'error') && isIgnored(m, k);
+            const tag = ign ? ['IGNORED', 'cancelled'] : { wait: ['NO INFO', 'cancelled'], hashing: ['READING', 'cancelled'], looking: ['LOOKING...', 'cancelled'], found: [r.moved ? 'MOVED' : 'FOUND', 'done'], none: ['NOT ON CIVITAI', 'cancelled'], error: ['FAILED', 'failed'], extra: ['ONLY AN EXTRA', 'lock'] }[r.state];
             let sub = `<div class="civ-meta"><span>${esc(winDir(k, dirOf(m.path)))}${r.state === 'none' ? ' · stays where it is' : ''}</span></div>`;
             if (r.state === 'found') {
                 const to = r.to != null && !r.moved ? ` → ${esc(winDir(k, r.to))}` : '';
@@ -2057,7 +2263,7 @@
                 if (!pc.busy) sub += `<div class="row civ-file-btns" style="margin-top: 8px;"><button type="button" class="btn-small" data-leave="${esc(pkey(m))}">LEAVE</button><button type="button" class="btn-small" data-anyway="${esc(pkey(m))}">LINK ANYWAY</button></div>`;
             }
             if (r.state === 'error') sub += `<div class="civ-meta"><span>${esc(r.error || '')}</span></div>`;
-            if ((r.state === 'none' || r.state === 'error') && !pc.busy) sub += `<div class="row" style="margin-top: 8px;"><button type="button" class="btn-small civ-link-b" data-link="${esc(pkey(m))}"><i data-lucide="link" width="14" height="14"></i>LINK</button></div>`;
+            if ((r.state === 'none' || r.state === 'error') && !pc.busy) sub += `<div class="row civ-file-btns" style="margin-top: 8px;">${ign ? `<button type="button" class="btn-small" data-unign="${esc(pkey(m))}"><i data-lucide="eye" width="14" height="14"></i>UN-IGNORE</button>` : `<button type="button" class="btn-small" data-ign="${esc(pkey(m))}"><i data-lucide="eye-off" width="14" height="14"></i>IGNORE</button>`}<button type="button" class="btn-small civ-link-b" data-link="${esc(pkey(m))}"><i data-lucide="link" width="14" height="14"></i>LINK</button></div>`;
             return `<div class="civ-dl"><div class="row" style="justify-content: space-between; align-items: center; gap: 8px;"><b>${esc(name)}</b><span class="civ-st civ-st-${tag[1]}">${tag[0]}</span></div>${sub}</div>`;
         };
         const found = rows.filter(r => r.state === 'found'), rest = rows.filter(r => r.state !== 'found');
@@ -2069,6 +2275,7 @@
         b.innerHTML = h;
         const rowOf = key => pc.rows.find(r => pkey(r.m) === key);
         b.querySelectorAll('[data-link]').forEach(x => { x.onclick = () => openLink(rowOf(x.dataset.link)); });
+        b.querySelectorAll('[data-ign], [data-unign]').forEach(x => { x.onclick = () => { const r = rowOf(x.dataset.ign || x.dataset.unign); if (r) { setIgnored(r.m, kOf(r.m), !!x.dataset.ign); paintPc(); } }; });
         b.querySelectorAll('[data-leave]').forEach(x => { x.onclick = () => { const r = rowOf(x.dataset.leave); if (r) { r.state = 'none'; paintPc(); } }; });
         b.querySelectorAll('[data-anyway]').forEach(x => { x.onclick = async () => {
             const r = rowOf(x.dataset.anyway);
@@ -2225,6 +2432,7 @@
             if (r.relink) { step = 'take off the old link'; await bridge('unlink', { kind: k, path: r.m.path }); step = 'write its info'; }
             await describeAs(r, k, v, m._hf ? m : { id: m.id, name: m.name, nsfw: !!m.nsfw, nsfwLevel: m.nsfwLevel, tags: m.tags || [] });
             r.linked = true;
+            if (isIgnored(r.m, k)) setIgnored(r.m, k, false);
             hide('civLinkModal');
             if (r.after) r.after(); else paintPc();
             toast(`Linked to ${m.name}`);
@@ -2330,7 +2538,7 @@
         const src = f.readOnly ? 'Linked checkpoint · Read only. Manage the original file on the PC.' : Number(info.modelId)
             ? `Civitai${s ? `: ${link(`${s.m.name}${s.v ? ` · ${s.v.name}` : ''}`, s.v ? `${pageOf(s.m)}?modelVersionId=${s.v.id}` : pageOf(s.m))}` : fsec.err === 'gone' ? ' (no longer there)' : `: ${link('model page', `https://civitai.com/models/${Number(info.modelId)}`)}`}`
             : info.hfRepo ? `Hugging Face: ${link(info.hfRepo, `${HF}/${info.hfRepo}`)}`
-            : builtIn(f, fsec.kind) ? BUILT_BY[builtIn(f, fsec.kind)][1]
+            : builtIn(f, fsec.kind) ? (builtIn(f, fsec.kind) === 'adetailer' && window.adetailerKind && adetailerKind() === 'ultimate' ? 'Comes with ADetailer Ultimate' : BUILT_BY[builtIn(f, fsec.kind)][1])
             : shown() ? 'No Civitai info<span class="civ-hint"> yet. ON THE PC can find it.</span>' : 'No Civitai info';
         const own = builtIn(f, fsec.kind), u = shown() ? fsec.up : null, win = !!fsec.box, used = win && !own ? usedText(fsec.kind, f) : '';
         // A card: the file's name, its folder under it, then size · where it's from.
@@ -2687,6 +2895,7 @@
         $('civMvGo').disabled = true;
         try {
             const rel = (await bridge('move', { kind, path: f.path, folder: to })).path;
+            ignoreMoved(kind, f.path, rel);
             have.at = 0;
             hide('civMvModal');
             const note = await afterChange(kind, kind === 'checkpoint' ? ckptKeyForRel(f.path) : fsec.key, fsec.name || stemOf(f.path), rel, refsOn);
@@ -2724,6 +2933,7 @@
         $('civRnGo').disabled = true;
         try {
             const rel = (await bridge('rename', { kind, path: f.path, name: v })).path;
+            ignoreMoved(kind, f.path, rel);
             have.at = 0;
             hide('civRnModal');
             const note = await afterChange(kind, kind === 'checkpoint' ? ckptKeyForRel(f.path) : fsec.key, fsec.name || stemOf(f.path), rel, refsOn);
@@ -2877,13 +3087,163 @@
         requestAnimationFrame(() => { l.scrollTop = top; });
     }
     // Everything showing archived ones: the LoRA list, the Checkpoint Manager, ON THE PC's Archived.
+    // ---- Deleted on the PC (not through the app): offered to archive, keep or clear ----
+    // bojroPcSeen { "kind|path": { kind, path, size, sha256, info (ids and trigger words only) } }: the LoRAs and
+    // checkpoints the last full listing had. Asked about once per session.
+    const SEEN_PC = 'bojroPcSeen', GONE_KINDS = ['lora', 'checkpoint'];
+    const goneAsked = new Set(), goneWarned = new Set();
+    let goneOpen = false, goneLater = null;
+    const seenHost = () => (typeof HOST === 'string' ? HOST.replace(/\/+$/, '') : '');
+    function seenRead() {
+        const raw = store(SEEN_PC), h = seenHost();
+        if (!raw || typeof raw !== 'object' || !h) return null;
+        if (raw._byHost && raw.hosts && typeof raw.hosts === 'object') return raw.hosts[h] || null;
+        return localStorage.getItem('bojroBridgeHost') === h ? raw : null;
+    }
+    function seenWrite(map) {
+        const h = seenHost();
+        if (!h) return;
+        const raw = store(SEEN_PC);
+        const hosts = raw && raw._byHost && raw.hosts && typeof raw.hosts === 'object' ? { ...raw.hosts } : {};
+        hosts[h] = map;
+        store(SEEN_PC, { _byHost: true, hosts });
+    }
+    function seenDrop(kind, path) { const s = seenRead(); if (s && s[`${kind}|${path}`]) { delete s[`${kind}|${path}`]; seenWrite(s); } }
+    const slimInfo = i => { const o = {}; ['modelId', 'modelVersionId', 'hfRepo', 'hfFile', 'baseModel', 'activation text'].forEach(k => { if (i && i[k] != null && i[k] !== '') o[k] = i[k]; }); return o; };
+    function goneCheck(all) {
+        const old = seenRead(), now = {};
+        all.forEach(([k, d]) => { if (GONE_KINDS.includes(k)) (d.models || []).forEach(m => { now[`${k}|${m.path}`] = { kind: k, path: m.path, size: m.size || 0, sha256: m.sha256 || '', info: slimInfo(m.info) }; }); });
+        if (!old) { seenWrite(now); return; }
+        const arch = archive(), march = marchive(), byKind = {};
+        const shas = new Set(Object.values(now).map(r => String(r.sha256 || '').toUpperCase()).filter(Boolean));
+        const nameSize = new Set(Object.values(now).map(r => `${r.path.split('/').pop()}|${r.size}`));
+        const missing = Object.entries(old).filter(([key, r]) => !now[key] && r && GONE_KINDS.includes(r.kind)
+            // Moved or renamed: the same file is elsewhere.
+            && !(r.sha256 && shas.has(String(r.sha256).toUpperCase())) && !nameSize.has(`${r.path.split('/').pop()}|${r.size}`)
+            // Archived in the app.
+            && !(r.kind === 'lora' ? arch[stemOf(r.path)] : march[key]));
+        Object.values(old).forEach(r => { if (r && r.kind) byKind[r.kind] = (byKind[r.kind] || 0) + 1; });
+        // Many of a kind gone at once: a drive or folder away, not deleted. Said once; the list isn't changed.
+        const tooMany = new Set(GONE_KINDS.filter(k => { const n = missing.filter(([, r]) => r.kind === k).length; return n >= 3 && n > (byKind[k] || 0) / 3; }));
+        tooMany.forEach(k => { if (!goneWarned.has(k)) { goneWarned.add(k); toast(`${missing.filter(([, r]) => r.kind === k).length} ${k === 'lora' ? 'LoRAs' : 'checkpoints'} aren't on the PC any more. Check its models folder.`, true); } });
+        // What's listed now replaces the old, but the missing ones stay until answered (and a too-many kind stays as it was).
+        const next = {};
+        Object.entries(old).forEach(([key, r]) => { if (r && tooMany.has(r.kind)) next[key] = r; });
+        Object.entries(now).forEach(([key, r]) => { if (!tooMany.has(r.kind)) next[key] = r; });
+        missing.forEach(([key, r]) => { if (!tooMany.has(r.kind)) next[key] = r; });
+        seenWrite(next);
+        const ask = missing.filter(([key, r]) => !tooMany.has(r.kind) && !goneAsked.has(key));
+        if (ask.length) offerGone(ask);
+    }
+    const busyNow = () => { const b = document.getElementById('genBtn'); return !!(b && (b.disabled || b.classList.contains('gen-pending'))) || document.body.classList.contains('lp-fs-open'); };
+    async function offerGone(list, startHost = seenHost()) {
+        if (goneOpen || !startHost || seenHost() !== startHost) return;
+        // Not while a job runs or another window is up: once things are quiet.
+        if (busyNow() || !document.getElementById('appConfirmModal')?.classList.contains('hidden')) { clearTimeout(goneLater); goneLater = setTimeout(() => offerGone(list.filter(([k]) => !goneAsked.has(k)), startHost), 20000); return; }
+        list.forEach(([k]) => goneAsked.add(k));
+        goneOpen = true;
+        const L = window.LoraManager, choice = new Map(), box = document.createElement('div');
+        box.className = 'gone-list';
+        list.forEach(([key, r]) => {
+            const name = stemOf(r.path), url = urlOf(r.info || {}), isL = r.kind === 'lora';
+            const cfg = isL && typeof loraConfigs !== 'undefined' ? loraConfigs[name] : null;
+            const grp = isL && window.LoraGroups && LoraGroups.list ? (LoraGroups.list() || []).filter(g => (g.members || []).includes(name)).length : 0;
+            const bits = [isL ? 'LoRA' : 'Checkpoint'];
+            if (cfg && cfg.userEdited) bits.push('your settings');
+            if (grp) bits.push(grp === 1 ? 'in a group' : `in ${grp} groups`);
+            bits.push(url ? 'download link known' : 'no download link');
+            const opts = (url ? ['archive'] : []).concat(['keep', 'clear']);
+            choice.set(key, 'clear');
+            const row = document.createElement('div');
+            row.className = 'gone-row';
+            row.innerHTML = `<div class="gone-txt"><b></b><small></small></div><div class="gone-seg">${opts.map(o => `<button type="button" data-o="${o}">${o.toUpperCase()}</button>`).join('')}</div>`;
+            row.querySelector('b').textContent = name.replace(/_/g, ' ');
+            row.querySelector('small').textContent = bits.join(' · ');
+            const paint = () => row.querySelectorAll('.gone-seg button').forEach(b => b.classList.toggle('on', b.dataset.o === choice.get(key)));
+            row.querySelectorAll('.gone-seg button').forEach(b => { b.onclick = () => { choice.set(key, b.dataset.o); paint(); }; });
+            paint();
+            box.appendChild(row);
+        });
+        const note = document.createElement('p');
+        note.className = 'gone-note';
+        note.textContent = 'ARCHIVE: under ARCHIVED with its settings, downloaded again by its button. KEEP: nothing changes, not asked again. CLEAR: its settings and groups go.';
+        // The list (four whole rows, the app's scroll bar beside it), then the key under it, not scrolling with it.
+        const outer = document.createElement('div'), wrap = document.createElement('div');
+        wrap.className = 'scroll-indicator-wrap gone-wrap';
+        box.classList.add('has-scroll-indicator');
+        wrap.innerHTML = '<div class="scroll-indicator"><div class="scroll-indicator-thumb"></div></div>';
+        wrap.prepend(box);
+        outer.append(wrap, note);
+        setTimeout(() => {
+            const rows = box.querySelectorAll('.gone-row');
+            if (rows.length > 4) box.style.maxHeight = `${Math.round(rows[4].getBoundingClientRect().top - rows[0].getBoundingClientRect().top - 6)}px`;
+            if (typeof window.attachScrollIndicator === 'function') window.attachScrollIndicator(box);
+        }, 60);
+        const n = list.length;
+        const yes = await window.appConfirm(`${n === 1 ? "A model Forge listed before isn't" : `${n} models Forge listed before aren't`} on the PC now (deleted or moved outside the app). Choose what happens to what the app keeps for ${n === 1 ? 'it' : 'each'}.`,
+            { title: 'No longer on the PC', okText: 'DONE', cancelText: 'LATER', extra: outer, stay: true });
+        goneOpen = false;
+        if (!yes || seenHost() !== startHost) { list.forEach(([k]) => goneAsked.add(k)); return; }
+        const seen = seenRead() || {};
+        for (const [key, r] of list) {
+            const c = choice.get(key), name = stemOf(r.path), isL = r.kind === 'lora';
+            delete seen[key];
+            try {
+                if (c === 'archive') {
+                    const info = r.info || {}, url = urlOf(info), file = r.path.split('/').pop(), rec = { name, folder: dirOf(r.path), filename: file, size: r.size || 0, sha256: r.sha256 || '', info, url, title: name, at: Date.now() };
+                    if (isL) {
+                        const lora = L && (L.allLoras || []).find(l => l.name === name);
+                        Object.assign(rec, { alias: lora ? lora.alias : name, fpath: lora ? lora.path : r.path, thumb: await smallThumb(L && L.thumbFor ? L.thumbFor(name) : null) });
+                        const a = archive(); a[name] = rec; store(ARCH, a);
+                        if (typeof loraConfigs !== 'undefined') {
+                            loraConfigs[name] = Object.assign({ weight: 1, trigger: info['activation text'] || '' }, loraConfigs[name] || {}, { userEdited: true });
+                            try { localStorage.setItem('bojroLoraConfigs', JSON.stringify(loraConfigs)); } catch (e) {}
+                        }
+                    } else { rec.kind = r.kind; rec.thumb = null; const a = marchive(); a[key] = rec; store(MARCH, a); }
+                    dlog(`archived (gone from the PC) ${r.kind} ${name}${url ? '' : ' (no download link)'}`);
+                } else if (c === 'clear') {
+                    if (isL) {
+                        if (window.__loraCleanup) window.__loraCleanup.clearData([name.toLowerCase()]);
+                        if (window.LoraGroups && LoraGroups.clearFor) LoraGroups.clearFor(n2 => n2 === name);
+                    } else if (window.__ckptCleanup) {
+                        const stem = name.toLowerCase(), C = window.__ckptCleanup;
+                        C.clearData(C.findStale(new Set([...C.collectCustomData().keys()].filter(k => !String(k).toLowerCase().includes(stem)))));
+                    }
+                    dlog(`cleared (gone from the PC) ${r.kind} ${name}`);
+                }
+            } catch (e) { dlog(`gone ${name}: ${e.message || e}`); }
+        }
+        seenWrite(seen);
+        const done = [...choice.values()];
+        const a = done.filter(x => x === 'archive').length, cl = done.filter(x => x === 'clear').length;
+        if (a || cl) toast([a ? `${a} archived` : '', cl ? `${cl} cleared` : ''].filter(Boolean).join(', '));
+        if (a) repaintArch();
+    }
     function repaintArch() {
         const open = id => { const m = $(id); return !!m && !m.classList.contains('hidden'); };
         if (open('loraModal') && window.LoraManager && LoraManager.filterAndRender) keepLoraScroll(() => LoraManager.filterAndRender(LoraManager.currentFolder));
         if (open('checkpointManagerModal') && typeof window.renderCheckpointManagerList === 'function') window.renderCheckpointManagerList();
         if (pc.arch && run.pane === 'pc') paintArch();
+        if (pc.ign && run.pane === 'pc') paintIgn();
     }
     // ON THE PC > Archived: rows as the LoRA list's archived ones (ARCHIVED, or DOWNLOADING n% >; the download button).
+    // TYPE > Ignored: each ignored file with UN-IGNORE and LINK (no FIND: these are the ones left out of it).
+    function paintIgn() {
+        const b = $('civPcBody'), side = $('civPcSide');
+        if (side) side.innerHTML = '';
+        if (!b) return;
+        const list = ignList().sort((x, y) => winPath(kOf(x.m), x.m.path).localeCompare(winPath(kOf(y.m), y.m.path), undefined, { sensitivity: 'base' }));
+        if (!list.length) { b.innerHTML = '<div class="empty-note">Nothing ignored.</div>'; return; }
+        b.innerHTML = `<div class="civ-meta civ-pc-count"><span>${list.length} ignored<span class="civ-hint"> · no NO INFO notice for these</span></span></div>` + list.map((r, i) => {
+            const m = r.m, k = kOf(m);
+            return `<div class="civ-dl"><div class="row" style="justify-content: space-between; align-items: center; gap: 8px;"><b>${esc(m.path.split('/').pop())}</b><span class="civ-st civ-st-cancelled">IGNORED</span></div>
+                <div class="civ-meta"><span>${esc(winDir(k, dirOf(m.path)))}</span></div>
+                <div class="row civ-file-btns" style="margin-top: 8px;"><button type="button" class="btn-small" data-unign="${i}"><i data-lucide="eye" width="14" height="14"></i>UN-IGNORE</button><button type="button" class="btn-small civ-link-b" data-link="${i}"><i data-lucide="link" width="14" height="14"></i>LINK</button></div></div>`;
+        }).join('');
+        b.querySelectorAll('[data-unign]').forEach(x => { x.onclick = () => { const r = list[+x.dataset.unign]; setIgnored(r.m, kOf(r.m), false); paintIgn(); }; });
+        b.querySelectorAll('[data-link]').forEach(x => { x.onclick = () => { const r = list[+x.dataset.link]; openLink({ m: r.m, after: () => { if (pc.ign) paintIgn(); } }); }; });
+        if (window.lucide) lucide.createIcons();
+    }
     function paintArch() {
         const b = $('civPcBody'), side = $('civPcSide');
         if (side) side.innerHTML = '';
@@ -2928,6 +3288,13 @@
     const downloading = id => !!(id && pending.has(id));
     const dlPcts = new Map();
     const dlPct = id => (dlPcts.has(id) ? `${dlPcts.get(id)}%` : '');
+    function toDownloads() {
+        const open = id => { const m = document.getElementById(id); return !!m && !m.classList.contains('hidden'); };
+        if (open('loraConfigModal') && typeof closeConfigModal === 'function') closeConfigModal();
+        if (open('loraModal') && typeof closeLoraModal === 'function') closeLoraModal();
+        if (open('checkpointManagerModal') && typeof closeCheckpointManager === 'function') closeCheckpointManager();
+        showDownloads();
+    }
     function showDownloads() {
         if (typeof switchTab === 'function') switchTab('civ');
         setPane('downloads');
@@ -3159,6 +3526,7 @@
     }
     function clearPc() {
         ++pc.n;
+        clearTimeout(goneLater); goneAsked.clear(); goneWarned.clear();
         pc.models = []; pc.rows = []; pc.info.clear(); pcPics.clear();
         files.list = {}; files.folders = {}; files.when = {};
         ++scanEpoch; scans.clear();
@@ -3169,6 +3537,6 @@
         have.paths = {}; have.basesBy = {}; have.noInfo = {};
         for (const id of ['civPcBody', 'civPcSide', 'civDlList', 'cfgLoraFile', 'ckptCfgFile']) $(id)?.replaceChildren();
     }
-    window.CivitaiTab = { clearPc, removeArchived, keepPic, archived, dlPct, changeLink, removeLink, back, closeModel, exMore, usersMore, backFromAna, tabChange, swipeTarget, openUrl, fileArchive, redownload, downloading, showDownloads, opened, findFor, setMakeVars, _setsOf: setsOf, go, clearQ, onQuery, setKind, kindMenu, pcKindMenu, loadPc, findPc, leavePc, movePc, toggleShown, refreshLists, fold, linkInput, linkGo, openFilters, filtToggle, filtDone, setPanel, setDelPerm, setSrc, saveHfToken, showHfToken, toggle, sortMenu, openBase, baseDone, more: () => search(true), openModel, openPage, openSheet, startDownload, setPane, clearDone,
-        close: id => hide(id), filtOrder, fsAct, setSaveAs, _openPic: openPic, _savedOf: savedOf, afterConnect, openFolders, saveFolders, fileSection, fileFold, fileUpdateGo, openMove, moveTyped, moveGo, openRename, renameInput, renameGo, fileDelete, _ptr: ptr, _trigFix: trigFix, pcSearch, openFile, fileSettings, _folderFor: folderFor, _typeFromTags: typeFromTags, _state: () => ({ st, run, have, cur }) };
+    window.CivitaiTab = { clearPc, checkGone: () => loadInstalled(true), removeArchived, keepPic, archived, dlPct, changeLink, removeLink, back, closeModel, exMore, usersMore, backFromAna, tabChange, swipeTarget, openUrl, fileArchive, redownload, downloading, showDownloads, opened, findFor, setMakeVars, _setsOf: setsOf, go, clearQ, onQuery, setKind, kindMenu, pcKindMenu, loadPc, findPc, leavePc, movePc, toggleShown, refreshLists, fold, linkInput, linkGo, openFilters, filtToggle, filtDone, setPanel, setDelPerm, setSrc, saveHfToken, showHfToken, toggle, sortMenu, openBase, baseDone, more: () => search(true), openModel, openPage, openSheet, startDownload, setPane, clearDone, byCreator, clearBy,
+        close: id => hide(id), filtOrder, fsAct, setSaveAs, _openPic: openPic, _savedOf: savedOf, afterConnect, openFolders, saveFolders, fileSection, fileFold, fileUpdateGo, openMove, moveTyped, moveGo, openRename, renameInput, renameGo, fileDelete, _ptr: ptr, _trigFix: trigFix, pcSearch, openFile, fileSettings, _folderFor: folderFor, _typeFromTags: typeFromTags, _state: () => ({ st, run, have, cur }), _stateOf: stateOf, _index: indexModels };
 })();

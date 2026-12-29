@@ -1,8 +1,3 @@
-// Escape URL delimiters while preserving the filesystem path used by Forge's /file= route.
-function forgeFilePath(path) {
-    return path.replace(/[%#?]/g, encodeURIComponent);
-}
-
 // --- BODY SCROLL LOCK (foreground picker/browser modals) ---
 // A counter, so lock/unlock calls nest safely.
 let bodyScrollLockCount = 0;
@@ -17,6 +12,9 @@ window.lockBodyScroll = function() {
     document.body.classList.add('scroll-locked');
 }
 window.unlockBodyScroll = function() {
+    // A window closed twice (a tap outside runs its own onclick and boot.js's backdrop close) unlocks twice: the second
+    // had no saved position and scrolled the page to the top.
+    if (bodyScrollLockCount === 0 && !document.body.classList.contains('scroll-locked')) return;
     bodyScrollLockCount = Math.max(0, bodyScrollLockCount - 1);
     if (bodyScrollLockCount === 0) {
         document.body.classList.remove('scroll-locked');
@@ -26,6 +24,27 @@ window.unlockBodyScroll = function() {
         window.scrollTo(0, scrollY);
     }
 }
+
+// A scrolling list cut after its last whole row (Import Wildcards, Reroll). The list takes the room it's given, then
+// is cut there; called again after each paint (rows can change height). Its .scroll-indicator-wrap gives the room back.
+window.fitWholeRows = function (el) {
+    if (!el || !el.offsetParent) return;
+    const wrap = el.parentElement && el.parentElement.classList.contains('scroll-indicator-wrap') ? el.parentElement : null;
+    if (wrap) wrap.style.flex = '0 1 auto';
+    el.style.maxHeight = '';
+    const room = el.clientHeight;
+    if (el.scrollHeight <= room + 1) return;
+    const top = el.getBoundingClientRect().top + el.clientTop - el.scrollTop;
+    let cut = 0;
+    for (const c of el.children) {
+        if (!c.offsetHeight) continue;
+        const b = c.getBoundingClientRect().bottom - top;
+        if (b <= room + 0.5) cut = Math.max(cut, b);
+        else if (c.classList.contains('fit-any') && c.getBoundingClientRect().top - top < room) cut = room;
+    }
+    if (cut > 0) el.style.maxHeight = Math.ceil(cut) + 'px';
+};
+window.fitWholeRowsSoon = el => { window.fitWholeRows(el); requestAnimationFrame(() => window.fitWholeRows(el)); };
 
 // Opens an external URL in a Chrome Custom Tab via Capacitor Browser (as updater.js). window.open(url, '_system') traps the user inside the WebView; window.open(url, '_blank') is only the non-native fallback.
 window.openExternalLink = function(url) {
@@ -43,8 +62,23 @@ window.openExternalLink = function(url) {
 let __appConfirmResolveFn = null;
 
 // Renders a dialog's message as plain text (textContent). With link {text, url}, the first occurrence of link.text becomes a DOM-built clickable span that opens through window.openExternalLink().
+// Names marked in a message: \u0001wildcard\u0002 cyan, \u0003LoRA\u0004 orange, \u0005style\u0006 the accent (as the
+// prompt box colours them).
+const DLG_MARK = /\u0001([^\u0002]*)\u0002|\u0003([^\u0004]*)\u0004|\u0005([^\u0006]*)\u0006/g;
 function setDialogMessage(el, message, link) {
     el.textContent = '';
+    if (!link && /[\u0001\u0003\u0005]/.test(message)) {
+        let at = 0;
+        String(message).replace(DLG_MARK, (m, w, l, s, i) => {
+            el.appendChild(document.createTextNode(message.slice(at, i)));
+            const sp = document.createElement('span');
+            sp.className = w != null ? 'dlg-wc' : l != null ? 'dlg-lo' : 'dlg-st';
+            sp.textContent = w != null ? w : l != null ? l : s;
+            el.appendChild(sp); at = i + m.length; return m;
+        });
+        el.appendChild(document.createTextNode(message.slice(at)));
+        return;
+    }
     if (!link || !message.includes(link.text)) {
         el.textContent = message;
         return;
@@ -116,6 +150,10 @@ window.appConfirm = function(message, options = {}) {
         setAppConfirmExtra(options.extra);
         if (msgEl) setDialogMessage(msgEl, message, options.link);
         document.getElementById('appConfirmModal')?.classList.toggle('no-sub', !message);
+        // Deleting: closed only by its buttons (or back), not a tap outside (boot.js).
+        const stay = options.stay || /^(DELETE|EMPTY)\b/.test(options.okText || '');
+        const modal = document.getElementById('appConfirmModal');
+        if (modal) modal.dataset.stay = stay ? 'true' : '';
         if (okBtn) {
             okBtn.textContent = options.okText || 'CONFIRM';
             okBtn.style.background = options.danger ? '#f44336' : 'var(--accent-gradient)';
@@ -346,7 +384,8 @@ async function updateBatchNotification(title, force = false, body = '', owner = 
         title = title.replace(/\.+$/, '') + ': ' + body.replace(/^Step /, '').replace(/\s*\/\s*/, '/');
         body = '';
     }
-    progressReports.set(owner, {title, body, progress:Math.max(0, Math.min(100, Math.round(progress)))});
+    // Rounded down, so the bar never reads 100% before the job is done.
+    progressReports.set(owner, {title, body, progress:Math.max(0, Math.min(100, Math.floor(progress)))});
     progressOwner = owner;
     const wait = 250 - (Date.now() - lastNotifTime);
     if (!force && wait > 0 && progress < 100) {
@@ -507,10 +546,12 @@ function galleryDeletionPreview(newCount, newLimit) {
                 if (!goes) return done([]);
                 // Oldest first, as pruneGalleryOverflow() deletes them; favourites never.
                 const old = [];
+                let left = goes;
+                const one = () => { if (--left === 0) done(old.filter(Boolean)); };
                 keys.slice(0, goes).forEach((k, i) => {
                     const r = store.get(k);
-                    r.onsuccess = () => { old[i] = r.result; if (old.filter(Boolean).length === goes) done(old); };
-                    r.onerror = () => done(old.filter(Boolean));
+                    r.onsuccess = () => { old[i] = r.result; one(); };
+                    r.onerror = one;
                 });
             };
             keysReq.onerror = () => done([]);
@@ -921,6 +962,9 @@ window.ImageFormat = (() => {
     function noteOptions(o) {
         note(o ? o.samples_format : null);
         noteQuality(o ? Number(o.jpeg_quality) : null);
+        if (o && window.noteForgeResStep) window.noteForgeResStep(o.res_step);
+        if (o && window.noteForgeLpOptions) window.noteForgeLpOptions(o);
+        if (o && window.ForgeSys && ForgeSys.noteOptions) ForgeSys.noteOptions(o);
     }
     async function call(opts) {
         const ctrl = new AbortController();
@@ -986,7 +1030,7 @@ window.ImageFormat = (() => {
             say("Couldn't reach Forge");
         }
     }
-    return { note, refresh, toggle, setQuality, checkResult, get: () => current };
+    return { note, refresh, toggle, setQuality, checkResult, get: () => current, quality: () => quality };
 })();
 
 // The Inpaint tab's settings row (JPEG, Auto-Save, Preview) sits above GENERATE or, in Upscale, above UPSCALE, where
@@ -1099,6 +1143,7 @@ window.clearDbGallery = async function() {
     // Favourites stay unless the box (unticked each time) says otherwise.
     const favs = window.GalleryFavs ? GalleryFavs.ids() : new Set();
     const confirmed = await window.appConfirm("Delete entire history? This cannot be undone.", { title: 'Delete History', okText: 'DELETE', danger: true, checkbox: favs.size ? 'Delete favorites too' : null });
+    if (confirmed && !db) { await window.appAlert("History couldn't be opened on this phone, so there's nothing to delete. Restart the app and try again.", { title: 'Delete History' }); return; }
     if (confirmed) {
         const deleteFavs = favs.size > 0 && window.appConfirmChecked();
         // Serialize deletion with incoming saves. Earlier thumbnails finish first, later saves survive.
@@ -1215,7 +1260,8 @@ async function readPngMetadata(blob) {
     try {
         // JPEG / WEBP: the EXIF comment.
         if (!isPngBytes(new Uint8Array(await blob.slice(0, 8).arrayBuffer()))) return await readExifText(blob);
-        const buffer = await blob.arrayBuffer();
+        const scan = await scanPngHead(blob);
+        const buffer = scan && scan.chunks.some(c => c.type === 'tEXt' || c.type === 'iTXt') ? scan.head.buffer.slice(0, scan.idatOffset) : await blob.arrayBuffer();
         const view = new DataView(buffer);
         let offset = 8;
         let metadata = "";
@@ -1325,7 +1371,15 @@ function parseGenInfo(rawText) {
     const sizeMatch = paramsLine.match(/Size:\s*(\d+)x(\d+)/);
     const width = sizeMatch ? sizeMatch[1] : "";
     const height = sizeMatch ? sizeMatch[2] : "";
-    const modelFields = new Map(parseParamPairs(paramsLine).map(({ key, value }) => [key.toLowerCase(), value]));
+    // The checkpoint: its short hash and name (without the file type), as Forge writes them.
+    const modelHash = getField(/Model hash:\s*([0-9a-fA-F]+)/);
+    const model = getField(/(?:^|,)\s*Model:\s*([^,]+)/);
+    // More Settings (moresettings.js fromAnalyzed()): Variation seed and its strength, the Refiner ("name [hash]") and
+    // where it takes over.
+    const varSeed = getField(/Variation seed:\s*(-?\d+)/);
+    const varStrength = getField(/Variation seed strength:\s*([\d.]+)/);
+    const refiner = getField(/(?:^|,)\s*Refiner:\s*([^,]+)/);
+    const refinerSwitch = getField(/Refiner switch at:\s*([\d.]+)/);
 
     return {
         pos,
@@ -1338,9 +1392,22 @@ function parseGenInfo(rawText) {
         scheduler,
         width,
         height,
-        model: modelFields.get('model') || '',
-        modelHash: modelFields.get('model hash') || ''
+        model,
+        modelHash,
+        varSeed,
+        varStrength,
+        refiner,
+        refinerSwitch
     };
+}
+
+// A path for Forge's /file= route: the characters a URL would read otherwise (%, #, ?) escaped.
+const fileRef = p => String(p).replace(/%/g, '%25').replace(/#/g, '%23').replace(/\?/g, '%3F');
+
+// A box's number, or def when it's empty or unreadable (0 stays 0); int: whole numbers.
+function numOr(v, def, int = false) {
+    const n = int ? parseInt(v, 10) : parseFloat(v);
+    return Number.isFinite(n) ? n : def;
 }
 
 // A prompt/negative box that has content ends with ", " so the next tag can be typed straight away. Applied to the whole box once (text already ending in "," is normalised to ", "); an empty box stays empty. Kept out of the recorded insertion strings, which must stay separator + tag.
@@ -1390,36 +1457,33 @@ function searchMatches(text, query, loose = false) {
         return true;
     });
 }
-// Keep the tags in each option separate from the tags of other options.
+// Content search (LoRAs, styles, wildcards): groups are lists of tags (a wildcard's options, or one group for a whole
+// LoRA or style); contentIndex() splits them into words once. contentRank(): 0 when a group has every comma part of the
+// query as words side by side in one of its tags, 1 when each part's words are all in one tag (any order, whole words),
+// -1 when no group has them all. typing: the query's last word, still being typed, matches the start of a word ("excl"
+// finds "excludes"), as name searches do; a space or comma after it makes it whole.
 function contentIndex(groups) {
-    return groups.map(tags => tags.map(tag => searchWords(searchKey(tag)).join(' ')).filter(Boolean));
+    return groups.map(g => g.map(t => { const w = searchWords(searchKey(t)); return { w, s: ' ' + w.join(' ') + ' ' }; }).filter(x => x.w.length)).filter(g => g.length);
 }
-
-// 0 means the words are adjacent, 1 means they match in a different order, and -1 means no match.
 function contentRank(index, query, typing = false) {
-    const raw = String(query || '');
-    const parts = raw.split(',').map(part => searchWords(searchKey(part))).filter(words => words.length);
+    const raw = String(query || ''), open = typing && /[\p{L}\p{N}]$/u.test(raw);
+    const parts = raw.split(',').map(q => searchWords(searchKey(q))).filter(q => q.length);
     if (!parts.length) return -1;
-    const prefix = typing && /[\p{L}\p{N}]$/u.test(raw);
+    const all = (tag, q, last) => { const used = new Set(); return q.every((x, k) => { const pre = last && k === q.length - 1; const i = tag.w.findIndex((y, j) => !used.has(j) && (pre ? y.startsWith(x) : y === x)); if (i < 0) return false; used.add(i); return true; }); };
     let best = -1;
-    for (const tags of index) {
+    for (const g of index) {
         let rank = 0;
-        for (const [i, words] of parts.entries()) {
-            const text = words.join(' ');
-            const suffix = prefix && i === parts.length - 1 ? '' : ' ';
-            if (tags.some(tag => (' ' + tag + ' ').includes(' ' + text + suffix))) continue;
-            if (!tags.some(tag => searchMatches(tag, text + suffix))) {
-                rank = -1;
-                break;
-            }
+        for (let n = 0; n < parts.length; n++) {
+            const q = parts[n], last = open && n === parts.length - 1, s = ' ' + q.join(' ') + (last ? '' : ' ');
+            if (g.some(t => t.s.includes(s))) continue;
+            if (!g.some(t => all(t, q, last))) { rank = -1; break; }
             rank = 1;
         }
         if (rank === 0) return 0;
-        if (rank === 1) best = 1;
+        if (rank > 0) best = 1;
     }
     return best;
 }
-
 // The items with a text (textsOf(item) gives its texts) matching the query by words, or, if none does, anywhere.
 function searchFilter(items, textsOf, query) {
     if (!query) return items;
@@ -1526,8 +1590,8 @@ function repairWeights(line, tagStyle) {
 // Choices (Prompt Auto-Formatting): a tag with "|" missing one or both braces gets them ("pants|bare legs" ->
 // "{pants|bare legs}"). Not inside ( ) or [ ] (prompt editing's [cat|dog]), nor random:: / order:: tokens or ${...}.
 function repairChoices(line) {
-    if (line.indexOf('|') < 0) return line;
     const open = (line.match(/\{/g) || []).length, close = (line.match(/\}/g) || []).length;
+    if (line.indexOf('|') < 0 && open === close) return line;
     // Tags split on commas outside ( ) and [ ]; with balanced braces, outside { } too (a choice can hold commas).
     const tags = [];
     let p = 0, q = 0, c = 0, cur = '';
@@ -1539,6 +1603,17 @@ function repairChoices(line) {
     }
     tags.push(cur);
     return tags.map(t => {
+        // Braces off balance: a lone "{" closed at the tag's end, a lone "}" dropped.
+        if (t.indexOf('|') < 0 && open !== close && !/::|\$\{|\u0000/.test(t)) {
+            let d = 0, out = '';
+            for (const ch of t) {
+                if (ch === '{') d++;
+                else if (ch === '}') { if (!d) continue; d--; }
+                out += ch;
+            }
+            const body = out.replace(/\s+$/, '');
+            return d ? body + '}'.repeat(d) + out.slice(body.length) : out;
+        }
         if (t.indexOf('|') < 0 || /::|\$\{|\u0000|[\[\]]/.test(t)) return t;
         // The "|" must be outside ( ) and [ ].
         let d = 0, bare = false;
@@ -1566,7 +1641,16 @@ function payloadForForge(payload) {
     const ad = out.alwayson_scripts && out.alwayson_scripts.ADetailer;
     if (ad && Array.isArray(ad.args)) {
         out.alwayson_scripts = Object.assign({}, out.alwayson_scripts, { ADetailer: Object.assign({}, ad, {
-            args: ad.args.map(a => (a && typeof a === 'object' && !Array.isArray(a) ? Object.assign({}, a, { ad_prompt: breakForForge(a.ad_prompt), ad_negative_prompt: breakForForge(a.ad_negative_prompt) }) : a))
+            args: ad.args.map(a => {
+                if (!(a && typeof a === 'object' && !Array.isArray(a))) return a;
+                const o = Object.assign({}, a, { ad_prompt: breakForForge(a.ad_prompt), ad_negative_prompt: breakForForge(a.ad_negative_prompt) });
+                // A pass's ADD text goes to ADetailer Ultimate's append fields (added to the main prompt there).
+                const add = o._resolver_add;
+                delete o._resolver_add;
+                if (add && add.prompt) { o.ad_prompt_append = o.ad_prompt || ''; o.ad_prompt = ''; }
+                if (add && add.neg) { o.ad_negative_prompt_append = o.ad_negative_prompt || ''; o.ad_negative_prompt = ''; }
+                return o;
+            })
         }) });
     }
     return out;

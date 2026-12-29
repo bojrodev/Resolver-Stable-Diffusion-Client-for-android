@@ -1,7 +1,7 @@
 // Resolver docs: the site map. Every page (in reading order), the sidebar's groups, and the search index.
 // A page with ready: false is listed in the sidebar as coming soon and left out of search and prev / next.
 window.SITE = {
-    version: '3.7',
+    version: '3.8',
     groups: [
         { name: 'Start', pages: ['index', 'getting-started', 'remote', 'model-downloads'] },
         { name: 'Create', pages: ['generate', 'prompting', 'loras-styles', 'wildcards', 'magic-prompt', 'extensions'] },
@@ -40,7 +40,7 @@ window.SITE = {
         { t: 'Find PC and connection profiles', p: 'getting-started', h: 'find-pc', k: 'check servers find pc discovery diagnose wifi remote' },
         { t: 'Compare settings', p: 'queue', h: 'compare', k: 'grid variations cfg sampler checkpoint prompt seed' },
         { t: 'Recover a batch or ComfyUI result', p: 'queue', h: 'recovery', k: 'restore paused interrupted history resume' },
-        { t: 'What’s new in 3.7', p: 'index', h: 'whats-new', k: 'release changelog update latest apk video' },
+        { t: 'What’s new in 3.8', p: 'index', h: 'whats-new', k: 'release changelog update latest apk adetailer ultimate inpaint formatting bar' },
         { t: 'Tour of the app', p: 'index', h: 'tour', k: 'dock tabs generate inpaint queue history analyze config comfy navigation' },
         { t: 'Model tabs: SDXL, Anima, Qwen, Flux, Krea', p: 'index', h: 'tour', k: 'model tab sdxl anima qwen z-image flux krea colors accent' },
         { t: 'What Resolver can do', p: 'index', h: 'features', k: 'features wildcards forge couple lora styles magic prompt background queue' },

@@ -8,8 +8,8 @@
     const STEP = 0.1, DECIMALS = 2;
     const LM = () => window.LoraManager;
     const reEsc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // 0.6, 0.65, 1.0
-    const weightText = w => Number(w).toFixed(2).replace(/(\.\d)0$/, '$1');
+    // No needless decimals: 1, 0.5, 0.65.
+    const weightText = w => String(Number(Number(w).toFixed(2)));
     let idCounter = 0;
 
     // Forge Couple on in the box's tab with "Sliders for all LoRAs": every LoRA in its prompt box has one.
@@ -19,7 +19,7 @@
     function sliderLoras(box) {
         if (typeof loraConfigs === 'undefined') return [];
         const L = LM();
-        const list = Object.keys(loraConfigs).filter(hasSlider).map(n => entry(n, loraConfigs[n], L && (L.allLoras || []).find(l => l.name === n), []));
+        const list = Object.keys(loraConfigs).filter(n => hasSlider(n)).map(n => entry(n, loraConfigs[n], L && (L.allLoras || []).find(l => l.name === n), []));
         if (allFor(box)) {
             const have = new Set(list.flatMap(s => s.aliases.map(a => a.toLowerCase())));
             const re = /<lora:([^:<>]+):\s*-?\d*\.?\d+[^<>]*>/gi;
@@ -60,20 +60,71 @@
     }
 
     // The sliders a box should show, alphabetically.
+    // The one variant of a LoRA in the prompt gives the slider its name: its Slider Name, else the variant's name
+    // (two or more: the LoRA's).
+    function variantOf(box, s) {
+        const V = window.LoraVariants, m = /^(.+)_(prompt|fc\d+)$/.exec(box.id || '');
+        if (!V || !V.activeVariants || !m || !V.enabledFor || !V.enabledFor(s.name)) return null;
+        const alias = s.aliases.find(a => new RegExp(`<lora:${reEsc(a)}:`, 'i').test(box.value || ''));
+        if (!alias) return null;
+        let ids = [];
+        try { ids = V.activeVariants(m[1], alias, s.name) || []; } catch (e) { return null; }
+        return ids.length === 1 ? V.getVariant(s.name, ids[0]) || null : null;
+    }
+    // That variant's name and Weight Range on the slider (its range only when it has one of its own).
+    function withVariant(box, s) {
+        const v = variantOf(box, s);
+        if (!v) return s;
+        const vn = String(v.sliderName || v.name || '').trim();
+        if (vn) s.label = vn.toUpperCase();
+        if (Number.isFinite(parseFloat(v.sliderMin)) && Number.isFinite(parseFloat(v.sliderMax)) && typeof loraSliderRange === 'function') s.range = loraSliderRange(v);
+        return s;
+    }
+    // One slider per tag: settings saved under more than one name for the same tag (a LoRA moved or renamed, the same
+    // file name in two folders) gave a slider each. The one kept: the LoRA Forge lists under that tag, else the one named
+    // as the tag, else one with a Slider Name of its own, else the first.
+    function onePerTag(list, text) {
+        const L = LM(), by = new Map();
+        const score = s => {
+            const alias = (/<lora:([^:<>]+):/i.exec(text.slice(s.tag.index)) || [])[1] || '';
+            const lora = L && (L.allLoras || []).find(l => l.name === s.name);
+            if (lora && String(L.resolveTagIdentifier(lora)).toLowerCase() === alias.toLowerCase()) return 3;
+            if (s.name.toLowerCase() === alias.toLowerCase()) return 2;
+            return typeof loraConfigs !== 'undefined' && loraConfigs[s.name] && String(loraConfigs[s.name].sliderName || '').trim() ? 1 : 0;
+        };
+        list.forEach(s => { const k = s.tag.index, cur = by.get(k); if (!cur || score(s) > score(cur)) by.set(k, s); });
+        return [...by.values()];
+    }
     function wanted(box) {
         const text = box.value || '';
-        return sliderLoras(box)
+        return onePerTag(sliderLoras(box)
             .map(s => Object.assign(s, { tag: findTag(text, s.aliases) }))
-            .filter(s => s.tag)
+            .filter(s => s.tag), text)
+            .map(s => withVariant(box, s))
             .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) || a.name.localeCompare(b.name));
     }
 
-    // What the slider area follows: the box, or its BACKGROUND tag (Forge Couple), which must stay just under it.
-    const lead = box => (box.nextElementSibling && box.nextElementSibling.classList.contains('fc-bgtag') ? box.nextElementSibling : box);
+    // What the slider area follows: the box, or its BACKGROUND tag (Forge Couple), format bar and wildcard picker, which
+    // must stay just under it.
+    const lead = box => {
+        let l = box;
+        while (l.nextElementSibling && ['fc-bgtag', 'fmt-bar', 'fmt-pick'].some(c => l.nextElementSibling.classList.contains(c))) l = l.nextElementSibling;
+        return l;
+    };
+    // The box's slider areas (up to the next box): one out of place is moved back, spare ones removed.
+    const strays = box => {
+        const out = [];
+        for (let s = lead(box).nextElementSibling; s && s.tagName !== 'TEXTAREA'; s = s.nextElementSibling) if (s.classList.contains('lora-slider-area')) out.push(s);
+        return out;
+    };
     function areaFor(box) {
-        let area = lead(box).nextElementSibling;
-        if (area && area.classList.contains('lora-slider-area')) return area;
-        area = document.createElement('div');
+        const found = strays(box);
+        if (found.length) {
+            found.slice(1).forEach(a => a.remove());
+            if (lead(box).nextElementSibling !== found[0]) lead(box).after(found[0]);
+            return found[0];
+        }
+        let area = document.createElement('div');
         area.className = 'lora-slider-area hidden';
         lead(box).after(area);
         return area;
@@ -108,6 +159,45 @@
         const w = measureCtx.measureText(text).width + gap * text.length, room = (parseFloat(st.width) || 110) - 2;
         if (w > room) label.style.fontSize = `${Math.max(8, Math.floor(size * room / w * 4) / 4)}px`;
     }
+    // A label's text width at its own (fitted) size.
+    function textWidth(label) {
+        const st = getComputedStyle(label), size = parseFloat(st.fontSize) || 11;
+        let text = label.textContent;
+        if (st.textTransform === 'uppercase') text = text.toUpperCase();
+        measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+        measureCtx.font = `${st.fontWeight} ${size}px ${st.fontFamily}`;
+        return measureCtx.measureText(text).width + (parseFloat(st.letterSpacing) || 0) * text.length;
+    }
+    // The names' column: as wide as the longest (fitted) name, at most the full width.
+    function fitColumn(area) {
+        const labels = [...area.querySelectorAll(':scope > .lora-slider-row .cn-slider-label')];
+        labels.forEach(l => { l.style.width = ''; });
+        if (!labels.length) return;
+        const full = parseFloat(getComputedStyle(labels[0]).width) || 110;
+        // A name shrunk to fit: the full width (it needs it all).
+        const w = labels.some(l => l.style.fontSize) ? full : Math.min(full, Math.ceil(Math.max(...labels.map(textWidth))) + 2);
+        labels.forEach(l => { l.style.width = `${w}px`; });
+    }
+    // Whether a name fits a slider's label at the smallest size fitLabel() goes to (Slider Name, LoRA settings).
+    let probe = null;
+    function fitsLabel(text) {
+        if (!probe) {
+            const row = document.createElement('div');
+            row.className = 'lora-slider-row';
+            row.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;';
+            probe = document.createElement('label');
+            probe.className = 'cn-slider-label';
+            row.appendChild(probe);
+            document.body.appendChild(row);
+        }
+        const st = getComputedStyle(probe);
+        let t = String(text || '');
+        if (st.textTransform === 'uppercase') t = t.toUpperCase();
+        measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+        measureCtx.font = `${st.fontWeight} 8px ${st.fontFamily}`;
+        const gap = (parseFloat(st.letterSpacing) || 0) * 8 / (parseFloat(st.fontSize) || 11);
+        return measureCtx.measureText(t).width + gap * t.length <= (parseFloat(st.width) || 110) - 2;
+    }
     function makeRow(box, s) {
         const row = document.createElement('div');
         row.className = 'lora-slider-row';
@@ -138,8 +228,7 @@
     function refresh(box) {
         if (!box || !box.isConnected) return;
         const list = wanted(box);
-        const next = lead(box).nextElementSibling;
-        if (!list.length && !(next && next.classList.contains('lora-slider-area'))) return;
+        if (!list.length && !strays(box).length) return;
         const area = areaFor(box);
         const rows = [...area.querySelectorAll(':scope > .lora-slider-row')];
         const same = rows.length === list.length && rows.every((r, i) => r.dataset.name === list[i].name && r.dataset.label === list[i].label && r.dataset.range === list[i].range.join(',') && r.dataset.weight === String(list[i].weight));
@@ -152,6 +241,7 @@
                 if (label) { label.textContent = list[i].label; fitLabel(label); }
                 row.querySelectorAll('.slider-fake-thumb').forEach(t => t.setAttribute('aria-label', list[i].label));
             });
+            fitColumn(area);
         } else {
             rows.forEach((row, i) => {
                 const input = row.querySelector('input[type="number"]');
@@ -195,14 +285,16 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch);
     else watch();
+    // The font loaded after the first measure: the names fitted and the column measured again.
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => document.querySelectorAll('.lora-slider-area').forEach(area => {
+        area.querySelectorAll(':scope > .lora-slider-row .cn-slider-label').forEach(fitLabel);
+        fitColumn(area);
+    }));
 
-    // Whether a LoRA has Slider on (the LoRA list's Sliders chip, lora.js).
-    function hasSlider(name) {
-        const cfg = typeof loraConfigs !== 'undefined' && loraConfigs[name];
-        return !!(cfg && (cfg.slider || cfg.type === 'slider'));
-    }
+    // Whether a LoRA has a slider: Slider on, or of the Slider type (always).
+    function hasSlider(name) { const c = typeof loraConfigs !== 'undefined' && loraConfigs[name]; return !!(c && (c.slider || c.type === 'slider')); }
     // Of the Slider type (its Type is Slider): what the Sliders filter shows. The Slider switch is not looked at here.
     const inSliderType = name => typeof loraConfigs !== 'undefined' && !!(loraConfigs[name] && loraConfigs[name].type === 'slider');
 
-    window.LoraSliders = { refreshAll, hasSlider, inSliderType };
+    window.LoraSliders = { refreshAll, hasSlider, inSliderType, fitsLabel };
 })();

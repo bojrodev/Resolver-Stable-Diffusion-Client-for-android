@@ -19,7 +19,7 @@
           <main hidden>
             <section>
               <h3>Phone pairing</h3>
-              <strong id="rb-device"></strong><div id="rb-seen"></div>
+              <div id="rb-devices"></div>
               <label for="rb-address">PC address on your network</label>
               <select id="rb-address"></select>
               <p id="rb-lan"></p>
@@ -29,8 +29,7 @@
                 <p>In Resolver, open Config → Connection. Tap Scan QR or enter the code.</p>
               </div>
               <div class="rb-actions"><button class="rb-primary" id="rb-issue">Pair a phone</button>
-              <button id="rb-dismiss" hidden>Cancel code</button>
-              <button id="rb-revoke" hidden>Disconnect phone</button></div>
+              <button id="rb-dismiss" hidden>Cancel code</button></div>
               <p id="rb-replace"></p>
             </section>
             <section>
@@ -88,10 +87,27 @@
             root.querySelector('main').hidden = false;
             text('version', 'v' + data.version);
             text('health', 'Bridge online · Forge API ' + (data.api ? 'ready' : 'disabled') + tested);
-            const device = data.device;
-            text('device', device ? device.name : 'No phone paired');
-            text('seen', !device ? '' : device.lastSeen ? 'Last connected ' + time(device.lastSeen)
-                : device.pairedAt ? 'Paired ' + time(device.pairedAt) : 'Waiting for the phone to reconnect');
+            // Each paired phone, newest last, with its own Disconnect.
+            const devices = data.devices || (data.device ? [data.device] : []), list = el('devices');
+            list.replaceChildren();
+            if (!devices.length) list.textContent = 'No phone paired';
+            for (const d of devices) {
+                // The name, when it was last seen under it, Disconnect on the right.
+                const item = document.createElement('div'), label = document.createElement('span'), when = document.createElement('small');
+                item.className = 'rb-item';
+                label.textContent = d.name;
+                when.className = 'rb-when';
+                when.textContent = d.lastSeen ? 'Last connected ' + time(d.lastSeen)
+                    : d.pairedAt ? 'Paired ' + time(d.pairedAt) : 'Waiting for the phone to reconnect';
+                label.append(when);
+                item.append(label);
+                list.append(item);
+                if (!d.id) continue;
+                const off = document.createElement('button');
+                off.textContent = 'Disconnect';
+                off.onclick = () => { if (confirm('Disconnect ' + d.name + '? It will need pairing again.')) request('revoke', {id: d.id}); };
+                item.append(off);
+            }
             const address = el('address');
             if (previous !== JSON.stringify(data.addresses)) {
                 previous = JSON.stringify(data.addresses);
@@ -109,9 +125,9 @@
             expiry = data.remaining ? Date.now() + data.remaining * 1000 : 0;
             if (expiry) countdown();
             show('dismiss', !!data.remaining);
-            show('revoke', !!device);
-            text('issue', data.remaining ? 'Generate new code' : device ? 'Pair another phone' : 'Pair a phone');
-            text('replace', device ? 'Pairing a new phone replaces the current one when the code is accepted.' : '');
+            text('issue', data.remaining ? 'Generate new code' : devices.length ? 'Pair another phone' : 'Pair a phone');
+            text('replace', !devices.length ? '' : 'Up to ' + (data.maxDevices || 5) + ' phones; pairing one more disconnects the oldest. '
+                + 'Pairing the same Resolver 3.8 installation again replaces its old pairing.');
             if (!dirty) keys.forEach(k => { el(k).checked = data.permissions[k]; });
             const scans = el('scans'), jobs = el('jobs');
             scans.replaceChildren();
@@ -145,7 +161,8 @@
             const ctrl = new AbortController(), timeout = setTimeout(() => ctrl.abort(), 8000);
             try {
                 const response = await fetch('/resolver-bridge/desktop', {
-                    method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+                    // Its own referrer policy, so the browser sends the real Origin even when Forge's page says no-referrer.
+                    method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store', referrerPolicy: 'same-origin',
                     headers: {'Content-Type': 'application/json', 'X-Resolver-Desktop': '1'},
                     body: JSON.stringify({action, ...extra}), signal: ctrl.signal
                 });
@@ -155,7 +172,7 @@
                 if (action === 'permissions') {
                     dirty = false;
                     el('save').disabled = true;
-                    text('saved', 'Saved. Reconnect Resolver to refresh controls.');
+                    text('saved', 'Saved. Resolver picks this up the next time it checks Forge.');
                 }
                 if (test) tested = ' · Local test ' + (Date.now() - lastCheck) + ' ms at ' + new Date().toLocaleTimeString();
                 show('error', false);
@@ -174,7 +191,6 @@
         el('address').onchange = () => { if (expiry) { clearCode(); request('dismiss'); } };
         el('issue').onclick = () => request('issue', {address: el('address').value});
         el('dismiss').onclick = () => request('dismiss');
-        el('revoke').onclick = () => { if (confirm('Disconnect this phone and cancel any active code?')) request('revoke'); };
         keys.forEach(k => { el(k).onchange = () => { dirty = true; el('save').disabled = false; text('saved', ''); }; });
         el('save').onclick = () => request('permissions', {permissions: Object.fromEntries(keys.map(k => [k, el(k).checked]))});
         function tick() {

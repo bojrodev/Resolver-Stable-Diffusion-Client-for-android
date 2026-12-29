@@ -49,6 +49,7 @@ const backgroundPrompt = (() => {
 // Android's splash screen stays up until then (ResolverBootPlugin), so the first frame is the finished app.
 function revealApp() {
     if (!document.body.classList.contains('app-loading')) return;
+    bootWatch();
     // Without transitions while it appears: controls with "transition: all" would fade their visibility in.
     document.body.classList.add('app-revealing');
     document.body.classList.remove('app-loading');
@@ -58,6 +59,26 @@ function revealApp() {
     if (typeof paintNativeBg === 'function') paintNativeBg();
 }
 setTimeout(revealApp, 3000);
+
+// Start-up diagnostics (Debug Log): when the app appeared, and for 30 s after it, every stretch of 100 ms or more that
+// the app was too busy to answer a tap (dock taps late after launch, 8.1-checkpoint6). Nothing is logged after that.
+window.__bootWatchUntil = 0;
+function bootWatch() {
+    const dbg = m => { try { if (window.dbg) window.dbg(m); } catch (e) {} };
+    const t0 = performance.now();
+    window.__bootWatchUntil = t0 + 30000;
+    dbg(`start-up: app shown ${Math.round(t0)} ms after launch`);
+    try {
+        const po = new PerformanceObserver(list => {
+            for (const e of list.getEntries()) {
+                if (e.startTime > window.__bootWatchUntil) { po.disconnect(); return; }
+                if (e.duration >= 100) dbg(`start-up: busy ${Math.round(e.duration)} ms at ${((e.startTime - t0) / 1000).toFixed(1)} s after showing`);
+            }
+        });
+        po.observe({ entryTypes: ['longtask'] });
+        setTimeout(() => po.disconnect(), 31000);
+    } catch (e) {}
+}
 
 // Restore the Inpaint tab's last-used mode (Inpaint/img2img/Upscale) early, before an early Crop & Edit can use the wrong one.
 try {
@@ -103,12 +124,20 @@ try {
     console.error("Immediate Upscaler 2 Visibility restore failed:", e);
 }
 
+
 // Restore Upscale's Copy Metadata from Source switch (off by default).
 try {
     const copyMetaEl = document.getElementById('upscale_copy_metadata');
     if (copyMetaEl) copyMetaEl.checked = localStorage.getItem('bojro_upscale_copy_metadata') === '1';
 } catch (e) {
     console.error("Immediate Upscale Copy Metadata restore failed:", e);
+}
+
+// Restore Upscale's Keep Aspect Ratio (TO SIZE mode).
+try {
+    if (localStorage.getItem('bojroUpscaleKeepRatio') === 'true' && window.setUpscaleKeepRatio) setUpscaleKeepRatio(true, true);
+} catch (e) {
+    console.error("Immediate Upscale Keep Aspect Ratio restore failed:", e);
 }
 
 // Restore Upscale's Scale Factor (BY FACTOR mode).
@@ -205,6 +234,8 @@ document.addEventListener('DOMContentLoaded', function() {
         // The Inpaint tab's mode is restored earlier; initControlNet() needs a server connection.
         if (typeof initControlNet === 'function') initControlNet();
 
+        // Locks and a waiting reroll kept over a restart ("Keep seeds and rerolls on restart"): their strips under the prompt.
+        if (window.WcReroll && WcReroll.strip) setTimeout(() => { try { WcReroll.strip(); } catch (e) { } }, 300);
         // 6. Setup Background & Notifications
         if (typeof setupBackgroundListeners === 'function') setupBackgroundListeners();
         if (typeof createNotificationChannel === 'function') createNotificationChannel();
@@ -281,6 +312,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const TAB_SCROLL_KEPT = ['gen', 'inp', 'gal', 'cfg'];
         const tabScrollY = {};
         window.switchTab = function(view) {
+            if (view !== 'inp' && window.InpFullscreen && InpFullscreen.isOpen()) InpFullscreen.close();
             if (view !== 'comfy' && typeof ComfyVideo !== 'undefined') ComfyVideo.leave();
             // "Configuration Saved" fires when CFG is left for another tab (checked before views are hidden).
             const cfgViewEl = document.getElementById('view-cfg');
@@ -346,6 +378,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
             // 3. Trigger specific view logic
             if (view === 'cfg' && !document.body.classList.contains('app-loading')) loadConnectionConfig();
+            if (view === 'cfg' && window.BeforeStore) BeforeStore.paint();
+            if (view === 'gen' && window.Wildcards && Wildcards.seedStripSoon) Wildcards.seedStripSoon();
             if (view === 'que') renderQueueAll();
             // Again once the grid is drawn: before that the page may be too short to get there.
             const galY = leaving !== view ? tabScrollY.gal : null;
@@ -370,9 +404,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         // variant (LoRA variants, loravariants.js): { id, weight, trigger, negative } used instead of the LoRA's own; its
         // negative is added after the LoRA's.
-        const injectLoraConfig = async function(alias, name, textArea, variant, oneArtstyle, targetBoxId) {
-            const mode = textArea.id.replace(/_prompt$/, '');
-            const checkpointMode = mode === 'inp' && window.LoraManager?.targetMode === 'img2img' ? 'img2img' : mode;
+        const injectLoraConfig = async function(alias, name, textArea, variant = null) {
             const loraEntry = window.LoraManager && window.LoraManager.allLoras 
                 ? window.LoraManager.allLoras.find(l => l.name === name) 
                 : null;
@@ -382,17 +414,6 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!config && loraEntry && loraEntry.path) {
                 if (typeof Toast !== 'undefined') Toast.show({ text: 'Fetching config...', duration: 'short' });
                 config = await loadSidecarConfig(name, loraEntry.path);
-            }
-
-            if (window.LoraManager?.hasLora(textArea.value, alias)) return;
-            if (oneArtstyle && config?.type === 'artstyle' && window.LoraManager) {
-                const manager = window.LoraManager;
-                await manager.loadPromptLoraConfigs(mode, textArea.value);
-                for (const other of manager.lorasInPrompt(mode, textArea.value, alias)) {
-                    if (other.name && other.name !== name && loraConfigs[other.name]?.type === 'artstyle') {
-                        await manager.toggle(other.alias, other.name, textArea.id);
-                    }
-                }
             }
 
             const hasVariantWeight = variant && variant.id && variant.weight !== undefined && variant.weight !== null && variant.weight !== '';
@@ -406,15 +427,14 @@ document.addEventListener('DOMContentLoaded', function() {
             // Removed segment by segment, so the trigger's own line breaks stay.
             // With Forge Couple on, they go to the region box last tapped instead (forgecouple.js).
             // Tool, Artstyle, Background and Slider LoRAs are for the whole image: always the background (prompt box).
-            const triggerBox = document.getElementById(targetBoxId) || window.LoraManager?.triggerBox(textArea, config) || textArea;
-            if (window.LoraGroups) await window.LoraGroups.clearOthers(name, textArea, triggerBox.id);
+            const wholeImage = !!(config && ['tool', 'artstyle', 'background', 'slider'].includes(config.type));
+            const triggerBox = (!wholeImage && window.ForgeCouple && window.ForgeCouple.triggerBox(textArea.id.replace(/_prompt$/, ''))) || textArea;
             const presentTags = boxTagSet(triggerBox);
             const formattedTrigger = window.formatInsertedTags ? window.formatInsertedTags(rawTrigger, textArea.id.replace(/_prompt$/, '')) : rawTrigger;
             const triggerText = removeTagsFromText(formattedTrigger, new Set(parseTagList(formattedTrigger).map(normaliseTag).filter(n => presentTags.has(n))));
             const addedTriggers = parseTagList(triggerText);
-            const alreadyPresent = window.LoraManager?.hasLora(textArea.value, alias) ?? textArea.value.includes(`<lora:${alias}:`);
             // Its trigger words missing from every box: other LoRAs listing them lost them (they were deleted).
-            if (window.LoraManager && !alreadyPresent) {
+            if (window.LoraManager && !textArea.value.includes(`<lora:${alias}:`)) {
                 const everywhere = new Set([...presentTags, ...boxTagSet(textArea), ...(window.ForgeCouple ? window.ForgeCouple.regionTags(textArea.id.replace(/_prompt$/, '')) : [])]);
                 const missing = [...new Set(withFormattedPieces(parseTagList(formattedTrigger)).map(normaliseTag))].filter(n => !everywhere.has(n));
                 window.LoraManager.releaseMissing(textArea.id.replace(/_prompt$/, ''), alias, missing, textArea.value);
@@ -422,7 +442,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const trigger = triggerText && triggerBox === textArea ? ` ${triggerText}` : "";
             const loraTag = `<lora:${alias}:${weight}>${trigger}`;
 
-            if (!alreadyPresent) {
+            if (!textArea.value.includes(`<lora:${alias}:`)) {
                 // Add a leading separator only when there is content to separate from (as appendTagsToBox(), utils.js).
                 const trimmed = textArea.value.replace(/\s+$/, "");
                 let sep;
@@ -436,13 +456,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (triggerText && triggerBox !== textArea) window.ForgeCouple.addTo(triggerBox, triggerText);
 
                 // Remember exactly what was inserted (persisted) so toggle() can remove precisely that; trigger is kept for word-by-word fallback.
+                const mode = textArea.id.replace(/_prompt$/, '');
                 if (window.LoraManager) {
                     if (!window.LoraManager.appliedInsertions[mode]) window.LoraManager.appliedInsertions[mode] = {};
                     // inserted: the trigger words it added, which are the ones removed with it (toggle()). variant: which one (null: the default).
-                    window.LoraManager.appliedInsertions[mode][alias] = {
-                        insertion, trigger: rawTrigger, inserted: addedTriggers, box: triggerBox.id,
-                        variant: variant?.id || null, negative: variant?.negative || ''
-                    };
+                    // box: where its trigger words went (a Forge Couple region box, or this prompt box).
+                    window.LoraManager.appliedInsertions[mode][alias] = { insertion, trigger: rawTrigger, inserted: addedTriggers, variant: variant && variant.id ? variant.id : null, box: triggerBox.id };
                     window.LoraManager.saveInsertions(mode);
                 }
 
@@ -455,8 +474,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     window.LoraManager.applyAdditionalNegative(mode, alias, additionalNegative);
                 }
 
-                const checkpointSwitched = window.LoraManager?.applyCheckpointOverride(mode, alias, config, checkpointMode);
-                if (checkpointSwitched && typeof Toast !== 'undefined') Toast.show({ text: 'LoRA checkpoint applied', duration: 'short' });
+                // Its checkpoint (if it has one) selected first, so its own Sampler/Schedule/Steps/CFG below win over the checkpoint's.
+                const checkpointSwitched = !!(window.LoraManager && window.LoraManager.applyCheckpointOverride(mode, alias, config));
 
                 // Apply this LoRA's Sampler/Schedule/Steps/CFG overrides to the current tab when it is added. Each is applied only if the LoRA set a non-empty value.
                 if (config) {
@@ -494,14 +513,14 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (!checkpointSwitched && typeof Toast !== 'undefined') Toast.show({ text: 'LoRA overrides applied', duration: 'short' });
                     }
                 }
+                if (checkpointSwitched && typeof Toast !== 'undefined') Toast.show({ text: 'LoRA checkpoint applied', duration: 'short' });
             }
         };
 
-        // A second insertion must see the first one's group replacements in this prompt.
+        // Inserts into one prompt box one at a time, so a second sees the first's changes (its group's LoRA taken out).
         const pendingLoraInserts = new WeakMap();
-        window.Neo.appInjectConfig = function(alias, name, textArea, variant = null, targetBoxId = null) {
-            const oneArtstyle = localStorage.getItem('bojroOneArtstyle') === 'true';
-            const insert = () => injectLoraConfig(alias, name, textArea, variant, oneArtstyle, targetBoxId);
+        window.Neo.appInjectConfig = function(alias, name, textArea, variant = null) {
+            const insert = () => injectLoraConfig(alias, name, textArea, variant);
             const previous = pendingLoraInserts.get(textArea) || Promise.resolve();
             const pending = previous.then(insert, insert);
             pendingLoraInserts.set(textArea, pending);
@@ -676,6 +695,7 @@ const BACK_CLOSERS = {
     thumbMenu: () => window.LoraVariants.closeThumbMenu(),
     // A nested wildcard: back a level; else closed, as CANCEL.
     wcEditorModal: () => window.Wildcards.closeX({ isTrusted: false }),
+    wcExportModal: () => (window.WcExport && WcExport.detailOpen() ? WcExport.closeDetail() : WcExport.close()),
     // A model opened from a link in another: back to that one; else closed (civitai.js).
     civModelModal: () => window.CivitaiTab.back(),
 };
@@ -823,6 +843,11 @@ function blurFocusedTextEntry() {
 }
 window.handleBackPress = function() {
     if (window.closeTopmostOverlay() || blurFocusedTextEntry()) {
+        exitArmedUntil = 0;
+        return 'handled';
+    }
+    if (window.InpFullscreen && InpFullscreen.isOpen()) {
+        InpFullscreen.close();
         exitArmedUntil = 0;
         return 'handled';
     }

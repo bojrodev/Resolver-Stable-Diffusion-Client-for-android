@@ -78,7 +78,16 @@ window.DockGlide = (() => {
         place(null);
     }
 
+    // For 30 s after the app appears (boot.js bootWatch): each dock touch in the Debug Log, with how late it was handled.
+    function bootNote(kind, e, extra) {
+        try {
+            if (!(performance.now() < (window.__bootWatchUntil || 0)) || !window.dbg) return;
+            const late = Math.round(performance.now() - e.timeStamp);
+            window.dbg(`start-up: dock ${kind}${extra ? ' ' + extra : ''}, handled ${late} ms after the touch`);
+        } catch (err) { }
+    }
     function onDown(e) {
+        bootNote('press', e, press ? '(a press already open)' : '');
         if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
         if (dock.classList.contains('selecting') || (e.target.closest && e.target.closest('#galSelectBar'))) return;
         const over = itemAt(e.clientX, e.clientY);
@@ -104,6 +113,7 @@ window.DockGlide = (() => {
         place(over);
     }
     function onUp(e) {
+        bootNote('lift', e, press ? (press.over ? press.over.id : 'on nothing') : '(no press)');
         if (!press || e.pointerId !== press.id) return;
         dock.classList.remove('cancelling');
         // Where the finger lifts decides (a fast swipe can end without a move event in between): a tap that ended far
@@ -113,6 +123,7 @@ window.DockGlide = (() => {
         end(true);
     }
     function onCancel(e) {
+        if (press) bootNote(e.type === 'pointercancel' ? 'touch cancelled by the system' : 'touch lost', e);
         if (!press || e.pointerId !== press.id) return;
         dock.classList.remove('cancelling');
         end(false);

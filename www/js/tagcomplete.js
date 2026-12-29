@@ -62,7 +62,7 @@
     // The file in use: the one picked here, else the server's.
     const fileFor = (k, o = settings()) => picked(k) || (k === 'tag' ? o.tagFile : o.extraFile) || 'None';
 
-    const fileUrl = path => `${HOST}/file=${forgeFilePath(path)}`;
+    const fileUrl = path => `${HOST}/file=${fileRef(path)}`;
 
     async function fetchText(url, method = 'GET') {
         const ctl = new AbortController();
@@ -111,6 +111,7 @@
         tags = null;
         loading = null;
         if (enabled()) refresh();
+        if (window.PromptColors) PromptColors.refresh();
     }
 
     async function refresh() {
@@ -198,13 +199,15 @@
         // "random::group::" then a group's (or LoRA with variants') name.
         const rg = /(?:^|(?<=[\s,(\[{|]))(random|order)::group::([^(),\n<>{}|:]*)$/i.exec(before);
         if (rg && window.RandomTokens) return { kind: 'random', how: rg[1].toLowerCase(), group: true, text: rg[2], start: pos - rg[0].length, end: pos };
-        // "random::character - " (after an optional "(word)"): a part after " - " in the names ("swimsuit").
-        const rd = /(?:^|(?<=[\s,(\[{|]))(random|order)::([a-z]+)(?:[ \t]*\(([^()\n,<>{}|:]*)\))?[ \t]+-[ \t]+([^(),\n<>{}|:]*)$/i.exec(before);
+        // "random::character - " (after an optional "(word)"): a part after " - " in the names ("kimono"). Also after the
+        // ", " the tag bar puts after a picked token (the pick takes the comma out).
+        const rd = /(?:^|(?<=[\s,(\[{|]))(random|order)::([a-z]+)(?:[ \t]*\(([^()\n,<>{}|:]*)\))?(?:,[ \t]*-|[ \t]+-)[ \t]+([^(),\n<>{}|:]*)$/i.exec(before);
         if (rd && window.RandomTokens) return { kind: 'random', how: rd[1].toLowerCase(), type: rd[2].toLowerCase(), br: (rd[3] || '').trim(), dash: true, text: rd[4], start: pos - rd[0].length, end: pos };
         // "random::character (" then a word in brackets in the names ("one piece").
-        const rk = /(?:^|(?<=[\s,(\[{|]))(random|order)::([a-z]+)[ \t]*\(([^(),\n<>{}|:]*)$/i.exec(before);
+        const rk = /(?:^|(?<=[\s,(\[{|]))(random|order)::([a-z]+),?[ \t]*\(([^(),\n<>{}|:]*)$/i.exec(before);
         if (rk && window.RandomTokens) return { kind: 'random', how: rk[1].toLowerCase(), type: rk[2].toLowerCase(), text: rk[3], start: pos - rk[0].length, end: pos };
-        const rt = /(?:^|(?<=[\s,(\[{|]))(random|order)::([a-z]*)$/i.exec(before);
+        // From the first colon ("random:").
+        const rt = /(?:^|(?<=[\s,(\[{|]))(random|order)::?([a-z]*)$/i.exec(before);
         if (rt && window.RandomTokens) return { kind: 'random', how: rt[1].toLowerCase(), text: rt[2], start: pos - rt[0].length, end: pos };
         // "style::" starting a tag: a style's name (styles.js).
         const st = /(?:^|(?<=[\s,(\[{|]))style::([^,\n<>]*)$/i.exec(before);
@@ -217,8 +220,9 @@
         if (net) return { kind: /^e$/i.test(net[1] || net[2]) ? 'emb' : 'lora', text: net[3], start: pos - net[0].length, end: pos };
         const m = /[^,\n{|<>]*$/.exec(before);
         const raw = m ? m[0] : '';
-        // Opening brackets at the start are weighting; inside a tag they are part of it ("saber (fate)").
-        const lead = raw.length - raw.replace(/^[\s(\[]+/, '').length;
+        // Opening brackets at the start are weighting; inside a tag they are part of it ("saber (fate)"). A leading ~
+        // (the negative's "ends in") stays as typed.
+        const lead = raw.length - raw.replace(/^[\s(\[~]+/, '').length;
         const text = raw.slice(lead).replace(/\\/g, '');
         if (text.trim().length < 2 || /[:<>]/.test(text) || !takesTags(el)) return null;
         return { kind: 'tag', text, start: pos - raw.length + lead, end: pos };
@@ -249,8 +253,11 @@
     async function update() {
         if (!box) return hide();
         const t = currentTerm(box);
-        if (!t || (t.kind !== 'wc' && t.kind !== 'style' && t.kind !== 'random' && !enabled())) return hide();
         if (/_neg$|_negative$/.test(box.id) && settings().neg === false) return hide();
+        // Tag check chips first (tagcheck.js): the swap, or "+ Add" and the spelling fix for a red word.
+        const tc = enabled() && window.TagCheck && TagCheck.forBox(box) && box.selectionStart === box.selectionEnd ? TagCheck.chipsAt(box.value, box.selectionStart, box) : [];
+        const swap = tc[0] && tc[0].type === 'swap' ? tc[0] : null;
+        if (!t || (t.kind !== 'wc' && t.kind !== 'style' && t.kind !== 'random' && !enabled())) { if (tc.length) { term = null; return render(tc); } return hide(); }
         let results = [];
         if (t.kind === 'random') {
             const q = t.text.toLowerCase();
@@ -285,6 +292,8 @@
         } else {
             if (!await load()) return hide();
             results = search(t);
+            if (swap) results = [swap].concat(results.filter(r => r.name !== swap.name));
+            else if (tc.length) results = tc.concat(results);
         }
         // Still the same box and word?
         const now = box && currentTerm(box);
@@ -315,11 +324,49 @@
                 bar.appendChild(slot);
                 return;
             }
+            if (r.type === 'known') {
+                // "+ Add": the red word at the cursor becomes a known word.
+                b.classList.add('tac-swap', 'tac-add');
+                b.setAttribute('aria-label', `Add ${r.word} as a known word`);
+                const w = document.createElement('span');
+                w.className = 'tac-name';
+                w.style.color = 'var(--text-main)';
+                w.textContent = '+ Add';
+                b.append(w);
+                b.addEventListener('click', () => { TagCheck.addKnown(r.word); update(); });
+                strip.appendChild(b);
+                return;
+            }
+            if (r.type === 'swap' || r.type === 'fix') {
+                // "rear view → from behind 233K"
+                b.classList.add('tac-swap');
+                const from = document.createElement('span');
+                // The replaced word in the box's red or amber.
+                from.className = 'tac-name tac-from ' + (r.type === 'fix' ? 'tac-from-unk' : 'tac-from-alt');
+                from.textContent = r.from;
+                // An icon: a text arrow comes from a fallback font, which lowers the chip's text.
+                const arrow = document.createElement('span');
+                arrow.className = 'tac-arrow ' + (r.type === 'fix' ? 'tac-from-unk' : 'tac-from-alt');
+                arrow.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+                const to = document.createElement('span');
+                to.className = 'tac-name';
+                to.textContent = r.name.replace(/_/g, ' ');
+                to.style.color = r.type === 'fix' ? 'var(--text-main)' : (COLOURS[TagCheck.danCat(r.cat)] || COLOURS['-1']);
+                const n = document.createElement('span');
+                n.className = 'tac-count';
+                n.textContent = r.count ? count(r.count) : '';
+                b.append(from, arrow, to);
+                if (n.textContent) b.appendChild(n);
+                b.addEventListener('click', () => swapIn(r));
+                strip.appendChild(b);
+                return;
+            }
             const name = document.createElement('span');
             name.className = 'tac-name';
             name.textContent = r.type === 'tag' ? r.name.replace(/_/g, ' ') : r.type === 'wc' ? `__${r.name}__` : r.type === 'style' ? `style::${r.name}` : r.type === 'random' ? `${r.how}::${r.name}` : r.name;
             if (r.type === 'tag') name.style.color = COLOURS[r.cat] || COLOURS['-1'];
-            else if (r.type === 'wc' || r.type === 'random') name.classList.add('tac-wc');
+            else if (r.type === 'wc') name.classList.add('tac-wc');
+            else if (r.type === 'random') name.classList.add('tac-kw');
             else name.classList.add('tac-net');
             b.appendChild(name);
             const meta = document.createElement('span');
@@ -333,6 +380,37 @@
         strip.scrollLeft = 0;
         bar.classList.remove('hidden');
         place();
+        clearOfBar();
+    }
+    // Where the caret is in a box (a copy of the box's text up to it, laid out the same way).
+    function caretBottom(el) {
+        const cs = getComputedStyle(el), m = document.createElement('div'), r = el.getBoundingClientRect();
+        ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing', 'lineHeight', 'textTransform', 'wordSpacing', 'textIndent', 'tabSize',
+         'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'boxSizing'].forEach(k => { m.style[k] = cs[k]; });
+        Object.assign(m.style, { position: 'fixed', visibility: 'hidden', left: r.left + 'px', top: (r.top - el.scrollTop) + 'px', width: r.width + 'px', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', borderStyle: 'solid' });
+        m.textContent = el.value.slice(0, el.selectionEnd);
+        const s = document.createElement('span');
+        s.textContent = '\u200b';
+        m.appendChild(s);
+        document.body.appendChild(m);
+        const b = s.getBoundingClientRect().bottom;
+        m.remove();
+        return b;
+    }
+    // The line being typed kept above the tag bar: the box's scrolling parent (a window) or the page moves up just
+    // enough.
+    function clearOfBar() {
+        const el = box;
+        if (!el || !bar || bar.classList.contains('hidden') || document.activeElement !== el) return;
+        const over = caretBottom(el) + 8 - bar.getBoundingClientRect().top;
+        if (over <= 0) return;
+        let p = el.parentElement;
+        while (p && p !== document.body) {
+            const o = getComputedStyle(p).overflowY;
+            if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight + 1) { const was = p.scrollTop; p.scrollTop += over; if (p.scrollTop !== was) return; }
+            p = p.parentElement;
+        }
+        window.scrollBy(0, over);
     }
 
     function hide() {
@@ -342,15 +420,20 @@
 
     // Above the keyboard: the bottom of the visible part of the page. It can't follow a scroll smoothly, so it is hidden
     // while the page moves and put back once it stops.
-    function place() {
-        if (!bar || bar.classList.contains('hidden')) return;
+    const topNow = () => {
         const vv = window.visualViewport;
         const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-        bar.style.top = `${Math.round(bottom - bar.offsetHeight) + 2}px`;
+        return `${Math.round(bottom - bar.offsetHeight) + 2}px`;
+    };
+    function place() {
+        if (!bar || bar.classList.contains('hidden')) return;
+        bar.style.top = topNow();
     }
     let settle = 0;
     function moving() {
         if (!bar || bar.classList.contains('hidden')) return;
+        // Still where it belongs (a scroll as you type, the page moved for the typed line): left showing (no flash).
+        if (!bar.classList.contains('tac-moving') && bar.style.top === topNow()) return;
         bar.classList.add('tac-moving');
         clearTimeout(settle);
         settle = setTimeout(() => { place(); bar.classList.remove('tac-moving'); }, 150);
@@ -369,6 +452,20 @@
         if (o.escape !== false) t = t.replace(/([()])/g, '\\$1');
         if (o.anima && r.cat === 1 && archOf(box) === 'anima') t = '@' + t;
         return t;
+    }
+
+    // The tag check's swap: the whole tag replaced, the cursor after it.
+    function swapIn(r) {
+        if (!box) return;
+        const el = box, v = el.value;
+        if (v.slice(r.a, r.b) !== r.from) return update();
+        // A fix replaces the word as is; a swap goes in as the tag bar writes tags, and is kept (one swap per tag).
+        const text = r.type === 'fix' ? r.name : tagText({ type: 'tag', name: r.name, cat: r.cat });
+        if (window.TagCheck && r.type !== 'fix') TagCheck.keep(r.name, el.id);
+        el.value = v.slice(0, r.a) + text + v.slice(r.b);
+        el.selectionStart = el.selectionEnd = r.a + text.length;
+        el.focus();
+        el.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
     function insert(r) {
@@ -411,7 +508,18 @@
     function paintConfig() {
         const sw = document.getElementById('cfgTagCompleteSwitch');
         if (sw) sw.checked = localStorage.getItem('bojroTagComplete') === 'true';
-        document.getElementById('tacFileRows')?.classList.toggle('hidden', !(sw && sw.checked));
+        // Turned off in Forge: OFF beside the switch (greyed), the file rows hidden.
+        const off = offInForge();
+        if (sw) {
+            sw.disabled = off;
+            if (off) sw.checked = false;  // shown off; the setting itself kept
+            let o = document.getElementById('tacOff');
+            if (off && !o) { o = document.createElement('span'); o.id = 'tacOff'; o.className = 'tac-off'; o.textContent = 'OFF'; sw.parentElement.insertBefore(o, sw); }
+            if (!off && o) o.remove();
+        }
+        if (off) hide();
+        document.getElementById('tacFileRows')?.classList.toggle('hidden', !(sw && sw.checked) || off);
+        document.getElementById('tacCheckRows')?.classList.toggle('hidden', !(sw && sw.checked) || off);
         let found;
         try { found = JSON.parse(localStorage.getItem('bojroTacFiles')) || []; } catch (e) { found = []; }
         ['tag', 'extra'].forEach(k => {
@@ -421,7 +529,7 @@
             const list = [...new Set(found.concat(v && v !== 'None' ? [v] : []))];
             sel.innerHTML = '';
             sel.appendChild(new Option('Same as server', ''));
-            list.forEach(n => sel.appendChild(new Option(n, n)));
+            list.forEach(n => sel.appendChild(new Option(n.replace(/\.(csv|json|txt)$/i, ''), n)));
             sel.appendChild(new Option('None', 'None'));
             sel.value = v;
             if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(sel.id);
@@ -485,7 +593,8 @@
         paintConfig();
     }
 
-    window.TagComplete = { connected, setEnabled, setFile, listFiles, toggle, refresh, currentTerm, search: t => (tags ? search(t) : []), load, insert };
+    // data(): the loaded tag file for tagcheck.js, now (sync: or null) or once loaded.
+    window.TagComplete = { data: sync => (!enabled() ? null : sync ? tags : load()), isOn: () => enabled(), archOf, embeddingNames: () => { if (!embeddings && enabled()) listEmbeddings().then(l => { if (l.length && window.PromptColors) PromptColors.refresh(); }); return embeddings || []; }, paintConfig, connected, forget: () => { loras = embeddings = null; }, setEnabled, setFile, listFiles, toggle, refresh, currentTerm, search: t => (tags ? search(t) : []), load, insert };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
 })();

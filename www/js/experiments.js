@@ -1,9 +1,21 @@
 // Each comparison is a group of ordinary Forge queue entries. The grid uses
 // the queue's small thumbnails and History IDs, never extra full-size images.
-const Experiments = (() => {
+window.Experiments = (() => {
     const $ = id => document.getElementById(id);
     const axes = {cfg_scale:'CFG',steps:'Steps',sampler_name:'Sampler',model:'Checkpoint',prompt:'Prompt suffix',seed:'Seed'};
     const samples = {cfg_scale:'4, 6, 8',steps:'15, 25, 35',seed:'1, 2, 3',prompt:'golden hour\nblue hour'};
+    const enabled = () => localStorage.getItem('bojroShowCompare') === 'true';
+    function paint() {
+        const on = enabled();
+        $('cfgCompareSettingsSwitch').checked = on;
+        $('compareSettings').classList.toggle('hidden', !on);
+        $('experimentResults').classList.toggle('hidden', !on);
+    }
+    function setOn(box) {
+        localStorage.setItem('bojroShowCompare', String(box.checked));
+        paint();
+        if (enabled()) render();
+    }
     let mode;
     function field(axis) {
         const kind = $(axis+'Kind').value, box = $(axis+'Data');
@@ -14,12 +26,22 @@ const Experiments = (() => {
             const list = $(mode+'_'+source);
             const choices = new Map(Array.from(list?.options || []).filter(o => !o.disabled && o.value && !/link first/i.test(o.value)).map(o => [o.value,o.text]));
             if (!choices.size) box.textContent = 'Initialize Forge to load choices.';
+            // The wildcard lists' rows (Import, Uninstall): the round tick on the left, the name in normal weight; unticked
+            // ones muted. The box itself is hidden, still what's read.
+            const TICK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
             for (const [value,text] of choices) {
                 const label = document.createElement('label'), input = document.createElement('input');
                 input.type = 'checkbox';
+                input.className = 'exp-pick-in';
                 input.value = value;
                 input.checked = value === list.value;
-                label.append(input,document.createTextNode(text));
+                const tick = document.createElement('span'), name = document.createElement('span');
+                name.className = 'wi-row-name';
+                name.textContent = text;
+                const paint = () => { label.className = 'inset-card wi-row exp-pick ' + (input.checked ? 'on' : 'keep'); tick.className = 'lg-check' + (input.checked ? ' on' : ''); tick.innerHTML = input.checked ? TICK : ''; };
+                input.onchange = paint;
+                label.append(input,tick,name);
+                paint();
                 box.append(label);
             }
         } else {
@@ -31,16 +53,28 @@ const Experiments = (() => {
             box.append(input);
         }
     }
+    // Also vary lists every setting except the one picked in Vary across; if that one was picked there too, it goes back
+    // to None.
+    function fillY() {
+        const x = $('gridXKind').value, select = $('gridYKind'), keep = select.value;
+        select.replaceChildren(new Option('None',''));
+        for (const [key,label] of Object.entries(axes)) if (key !== x) select.add(new Option(label,key));
+        select.value = keep !== x ? keep : '';
+        if (select.value !== keep) field('gridY');
+        window.AppPickers?.refresh();
+    }
     function open() {
+        if (!enabled()) return;
         mode = currentMode;
-        for (const axis of ['gridX','gridY']) {
-            const select = $(axis+'Kind');
-            select.replaceChildren();
-            if (axis === 'gridY') select.add(new Option('None',''));
-            for (const [key,label] of Object.entries(axes)) select.add(new Option(label,key));
-            select.onchange = () => field(axis);
-            field(axis);
-        }
+        const xs = $('gridXKind'), ys = $('gridYKind');
+        xs.replaceChildren();
+        for (const [key,label] of Object.entries(axes)) xs.add(new Option(label,key));
+        xs.onchange = () => { field('gridX'); fillY(); };
+        ys.replaceChildren();
+        ys.onchange = () => field('gridY');
+        fillY();
+        field('gridX');
+        field('gridY');
         $('gridError').textContent = '';
         $('experimentModal').classList.remove('hidden');
         lockBodyScroll();
@@ -78,6 +112,7 @@ const Experiments = (() => {
         } else job.payload[kind] = value;
     }
     function queue() {
+        if (!enabled()) return;
         try {
             const xs = values('gridX'), ys = values('gridY'), count = xs.length * ys.length;
             if (xs[0].kind === ys[0].kind) throw Error('Choose two different settings.');
@@ -109,6 +144,7 @@ const Experiments = (() => {
         } catch (e) { $('gridError').textContent = e.message; }
     }
     function render() {
+        if (!enabled()) return;
         const container = $('experimentResults');
         if (!container || $('view-que').classList.contains('hidden')) return;
         const groups = new Map();
@@ -148,5 +184,6 @@ const Experiments = (() => {
             container.append(details);
         }
     }
-    return {open,close,queue,render};
+    paint();
+    return {open,close,queue,render,paint,setOn};
 })();

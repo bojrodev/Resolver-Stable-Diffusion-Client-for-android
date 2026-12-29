@@ -30,6 +30,7 @@ function runDiag(reason) {
         if (connectionConfig.cfClientId) headers['CF-Access-Client-Id'] = connectionConfig.cfClientId;
         if (connectionConfig.cfClientSecret) headers['CF-Access-Client-Secret'] = connectionConfig.cfClientSecret;
     }
+    if (window.ForgeAuth && ForgeAuth.header()) headers.Authorization = ForgeAuth.header();
     const url = `${HOST}/sdapi/v1/progress?skip_current_image=true`;
     const webview = (async () => {
         const ctrl = new AbortController(), t0 = Date.now();
@@ -65,14 +66,6 @@ function connectionLostError(message) {
 }
 // After ABORT, idle time before the job is dropped locally.
 const ABORT_GRACE_MS = 5000;
-
-async function forgeResponseError(response) {
-    const prefix = `Server Error ${response.status}`;
-    const body = await response.json().catch(() => null);
-    const detail = [body?.error, body?.detail, body?.errors]
-        .find(value => typeof value === 'string' && value.trim());
-    return new Error(detail ? `${prefix}: ${detail.trim().slice(0, 300)}` : prefix);
-}
 
 function makeAbortError() {
     const e = new Error('Aborted');
@@ -186,20 +179,134 @@ async function fetchBridgeStatus() {
 // Guesses a noun from an ADetailer model's filename (the bridge reports only a count); null if no known class matches. The user's custom mappings (cfg.js, Settings > ADetailer Model Toast Text) are checked first.
 function guessAdetailerLabel(modelFilename) {
     const m = (modelFilename || '').toLowerCase();
-    if (typeof getCustomAdetailerLabels === 'function') {
-        const customEntries = getCustomAdetailerLabels();
-        for (const entry of customEntries) {
-            if (entry.match && entry.singular && entry.plural && m.includes(entry.match.toLowerCase())) {
-                return { singular: entry.singular, plural: entry.plural };
-            }
-        }
-    }
+    const own = adModelWords(modelFilename);
+    if (own) return own;
     if (m.includes('face')) return { singular: 'face', plural: 'faces' };
     if (m.includes('hand')) return { singular: 'hand', plural: 'hands' };
     if (m.includes('eye')) return { singular: 'eye', plural: 'eyes' };
     if (m.includes('foot') || m.includes('feet')) return { singular: 'foot', plural: 'feet' };
     if (m.includes('person')) return { singular: 'person', plural: 'people' };
     return null;
+}
+
+// The words set for a model in its settings (Singular / Plural; one alone gives the other), or null.
+function adModelWords(modelFilename) {
+    const m = String(modelFilename || '').toLowerCase();
+    if (!m || typeof getCustomAdetailerLabels !== 'function') return null;
+    const e = getCustomAdetailerLabels().find(x => x && x.match && (x.singular || x.plural) && m.includes(x.match.toLowerCase()));
+    if (!e) return null;
+    const one = e.singular || e.plural;
+    return { singular: one, plural: e.plural || adetailerPlural(one) };
+}
+// A model with several classes (deepfashion) or open ones (YOLO-World, YOLOE): its words are Class Words', per class.
+function adClassBasedModel(model) {
+    const i = model && typeof adModelClassInfo === 'function' ? adModelClassInfo(model) : null;
+    return !!(i && (i.open || (Array.isArray(i.classes) && i.classes.length > 1)));
+}
+// The words for what a pass found: a single-class model's own (its settings: "pair of eyes"); otherwise the class's
+// Class Words; otherwise the class name, spaces for underscores, with the spelling rules.
+function adWordsFor(cls, model) {
+    if (!adClassBasedModel(model)) { const own = adModelWords(model); if (own) return own; }
+    const name = String(cls || '').trim().replace(/_/g, ' ').replace(/\s+/g, ' ') || 'object';
+    const w = typeof adClassWordFor === 'function' ? adClassWordFor(name) : null;
+    return w ? { singular: w.s, plural: w.p } : { singular: name, plural: adetailerPlural(name) };
+}
+// A class name in the plural: people, feet, glasses, bottles, benches, cherries.
+function adetailerPlural(name) {
+    const words = String(name).split(' '), last = words.pop(), low = last.toLowerCase();
+    let out;
+    // Already plural (glasses, scissors): as it is.
+    if (/s$/.test(low) && !/(ss|us|is)$/.test(low)) out = last;
+    else if (/(s|x|z|ch|sh)$/.test(low)) out = `${last}es`;
+    else if (/[^aeiou]y$/.test(low)) out = `${last.slice(0, -1)}ies`;
+    else out = `${last}s`;
+    return [...words, out].join(' ');
+}
+// What ADetailer Ultimate found, by class, in the order first found: [{lab, n}], or null when the bridge sent no classes.
+function adetailerClassCounts(classes, model) {
+    if (!Array.isArray(classes) || !classes.length) return null;
+    const by = new Map();
+    classes.forEach(c => {
+        const lab = adWordsFor(c, model), name = lab.singular;
+        const e = by.get(name) || { lab, n: 0 };
+        e.n++; by.set(name, e);
+    });
+    return [...by.values()];
+}
+// The area being redrawn: its class (Class Words' singular) and, with more of that class, which of them: "clock 1/2".
+// A merged area: its classes. Before the first is redrawn: the first. null when not known.
+// counts (bridge 1.7): per area {class: n}; an area holding more than one box (MERGE) shows them all, "2 clocks,
+// 1 bottle". invert (MERGE AND INVERT): everything but what was found is redrawn.
+function adetailerAreaText(order, box, counts, invert, maxKinds, model) {
+    if (!Array.isArray(order) || !order.length) return null;
+    if (invert) return 'background';
+    const i = typeof box === 'number' ? Math.min(Math.max(box, 0), order.length - 1) : 0;
+    const held = Array.isArray(counts) && counts[i] && typeof counts[i] === 'object' ? Object.entries(counts[i]).filter(([, n]) => n > 0) : [];
+    if (held.reduce((t, [, n]) => t + n, 0) > 1) {
+        return adetailerClassText(held.map(([c, n]) => ({ n, lab: adWordsFor(c, model) })), maxKinds);
+    }
+    const key = a => (Array.isArray(a) ? a : [a]).map(String).join('\u0000');
+    const cur = order[i];
+    if (!cur || !(Array.isArray(cur) ? cur.length : cur)) return null;
+    const word = c => adWordsFor(c, model).singular;
+    const label = (Array.isArray(cur) ? cur : [cur]).map(word).join(', ');
+    const all = order.filter(a => key(a) === key(cur)).length;
+    if (all < 2) return label;
+    return `${label} ${order.slice(0, i + 1).filter(a => key(a) === key(cur)).length}/${all}`;
+}
+// "2 clocks, 1 bottle", up to three classes (or maxKinds), then "+N more".
+function adetailerClassText(counts, maxKinds) {
+    const k = maxKinds > 0 ? maxKinds : 3;
+    const say = c => `${c.n} ${c.n === 1 ? c.lab.singular : c.lab.plural}`;
+    const shown = counts.slice(0, k).map(say).join(', ');
+    return counts.length > k ? `${shown} +${counts.length - k} more` : shown;
+}
+// The generate button's 2nd row: the area being redrawn when there is more than one to follow (the pass redraws several
+// areas, or a merged area of several things), as shorter and shorter forms (fewer classes) for the row to fit; null
+// for a single one.
+function adetailerAreaRow(order, box, counts, invert, model) {
+    if (invert || !Array.isArray(order) || !order.length) return null;
+    const i = typeof box === 'number' ? Math.min(Math.max(box, 0), order.length - 1) : 0;
+    const held = Array.isArray(counts) && counts[i] && typeof counts[i] === 'object' ? Object.values(counts[i]).filter(n => n > 0).reduce((t, n) => t + n, 0) : 0;
+    const full = adetailerAreaText(order, box, counts, false, 0, model);
+    if (!full || !(held > 1 || order.length > 1)) return null;
+    if (held < 2) return [full];
+    // The shortest: "2 shirts +3" (no "more").
+    const forms = [3, 2, 1].map(k => adetailerAreaText(order, box, counts, false, k, model));
+    const last = forms[forms.length - 1];
+    if (last && / more$/.test(last)) forms.push(last.replace(/ more$/, ''));
+    return forms.filter((t, j, a) => t && a.indexOf(t) === j);
+}
+// The generate button with a 2nd row kept to one line: only the 2nd row shrinks (just enough, to 9px), then the next
+// (shorter) form is used. Full screen too: there only the 1st row is fitted (fitLpGenText).
+// Text wider than its box, to the fraction of a pixel: the row's "..." shows at any overflow, which scrollWidth (whole
+// pixels) can miss.
+function genRowOver(el) {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const cs = getComputedStyle(el), room = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    return el.scrollWidth > el.clientWidth || r.getBoundingClientRect().width > room + 0.01;
+}
+function setGenBtnRows(btn, label, rows) {
+    const key = label + '\u0001' + rows.join('\u0002');
+    if (btn._genRowsKey === key && btn.querySelector('.gen-row2')) return;
+    btn._genRowsKey = key;
+    btn.textContent = '';
+    const w = document.createElement('div');
+    w.className = 'gen-rows';
+    const top = document.createElement('div');
+    top.textContent = label;
+    const row = document.createElement('div');
+    row.className = 'gen-row2';
+    w.append(top, row);
+    btn.append(w);
+    for (const t of rows) {
+        row.textContent = t;
+        row.style.fontSize = '';
+        let size = parseFloat(getComputedStyle(row).fontSize) || 14;
+        while (genRowOver(row) && size > 9) { size -= 0.5; row.style.fontSize = `${size}px`; }
+        if (!genRowOver(row)) return;
+    }
 }
 
 // How many of a unit's detections ADetailer will process: Max Masks (ad_mask_k) keeps only the k best masks (by the Area/Confidence filter method), but the bridge reports what was detected. 0, empty or unset means unlimited. If the bridge ever reports a filtered count, min() makes this a no-op.
@@ -354,23 +461,156 @@ function adetailerOutputSize(mode) {
     return { w: to8(w), h: to8(h) };
 }
 
-function parsedNumberOr(value, fallback) {
-    return Number.isFinite(value) ? value : fallback;
+// An ADetailer pass's prompt tags also in the main negative, and its negative tags also in the main prompt, are
+// left out (tags compared as duplicate removal does: "(heart eyes:1.2)" is "heart eyes"). LoRA tags and BREAK stay.
+function adPromptsAgainstMain(pl) {
+    const args = pl && pl.alwayson_scripts && pl.alwayson_scripts.ADetailer && pl.alwayson_scripts.ADetailer.args;
+    if (!Array.isArray(args) || typeof bareTag !== 'function') return 0;
+    const keys = t => new Set(String(t || '').split(/[,\n]/).map(x => x.trim()).filter(x => x && !/^<|^BREAK$|^\[SEP\]$/i.test(x)).map(bareTag).filter(Boolean));
+    const pos = keys(pl.prompt), neg = keys(pl.negative_prompt);
+    let n = 0;
+    const drop = (text, against) => String(text).split(/(\s*[,\n]\s*)/).reduce((out, piece, i, arr) => {
+        if (i % 2) return out;
+        const t = piece.trim(), k = t && !/^<|^BREAK$|^\[SEP\]$/i.test(t) ? bareTag(t) : '';
+        if (k && against.has(k)) { n++; return out; }
+        return out + (out ? ', ' : '') + piece.trim();
+    }, '').replace(/^[\s,]+|[\s,]+$/g, '');
+    args.forEach(u => {
+        if (!u || typeof u !== 'object') return;
+        if (u.ad_prompt) u.ad_prompt = drop(u.ad_prompt, neg);
+        if (u.ad_negative_prompt) u.ad_negative_prompt = drop(u.ad_negative_prompt, pos);
+    });
+    if (n && typeof dlog === 'function') dlog(`ADetailer: ${n} tag(s) left out (in the main prompt's other box)`);
+    return n;
 }
-
+// The size ADetailer redraws a whole picture at (Inpaint only masked off): the image's own, Hi-Res scale applied.
+function fitAdetailerSize(pl) {
+    const args = pl && pl.alwayson_scripts && pl.alwayson_scripts.ADetailer && pl.alwayson_scripts.ADetailer.args;
+    if (!Array.isArray(args)) return;
+    let w = Number(pl.width), h = Number(pl.height);
+    if (!(w > 0) || !(h > 0)) return;
+    if (pl.enable_hr) {
+        const rx = Number(pl.hr_resize_x), ry = Number(pl.hr_resize_y), s = Number(pl.hr_scale);
+        if (rx > 0 && ry > 0) { w = rx; h = ry; } else if (s > 0) { w = Math.floor(w * s); h = Math.floor(h * s); }
+    }
+    const to8 = v => Math.max(8, Math.round(v / 8) * 8);
+    args.forEach(u => { if (u && typeof u === 'object' && u.ad_use_inpaint_width_height) { u.ad_inpaint_width = to8(w); u.ad_inpaint_height = to8(h); } });
+}
+// A pass as the installed ADetailer takes it: a field it doesn't know is left out (it would skip the whole pass), and a
+// MediaPipe detector saved under the other ADetailer's name ("mediapipe_face_full.tflite" / "mediapipe_face_full") goes
+// under this one's.
+function fitAdetailerUnit(unit) {
+    let fields = null;
+    try { const f = localStorage.getItem('bojroAdHost') === HOST && JSON.parse(localStorage.getItem('bojroAdFields') || 'null'); if (Array.isArray(f) && f.length) fields = new Set(f); } catch (e) { }
+    if (fields) {
+        const out = Object.keys(unit).filter(k => !fields.has(k) && !k.startsWith('_resolver'));
+        out.forEach(k => delete unit[k]);
+        if (out.length && typeof dlog === 'function') dlog(`ADetailer: ${out.join(', ')} left out (not taken by this ADetailer)`);
+    }
+    const have = window.adInstalledModels, m = String(unit.ad_model || '');
+    if (Array.isArray(have) && have.length && m.startsWith('mediapipe_') && !have.includes(m)) {
+        const other = m.endsWith('.tflite') ? m.slice(0, -7) : m + '.tflite';
+        if (have.includes(other)) unit.ad_model = other;
+    }
+    return unit;
+}
+// Typed classes as a model with fixed classes names them (deepfashion's short_sleeved_shirt for "short sleeved shirt" or
+// "short sleeved shirts"); others, and models with open classes, as typed.
+function adModelClassNames(model, typed) {
+    const i = model && typeof adModelClassInfo === 'function' ? adModelClassInfo(model) : null;
+    if (!i || i.open || !Array.isArray(i.classes) || !i.classes.length) return typed;
+    const key = c => String(c || '').trim().toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ');
+    const forms = c => {
+        const w = typeof adClassWordFor === 'function' ? adClassWordFor(c) : null, k = key(c);
+        return new Set([k, key(adetailerPlural(k)), ...(w ? [key(w.s), key(w.p)] : [])]);
+    };
+    const all = i.classes.map(c => [c, forms(c)]);
+    return typed.map(t => { const k = key(t), hit = all.find(([, f]) => f.has(k)); return hit ? hit[0] : t; });
+}
+// A pass's MORE SETTINGS options. Classes, checkpoint, sampler / scheduler, steps and CFG for either ADetailer;
+// the rest for ADetailer Ultimate only. A blank box means off (or the main setting).
+function addAdetailerExtras(unit, mode, n, adPrompt) {
+    const g = f => document.getElementById(`${mode}_adetailer_${n}_${f}`);
+    const v = f => String(g(f)?.value ?? '').trim(), on = f => !!g(f)?.checked;
+    const num = f => { const x = parseFloat(v(f)); return isNaN(x) ? null : x; };
+    const ult = window.adetailerKind && adetailerKind() === 'ultimate';
+    // The box keeps a trailing ", " for the next class: sent as the classes alone.
+    const clsHidden = !!(window.adClassRowsHidden && adClassRowsHidden(mode, n));
+    const classes = clsHidden ? '' : adModelClassNames(g('model')?.value, (v('classes') || '').split(',').map(x => x.trim()).filter(Boolean)).join(', ');
+    if (classes) {
+        if (ult && on('classes_exclude') && (!window.adExcludeUsable || adExcludeUsable(mode, n))) { unit.ad_model_classes_exclude = true; unit.ad_model_classes_excluded = classes; }
+        else unit.ad_model_classes = classes;
+    }
+    const ck = v('ckpt');
+    if (ck) { unit.ad_use_checkpoint = true; unit.ad_checkpoint = ck; }
+    const sa = v('sampler'), sc = v('scheduler');
+    if (sa || sc) { unit.ad_use_sampler = true; unit.ad_sampler = sa || 'Use same sampler'; unit.ad_scheduler = sc || 'Use same scheduler'; }
+    const st = num('steps');
+    if (st > 0) { unit.ad_use_steps = true; unit.ad_steps = Math.round(st); }
+    const cf = num('cfg');
+    if (cf > 0) { unit.ad_use_cfg_scale = true; unit.ad_cfg_scale = cf; }
+    if (!ult) return unit;
+    if (on('classes_seq') && (!window.adSeqUsable || adSeqUsable(mode, n)) && !(window.adClassRowsHidden && adClassRowsHidden(mode, n))) unit.ad_classes_sequential = true;
+    // Group by class: a marker the bridge takes off before Ultimate reads the pass (sent only when it can).
+    if (on('group_classes') && window.adGroupUsable && adGroupUsable(mode, n) && !(window.adClassRowsHidden && adClassRowsHidden(mode, n))) unit._resolver_group = true;
+    const idx = v('indices');
+    if (idx) unit.ad_inpaint_indices = idx;
+    const ds = num('det_size');
+    if (ds > 0) unit.ad_detection_resolution = Math.min(2048, Math.round(ds));
+    if (on('bbox_mask')) unit.ad_use_bbox_mask = true;
+    const mc = v('masked_content');
+    if (mc && mc !== 'original') unit.ad_inpaint_masked_content = mc;
+    const rs = num('res_scale');
+    if (rs > 0) { unit.ad_use_resolution_scale = true; unit.ad_resolution_scale = Math.min(8, Math.max(0.5, rs)); }
+    const dd = num('dyn_denoise');
+    if (dd > 0) unit.ad_dynamic_denoise_power = Math.min(8, dd);
+    if (on('hires_only')) unit.ad_apply_on_hires_only = true;
+    // "Use preferred": the pass checkpoint's own (Checkpoint Manager), worked out now; nothing (Main) without one.
+    const usePref = f => { try { return localStorage.getItem(`bojro_use_preferred_module_${mode}_adetailer_${n}_${f}`) === 'true'; } catch (e) { return false; } };
+    const prefOf = f => {
+        if (!ck || typeof getCheckpointConfig !== 'function') return '';
+        const x = (getCheckpointConfig(ck) || {})[f];
+        return x && !/^(Automatic|None)$/.test(x) ? x : '';
+    };
+    // SDXL checkpoints carry their own VAE and text encoders: nothing is sent there.
+    const xl = mode === 'xl';
+    const vae = xl ? '' : usePref('vae') ? prefOf('vae') : v('vae');
+    if (vae) { unit.ad_use_vae = true; unit.ad_vae = vae; }
+    const te = xl ? '' : usePref('te') ? prefOf('te') : v('te');
+    if (te) { unit.ad_use_text_encoder = true; unit.ad_text_encoder = te; }
+    // Clip skip: the pass checkpoint's own (Checkpoint Manager); with none, the main job's applies.
+    const cs = ck && typeof getCheckpointConfig === 'function' ? parseInt((getCheckpointConfig(ck) || {}).clipSkip, 10) : 0;
+    if (cs >= 1) { unit.ad_use_clip_skip = true; unit.ad_clip_skip = Math.min(12, Math.round(cs)); }
+    // ADD: the text goes with the main prompt (its LoRAs already there, so LoRA link adds nothing); moved to
+    // ad_prompt_append / ad_negative_prompt_append when sent (payloadForForge, utils.js).
+    const add = { prompt: v('prompt_mode') === 'add', neg: v('neg_mode') === 'add' };
+    if (add.prompt) unit.ad_prompt = adPrompt;
+    if (add.prompt || add.neg) unit._resolver_add = add;
+    return unit;
+}
 function buildAdetailerScriptPayload(mode) {
-    if (window.ShowFor && !ShowFor.on('adetailer', mode)) return {};
+    // ADetailer hidden for the model in use (Config > Extensions, or the extension off in Forge): nothing sent.
+    if (window.ShowFor && !ShowFor.on('adetailer', ShowFor.modelOf(mode))) return {};
+    if (window.ForgeSys && ForgeSys.extOff && ForgeSys.extOff('adetailer')) return {};
+    // Avoid building lazy pass DOM on first Generate when no pass is saved as enabled.
+    if (window.AdLazy && !AdLazy.isBuilt(mode)) {
+        let anySaved = false;
+        for (let n = 1, last = adPassShown(); n <= last; n++) {
+            if (localStorage.getItem(`bojro_${mode}_adetailer_${n}_enable`) === 'true') { anySaved = true; break; }
+        }
+        if (!anySaved) return {};
+    }
     const units = [];
     const outputSize = adetailerOutputSize(mode);
-    for (let n = 1; n <= 8; n++) {
+    for (let n = 1, last = adPassShown(); n <= last; n++) {
         const enableEl = document.getElementById(`${mode}_adetailer_${n}_enable`);
         if (!enableEl || !enableEl.checked) continue;
 
         const model = document.getElementById(`${mode}_adetailer_${n}_model`).value;
-        const confidence = parsedNumberOr(parseFloat(document.getElementById(`${mode}_adetailer_${n}_confidence`).value), 0.3);
-        const denoise = parsedNumberOr(parseFloat(document.getElementById(`${mode}_adetailer_${n}_denoise`).value), 0.4);
-        const maskBlur = parsedNumberOr(parseInt(document.getElementById(`${mode}_adetailer_${n}_mask_blur`).value), 4);
-        const padding = parsedNumberOr(parseInt(document.getElementById(`${mode}_adetailer_${n}_padding`).value), 32);
+        const confidence = numOr(document.getElementById(`${mode}_adetailer_${n}_confidence`).value, 0.3);
+        const denoise = numOr(document.getElementById(`${mode}_adetailer_${n}_denoise`).value, 0.4);
+        const maskBlur = numOr(document.getElementById(`${mode}_adetailer_${n}_mask_blur`).value, 4, true);
+        const padding = numOr(document.getElementById(`${mode}_adetailer_${n}_padding`).value, 32, true);
         // Blank is a deliberate value: ADetailer's signal to use the main prompt/negative. Not trimmed.
         const adPrompt = document.getElementById(`${mode}_adetailer_${n}_prompt`)?.value || '';
         // Only does anything when the pass has its own custom prompt (an empty ad_prompt already reuses the main prompt, LoRAs included). Payload-only: the textarea and its saved value are untouched.
@@ -389,7 +629,9 @@ function buildAdetailerScriptPayload(mode) {
         // Defaults to true if the checkbox isn't found, never silently switching to whole-picture inpainting.
         const inpaintOnlyMaskedEl = document.getElementById(`${mode}_adetailer_${n}_inpaint_only_masked`);
         const inpaintOnlyMasked = inpaintOnlyMaskedEl ? inpaintOnlyMaskedEl.checked : true;
-        const cnModel = document.getElementById(`${mode}_adetailer_${n}_cn_model`)?.value || 'None';
+        // Its ControlNet area hidden (ControlNet not shown for this tab's model, showfor.js): not sent.
+        const cnShown = !window.ShowFor || ShowFor.on('controlnet', ShowFor.modelOf(mode));
+        const cnModel = (cnShown && document.getElementById(`${mode}_adetailer_${n}_cn_model`)?.value) || 'None';
         const cnModule = document.getElementById(`${mode}_adetailer_${n}_cn_module`)?.value || 'none';
         const cnWeight = parseFloat(document.getElementById(`${mode}_adetailer_${n}_cn_weight`)?.value);
         const cnGuidanceStart = parseFloat(document.getElementById(`${mode}_adetailer_${n}_cn_guidance_start`)?.value);
@@ -422,19 +664,23 @@ function buildAdetailerScriptPayload(mode) {
             // Clamped: ADetailer's schema caps this at 1.0, and an older saved value could exceed it.
             const clampedWeight = isNaN(cnWeight) ? 1.0 : Math.max(0, Math.min(1, cnWeight));
             unit["ad_controlnet_weight"] = clampedWeight;
-            // ADetailer-Neo combines guidance start/end into ONE field, a 2-element tuple (ad_controlnet_guidance_start_end), not two scalars. The UI keeps two inputs (as the main ControlNet section) and combines them when the payload is built.
+            // ADetailer-Neo combines guidance start/end into ONE field, a 2-element tuple (ad_controlnet_guidance_start_end); ADetailer Ultimate has two (ad_controlnet_guidance_start / _end). The UI keeps two inputs (as the main ControlNet section).
             const clampedStart = isNaN(cnGuidanceStart) ? 0.0 : Math.max(0, Math.min(1, cnGuidanceStart));
             const clampedEnd = isNaN(cnGuidanceEnd) ? 1.0 : Math.max(0, Math.min(1, cnGuidanceEnd));
-            unit["ad_controlnet_guidance_start_end"] = [clampedStart, clampedEnd];
+            if (window.adetailerKind && adetailerKind() === 'ultimate') { unit["ad_controlnet_guidance_start"] = clampedStart; unit["ad_controlnet_guidance_end"] = clampedEnd; }
+            else unit["ad_controlnet_guidance_start_end"] = [clampedStart, clampedEnd];
         }
-        units.push(unit);
+        addAdetailerExtras(unit, mode, n, adPrompt);
+        units.push(fitAdetailerUnit(unit));
     }
 
     if (units.length === 0) return {};
 
     return {
         "ADetailer": {
-            "args": [true, ...units]
+            // ADetailer Ultimate: enable, skip img2img, then one per tab (a pass in the skip slot would leave its default
+            // 1st tab to run as well). ADetailer-Neo: enable, then the passes.
+            "args": window.adetailerKind && adetailerKind() === 'ultimate' ? [true, false, ...units] : [true, ...units]
         }
     };
 }
@@ -458,13 +704,16 @@ function buildSoftInpaintingScriptPayload(enabled) {
 }
 
 function buildControlNetScriptPayload(mode, sourceImg) {
-    if (window.ShowFor && !ShowFor.on('controlnet', mode)) return {};
+    // ControlNet hidden for the model in use (Config > Extensions, or the extension off in Forge): nothing sent, even if
+    // its switch is still on (e.g. Inpaint / img2img moved to a checkpoint whose model has it hidden).
+    if (window.ShowFor && !ShowFor.on('controlnet', ShowFor.modelOf(mode))) return {};
     const cnUnits = [];
     let anyCnEnabled = false;
     // The 5 main tabs have no source image (sourceImg is null), so unit 1's image is remembered as units 2/3's fallback.
     const isMainTabMode = ['xl', 'flux', 'qwen', 'anima', 'krea'].includes(mode);
     let unit0Image = null;
-    for (let u = 0; u <= 2; u++) {
+    // Only the units Forge's UI has (cnunits.js); others keep their settings for when it has more.
+    for (let u = 0; u < (window.cnUnitCount ? cnUnitCount() : 3); u++) {
         const cnEnableEl = document.getElementById(`${mode}_cn_${u}_enable`);
         const isEnabled = !!(cnEnableEl && cnEnableEl.checked);
         if (isEnabled) anyCnEnabled = true;
@@ -530,7 +779,7 @@ function buildJobFromUI() {
     if (job && window.Scene) Scene.mark(job);
     // The prompt as typed (style:: put in later), kept with each image for Reroll (wcreroll.js).
     if (job && job.payload) job.typedPrompt = job.payload.prompt;
-    // The styles picked, for MOST USED / RECENTLY USED (item 85).
+    // The styles picked, for MOST USED / RECENTLY USED.
     if (job && window.StyleManager) { const sel = StyleManager.getSelectedStylesForMode(currentTask === 'inp' ? 'inp' : currentMode); if (sel.size) job.styleNames = [...sel]; }
     if (job && window.WcReroll) WcReroll.mark(job);
     if (job && window.PromptHistory) PromptHistory.record(currentTask === 'inp' ? 'inp' : currentMode, job);
@@ -582,7 +831,7 @@ function buildJobFromUIRaw() {
         };
         // Mask blur is only included for genuine masked Inpaint requests.
         if (!isImg2img) {
-            payload.mask_blur = parsedNumberOr(parseInt(document.getElementById('inp_mask_blur').value), 4);
+            payload.mask_blur = numOr(document.getElementById('inp_mask_blur').value, 4, true);
         }
 
         if (!sourceImageB64) {
@@ -615,7 +864,7 @@ function buildJobFromUIRaw() {
                 // Masked Only Mode
                 payload.inpaint_full_res = true;
                 // Get padding from UI, default to 32 if parsing fails
-                payload.inpaint_full_res_padding = parsedNumberOr(parseInt(document.getElementById('inp_padding').value), 32);
+                payload.inpaint_full_res_padding = numOr(document.getElementById('inp_padding').value, 32, true);
             } else {
                 // Whole Picture Mode
                 payload.inpaint_full_res = false;
@@ -1024,6 +1273,8 @@ window.skipCurrentImage = async function() {
 let lastAbortToastAt = 0;
 window.interruptGeneration = async function() {
     dlog(`ABORT pressed (${activeJobs.size} job(s) running)`);
+    // A Generate's images still to come (one request each) aren't sent.
+    if (isSingleJobRunning) isAborting = true;
     activeJobs.forEach(job => {
         if (job.dropAtOnce || job.abortRequested || !job.requestSent || !job.serverSawJob) {
             // Upscale, second press, still settling, or not on the server yet: drop now.
@@ -1096,6 +1347,7 @@ window.addToQueue = function() {
     let job;
     // The same pre-build tidy-up as Generate (duplicate tags, closing comma), so a queued job carries the same prompt.
     if (typeof dedupePromptTagsForMode === 'function') dedupePromptTagsForMode(currentMode);
+    window.__buildJobOwnMessageShown = false;
     try {
         job = buildJobFromUI();
     } catch (e) {
@@ -1104,7 +1356,8 @@ window.addToQueue = function() {
         return;
     }
     if (!job) {
-        window.appAlert("Please select a model first.");
+        if (!window.__buildJobOwnMessageShown) window.appAlert("Please select a model first.");
+        window.__buildJobOwnMessageShown = false;
         return;
     }
     job.id = Date.now().toString();
@@ -1174,13 +1427,13 @@ function splitLoraName(text) {
     m = /^(.*?\S)\s+-\s+(.+)$/.exec(s);
     return m ? [m[1], [dots(m[2])]] : [s, []];
 }
-// A LoRA or variant name for "ACTIVE • …": what follows a " - " dropped, any "(...)" in it kept.
+// A LoRA or variant name as the list's orange active name: what follows a " - " and any "(...)" dropped ("Artist (AAA)"
+// and "Artist - 2d" are "Artist"); a name that is nothing else is kept as it is.
 function loraActiveName(text) {
     const s = String(text == null ? '' : text).trim();
     const m = /^(.*?\S)\s*(?:\s-\s*|-\s)(.*)$/.exec(s);
-    if (!m) return s;
-    const kept = (m[2].match(/\([^()]*\)/g) || []).filter(b => !m[1].includes(b));
-    return [m[1], ...kept].join(' ');
+    const out = (m ? m[1] : s).replace(/\s*\\?\([^()]*\\?\)/g, '').replace(/\s{2,}/g, ' ').trim();
+    return out || s;
 }
 // A LoRA list row's name (lora-item-name): the name, and the lines under it (joined on one if there's no room,
 // LoraManager.fitNameLines()).
@@ -1197,7 +1450,7 @@ window.renderQueueAll = function() {
     updateQueueBadge();
 }
 
-// The Queue tab's cards (queueui.js, item 79).
+// The Queue tab's cards (queueui.js).
 window.renderList = function(type, listData) {
     if (window.QueueUI) QueueUI.renderList(type, listData);
 }
@@ -1299,8 +1552,20 @@ function refreshBusyButtons() {
             if (b.textContent === 'BUSY') b.textContent = b.dataset.busyLabel || 'GENERATE';
         }
     });
+    paintGenOffline();
 }
 window.refreshBusyButtons = refreshBusyButtons;
+
+// Generate can't be tapped while Resolver isn't connected to Forge (greyed, not disabled, so code reading .disabled as
+// "a job is running" isn't misled). Called from refreshBusyButtons() and connect().
+function paintGenOffline() {
+    ['genBtn', 'inpGenBtn'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) b.classList.toggle('gen-offline', !isEngineConnected && !runJobButtons.has(id));
+    });
+}
+window.paintGenOffline = paintGenOffline;
+document.addEventListener('DOMContentLoaded', paintGenOffline);
 
 // True while a generation, queue or upscale is running (Forge would hold a second request until it finished).
 function jobAlreadyRunning() {
@@ -1334,7 +1599,7 @@ function jobGalleryImageCount(job) {
     return n + (job.gridMaxEdge > 0 && n > 1 ? 1 : 0);
 }
 
-// The queue job whose first image becomes its card's thumbnail (item 79).
+// The queue job whose first image becomes its card's thumbnail.
 let queueThumbJob = null;
 window.processQueue = async function() {
     await queueReady;
@@ -1431,15 +1696,9 @@ window.processQueue = async function() {
                 // style::NAME first too, so a style's own wildcards are picked (runJob() fills in ones a wildcard picks).
                 if (window.StyleManager && StyleManager.expandTokens) StyleManager.expandTokens(job.payload);
                 if (window.RandomTokens) { await RandomTokens.ready(job); RandomTokens.rollSeed(job); }
-                let k = 0;
-                for (const part of (window.Scene ? await Scene.parts(job, null) : window.Wildcards ? Wildcards.parts(job) : [job])) {
-                    if (window.RandomTokens) RandomTokens.running(k);
-                    try { await runJob(part, true); } catch (e) { if (window.RandomTokens && (isAborting || e.name === 'AbortError')) RandomTokens.rollback(k); if ((isAborting || e.name === 'AbortError') && window.Wildcards && Wildcards.comboAbort) Wildcards.comboAbort(part); throw e; }
-                    // ABORT: order:: picks (and All combinations) from this image on are given again next time.
-                    if (isAborting) { if (window.RandomTokens) RandomTokens.rollback(k); if (window.Wildcards && Wildcards.comboAbort) Wildcards.comboAbort(part); break; }
-                    k++;
-                }
-                if (window.RandomTokens) RandomTokens.running(null);
+                await runGenerationParts(job, true, null);
+                // All combinations off once its batch is done.
+                if (!isAborting && job.combos && (!job.comboPart || job.comboPart[0] === job.comboPart[1]) && window.MoreSettings && MoreSettings.combosOff) MoreSettings.combosOff(job.mode);
 
                 // If aborted while this job ran, don't record it as completed (abortQueue() already cleared the array).
                 if (isAborting) { usageStatus = 'aborted'; break; }
@@ -1466,6 +1725,13 @@ window.processQueue = async function() {
                 usageStatus = 'failed';
                 connectionLost = !!e.connectionLost;
                 dlog('queue job failed: ' + e.message);
+                // Forge's error: the job's images not made yet take its place, so resuming carries on from there.
+                if (e.remainingParts?.length && queueState.ongoing[0]) {
+                    const was = queueState.ongoing[0];
+                    queueState.ongoing.splice(0, 1, ...e.remainingParts.map((r, i) => Object.assign(r, { id: `${was.id}r${i}`, timestamp: was.timestamp })));
+                    saveQueueState();
+                    renderQueueAll();
+                }
                 console.error(e);
                 updateBatchNotification("Batch paused: error", true, "");
                 await window.appAlert("Batch paused: " + e.message);
@@ -1478,6 +1744,8 @@ window.processQueue = async function() {
         // Recorded now, not after the popups below are dismissed.
         if (usage) { DataUsage.end(usage, usageStatus); usage = null; }
         if (usageStatus === 'ok' && queueState.ongoing.length === 0 && typeof sendCompletionNotification === 'function') {
+            // Clears the progress notification first, as Generate and Upscale do.
+            await stopProgressService();
             await sendCompletionNotification("Images ready");
         }
         // In the background the notification says it.
@@ -1520,6 +1788,8 @@ window.abortQueue = async function() {
 window.generate = async function() {
     if (jobAlreadyRunning() || await forgeBusyWithOtherJob()) return;
     if (!onForgeHost()) return window.appAlert('Forge connection changed. Start again on the selected server.');
+    // Tag check: "Warn before generating" names unknown words (a toast; the job still runs).
+    if (window.TagCheck && TagCheck.warn) try { TagCheck.warn(currentMode); } catch (e) { }
     let job;
     // Set by buildJobFromUI()/Neo.buildJob() before a return null that already showed its own message, to avoid a second generic "Please select a model first." popup. Reset after being read.
     window.__buildJobOwnMessageShown = false;
@@ -1574,6 +1844,7 @@ window.generate = async function() {
 
     updateBatchNotification('Preparing generation', true);
     isSingleJobRunning = true;
+    isAborting = false;
     singleJobGroup = job.mode === 'inp' ? 'inp' : 'gen';
     refreshBusyButtons();
     lastJobTarget = { tab: job.mode === 'inp' ? 'inp' : 'gen', mode: job.mode, sub: job.inpSubMode };
@@ -1591,15 +1862,10 @@ window.generate = async function() {
         // style::NAME first too, so a style's own wildcards are picked (runJob() fills in ones a wildcard picks).
         if (window.StyleManager && StyleManager.expandTokens) StyleManager.expandTokens(job.payload);
         if (window.RandomTokens) { await RandomTokens.ready(job); RandomTokens.rollSeed(job); }
-        let k = 0;
-        for (const part of (window.Scene ? await Scene.parts(job, genBtn) : window.Wildcards ? Wildcards.parts(job) : [job])) {
-            if (window.RandomTokens) RandomTokens.running(k);
-            try { await runJob(part, false); } catch (e) { if (window.RandomTokens && (isAborting || e.name === 'AbortError')) RandomTokens.rollback(k); if ((isAborting || e.name === 'AbortError') && window.Wildcards && Wildcards.comboAbort) Wildcards.comboAbort(part); throw e; }
-            // ABORT: order:: picks (and All combinations) from this image on are given again next time.
-            if (isAborting) { if (window.RandomTokens) RandomTokens.rollback(k); if (window.Wildcards && Wildcards.comboAbort) Wildcards.comboAbort(part); break; }
-            k++;
-        }
-        if (window.RandomTokens) RandomTokens.running(null);
+        await runGenerationParts(job, false, genBtn);
+        // All combinations off once its batch is done.
+        if (isAborting) usageStatus = 'aborted';
+        else if (job.combos && (!job.comboPart || job.comboPart[0] === job.comboPart[1]) && window.MoreSettings && MoreSettings.combosOff) MoreSettings.combosOff(job.mode);
     } catch (e) {
         usageStatus = e.name === 'AbortError' ? 'aborted' : 'failed';
         connectionLost = !!e.connectionLost;
@@ -1617,6 +1883,7 @@ window.generate = async function() {
         if (usage) DataUsage.end(usage, usageStatus);
         // --- 2. ALWAYS CLEAN UP ---
         isSingleJobRunning = false;
+        isAborting = false;
         singleJobGroup = null;
         refreshBusyButtons();
         setAbortButtonState('abortGenBtn', false);
@@ -1687,9 +1954,10 @@ let internalPreviewOff = false;
 function newPreviewTaskId() {
     return `task(bojro-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)})`;
 }
-// Live Preview Method / Every N Steps (livePreviewOverrides(), cfg.js), added to the job's own overrides while Live Preview is on.
+// Live Preview Format / Method / Every N Steps (livePreviewOverrides(), cfg.js), added to the job's own overrides while Live Preview is on.
 function livePreviewJobSettings(payload) {
     const extra = document.getElementById('livePreviewCheck')?.checked === true && typeof livePreviewOverrides === 'function' ? livePreviewOverrides() : {};
+    if (typeof abortImageOverride === 'function') Object.assign(extra, abortImageOverride());
     return Object.keys(extra).length ? { override_settings: { ...(payload.override_settings || {}), ...extra } } : {};
 }
 // Returns 'frame' (shown), 'none' (job finished, nothing to show), 'wait' (no new frame yet; ask again) or 'fail'.
@@ -1742,8 +2010,46 @@ let resultRevealsPending = 0;
 // The results strip whose newest result opens in the viewer once its new results are shown (set when Live Preview full
 // screen closes for them).
 let resultCentreGal = null;
+// A batch grid on its way for the results gallery the viewer opens on (Live Preview full screen), and its fallback timer.
+let gridForViewer = null, gridForViewerTimer = null;
 // Counts frames, so a slow decode can't replace a newer frame or reappear after the preview was cleared.
 let livePreviewFrameSeq = 0;
+// A pass's "N found" toast waits for the live preview's next picture, the new ADetailer area (ADetailer Ultimate
+// reports its detections a while before it paints them). Without the live preview on screen it shows at once; it
+// waits 8 s at most, and a job's end shows it too.
+// sinceSeq: the live preview's picture count at the previous bridge check. A new picture since then came with the
+// detection (Ultimate's box picture): the toast shows with it (now, or once it's drawn).
+// Shown with its picture, a toast is held until the next new picture comes (ADetailer at work), then fades: 8 s at most.
+let adToastWait = null, adToastFrame = '', adShownSeq = 0, adToastHeld = null;
+function adToastSoon(text, previewOn, sinceSeq) {
+    adToastFlush();
+    adToastLetGo();
+    if (!previewOn) { Toast.show({ text, duration: 'short' }); return; }
+    if (typeof sinceSeq === 'number' && livePreviewFrameSeq !== sinceSeq && adShownSeq === livePreviewFrameSeq) { adToastHold(text); return; }
+    adToastWait = { text, timer: setTimeout(() => adToastFlush(), 8000) };
+}
+// withPicture: its picture is on screen now (held until the next); otherwise (8 s passed, the job ended) a short toast.
+function adToastFlush(withPicture) {
+    const w = adToastWait;
+    adToastWait = null;
+    if (!w) return;
+    clearTimeout(w.timer);
+    if (withPicture) { adToastHold(w.text); return; }
+    if (!document.hidden && typeof Toast !== 'undefined' && Toast) Toast.show({ text: w.text, duration: 'short' });
+}
+function adToastHold(text) {
+    adToastLetGo();
+    if (document.hidden || typeof Toast === 'undefined' || !Toast) return;
+    Toast.show({ text, duration: 'hold' });
+    adToastHeld = { text, seq: adShownSeq, timer: setTimeout(adToastLetGo, 8000) };
+}
+function adToastLetGo() {
+    const h = adToastHeld;
+    adToastHeld = null;
+    if (!h) return;
+    clearTimeout(h.timer);
+    Toast.dismiss(h.text);
+}
 function updateLivePreviewImage(base64Data) {
     // Both the main tab's frame and the Inpaint/img2img tab's, as a job started on one tab can finish while the other is open.
     // Takes a whole data: URI (the preview endpoint's) or bare base64 (the progress checks').
@@ -1761,6 +2067,12 @@ function updateLivePreviewImage(base64Data) {
             img.classList.remove('hidden');
         });
         if (lpFullscreenReturn) document.getElementById('lpFsImage').src = src;
+        // A new picture (not the last one sent again): the area a waiting ADetailer toast was for is on screen now.
+        if (src !== adToastFrame) {
+            adToastFrame = src; adShownSeq = seq;
+            if (adToastHeld && seq > adToastHeld.seq) adToastLetGo();  // the next picture: a held toast starts its fade
+            adToastFlush(true);
+        }
     });
 }
 
@@ -1804,14 +2116,43 @@ function fitLpGenText(gen) {
     if (!gen.classList.contains('lp-fs-gen')) return;
     const cs = getComputedStyle(gen);
     const full = parseFloat(cs.fontSize) || 14, spacing = parseFloat(cs.letterSpacing) || 0;
+    // Fitted with every digit as the widest, so STEP 37 / 273 and STEP 38 / 273 get one size; the text is put back after.
+    // Every number as long as the longest (STEP 8 / 273 as STEP 888 / 888), so the size holds as the step grows.
+    const wide = lpWidestDigit(cs), texts = [];
+    const walk = document.createTreeWalker(gen, NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) if (/[0-9]/.test(t.nodeValue)) texts.push([t, t.nodeValue]);
+    const longest = Math.max(0, ...texts.map(([, v]) => Math.max(...v.match(/[0-9]+/g).map(d => d.length))));
+    texts.forEach(([t, v]) => { t.nodeValue = v.replace(/[0-9]+/g, wide.repeat(longest)); });
     let size = full;
-    while (gen.scrollWidth > gen.clientWidth + 1 && size > 8) {
-        size -= 0.5;
-        gen.style.setProperty('font-size', `${size}px`, 'important');
-        // Letter spacing shrinks with the font.
-        if (spacing) gen.style.setProperty('letter-spacing', `${(spacing * size / full).toFixed(2)}px`, 'important');
+    // With an ADetailer area row (setGenBtnRows): the step row only; the area row fits itself.
+    const fit = gen.querySelector('.gen-rows > div:first-child') || gen;
+    try {
+        const over = () => fit === gen ? fit.scrollWidth > fit.clientWidth + 1 : genRowOver(fit);
+        while (over() && size > 8) {
+            size -= 0.5;
+            gen.style.setProperty('font-size', `${size}px`, 'important');
+            // Letter spacing shrinks with the font.
+            if (spacing) gen.style.setProperty('letter-spacing', `${(spacing * size / full).toFixed(2)}px`, 'important');
+        }
+        if (spacing && over()) gen.style.setProperty('letter-spacing', '0px', 'important');
+    } finally {
+        texts.forEach(([t, v]) => { t.nodeValue = v; });
+        // Its own changes are not new text.
+        if (lpGenTextObserver) lpGenTextObserver.takeRecords();
     }
-    if (spacing && gen.scrollWidth > gen.clientWidth + 1) gen.style.setProperty('letter-spacing', '0px', 'important');
+}
+// The widest digit in a font (measured once per font).
+const lpDigitCache = {};
+function lpWidestDigit(cs) {
+    const font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    if (lpDigitCache[font]) return lpDigitCache[font];
+    let best = '0', w = -1;
+    try {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = font;
+        for (const d of '0123456789') { const x = ctx.measureText(d).width; if (x > w) { w = x; best = d; } }
+    } catch (e) {}
+    return (lpDigitCache[font] = best);
 }
 // Removes the closing full screen's copies of ABORT and GENERATE once it has gone (closeLivePreviewFullscreen()).
 let lpButtonsHome = null;
@@ -1829,13 +2170,24 @@ window.openLivePreviewFullscreen = function(fromImg) {
     const inp = fromImg.id === 'inpLivePreviewImg';
     const abort = document.getElementById(inp ? 'abortInpGenBtn' : 'abortGenBtn');
     const gen = document.getElementById(inp ? 'inpGenBtn' : 'genBtn');
+    const skip = document.getElementById(inp ? 'skipInpGenBtn' : 'skipGenBtn');
     if (!abort || !gen) return;
     document.getElementById('lpFsImage').src = fromImg.src;
-    lpFullscreenReturn = [abort, gen].map(el => ({ el, parent: el.parentNode, next: el.nextSibling }));
+    lpFullscreenReturn = [abort, gen].concat(skip ? [skip] : []).map(el => ({ el, parent: el.parentNode, next: el.nextSibling }));
     abort.classList.add('lp-fs-abort');
     gen.classList.add('lp-fs-gen');
-    // Close, GENERATE (centred), ABORT.
+    if (skip) skip.classList.add('lp-fs-abort', 'lp-fs-skip');
+    // Icons while full screen (the words come back with them, closeLivePreviewFullscreen()).
+    [[abort, 'square', 'Abort'], [skip, 'skip-forward', 'Skip']].forEach(([el, icon, name]) => {
+        if (!el) return;
+        el.dataset.lpWords = el.innerHTML;
+        el.setAttribute('aria-label', name);
+        el.innerHTML = `<i data-lucide="${icon}" width="${icon === 'square' ? 18 : 20}" height="${icon === 'square' ? 18 : 20}"${icon === 'square' ? ' fill="currentColor"' : ''}></i>`;
+    });
+    if (window.lucide) lucide.createIcons();
+    // Close, GENERATE (centred), ABORT (SKIP in its place while more images are to come, style.css).
     document.getElementById('lpFsControls').append(gen, abort);
+    if (skip) document.getElementById('lpFsControls').append(skip);
     if (lpGenTextObserver) lpGenTextObserver.disconnect();
     lpGenTextObserver = new MutationObserver(() => fitLpGenText(gen));
     lpGenTextObserver.observe(gen, { childList: true, characterData: true, subtree: true });
@@ -1870,13 +2222,14 @@ window.closeLivePreviewFullscreen = function() {
         const cs = getComputedStyle(el);
         const c = el.cloneNode(true);
         c.removeAttribute('id');
-        ['background', 'color', 'border-color', 'border-width', 'border-style', 'opacity', 'box-shadow', 'font-size', 'font-weight', 'font-family', 'letter-spacing']
+        ['background', 'color', 'border-color', 'border-width', 'border-style', 'border-radius', 'opacity', 'box-shadow', 'font-size', 'font-weight', 'font-family', 'letter-spacing', 'line-height', 'text-transform', 'text-align', 'white-space', 'padding', 'height', 'min-height', 'display', 'flex-direction', 'align-items', 'justify-content', 'box-sizing', 'overflow']
             .forEach(p => c.style.setProperty(p, cs.getPropertyValue(p), 'important'));
         el.replaceWith(c);
         return c;
     });
     ret.forEach(({ el, parent, next }) => {
-        el.classList.remove('lp-fs-abort', 'lp-fs-gen');
+        if (el.dataset.lpWords != null) { el.innerHTML = el.dataset.lpWords; delete el.dataset.lpWords; el.removeAttribute('aria-label'); }
+        el.classList.remove('lp-fs-abort', 'lp-fs-gen', 'lp-fs-skip');
         el.style.fontSize = '';
         el.style.letterSpacing = '';
         parent.insertBefore(el, next);
@@ -1969,11 +2322,22 @@ async function sendSeedFromResultImage(img) {
     const mode = typeof currentMode !== 'undefined' ? currentMode : null;
     const seedEl = mode ? document.getElementById(`${mode}_seed`) : null;
     if (!seedEl) return false;
-    const seed = await extractSeedFromDataUrl(resultFullSrc(img));
+    const src = resultFullSrc(img);
+    const seed = await extractSeedFromDataUrl(src);
     if (seed === null) return false;
     seedEl.value = seed;
     if (typeof normalizeSeedField === 'function') normalizeSeedField(seedEl);
-    if (Toast) Toast.show({ text: 'Seed sent', duration: 'short' });
+    // Its Variation seed and strength too, when it used them (a random one is written down as the seed it got).
+    let withVar = false;
+    try {
+        const meta = await readPngMetadata(await (await fetch(src)).blob());
+        const info = meta && typeof parseGenInfo === 'function' ? parseGenInfo(meta) : null;
+        if (info && info.varSeed && parseFloat(info.varStrength) > 0 && window.MoreSettings && MoreSettings.fromAnalyzed) {
+            MoreSettings.fromAnalyzed(mode, { varSeed: info.varSeed, varStrength: info.varStrength });
+            withVar = true;
+        }
+    } catch (e) { /* the seed alone */ }
+    if (Toast) Toast.show({ text: withVar ? 'Seed and variation seed sent' : 'Seed sent', duration: 'short' });
 }
 
 // Long-pressing a result in the Inpaint / img2img / Upscale tab sends it to the Upscaler, replacing the loaded image.
@@ -2126,7 +2490,75 @@ async function serverLooksIdle(signal) {
     }
 }
 
+// A result opened in the viewer after Live Preview full screen (centred in its strip first).
+function openResultInViewer(el) {
+    scrollToForTap(el, 'centre');
+    if (!el) { syncStatusBar(); return; }
+    viewerComing = true;
+    clearTimeout(viewerComingTimer);
+    viewerComingTimer = setTimeout(() => { viewerComing = false; syncStatusBar(); }, 3000);
+    el.click();
+}
+
+// One path for queued and immediate batches. An interrupt can finish the active
+// request normally, so check the abort flag even when runJob resolves.
+async function runGenerationParts(job, queued, button) {
+    const parts = window.Scene ? await Scene.parts(job, button) : window.Wildcards ? Wildcards.parts(job) : [job];
+    const sink = parts.length > 1 ? { imgs: [], add: null } : null;
+    try {
+        for (const [index, part] of parts.entries()) {
+            if (sink) part._gridSink = sink;
+            window.RandomTokens?.running(index);
+            try {
+                if (isAborting) throw makeAbortError();
+                await runJob(part, queued);
+                if (isAborting) throw makeAbortError();
+            } catch (error) {
+                if (isAborting || error.name === 'AbortError') {
+                    window.RandomTokens?.rollback(index);
+                    window.Wildcards?.comboAbort?.(part);
+                    throw makeAbortError();
+                }
+                // Keep unfinished parts for manual resume. Never resubmit on error.
+                if (queued && /^Server Error 5\d\d\b/.test(error.message || '')) {
+                    error.remainingParts = parts.slice(index);
+                }
+                throw error;
+            } finally {
+                if (sink) delete part._gridSink;
+            }
+        }
+    } finally {
+        window.RandomTokens?.running(null);
+        finishSplitGrid(sink, job.gridMaxEdge);
+    }
+}
+
+// One batch grid for a batch made as one request per image (runJob fills sink.imgs; sink.add is the last image's
+// own addResult). Not awaited.
+function finishSplitGrid(sink, edge) {
+    if (!sink || sink.imgs.length < 2 || !(edge > 0) || !sink.add) return;
+    (async () => {
+        try { const url = await buildLocalBatchGrid(sink.imgs, edge); if (url) sink.add(url, true); }
+        catch (e) { console.warn('Could not build the batch grid:', e); }
+    })();
+}
+// Forge's reason in an error reply (its "errors" / "detail" / "error"; a 422's field list), one line, or ''.
+async function forgeReason(res) {
+    try {
+        const t = await res.text();
+        let j = null;
+        try { j = JSON.parse(t); } catch (e) {}
+        let d = j && typeof j === 'object' ? (j.errors || j.detail || j.error || j.message || '') : t;
+        if (Array.isArray(d)) d = d.map(x => (x && x.msg ? `${[].concat(x.loc || []).slice(-1)[0] || ''}: ${x.msg}`.replace(/^: /, '') : String(x))).join('; ');
+        else if (d && typeof d === 'object') d = d.message || d.error || JSON.stringify(d);
+        d = String(d || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        return d.length > 200 ? d.slice(0, 199) + '…' : d;
+    } catch (e) { return ''; }
+}
 async function runJob(job, isBatch = false) {
+    // ABORT already pressed for this Generate or batch: nothing more is sent (104).
+    if (isAborting) throw makeAbortError();
     checkForgeHost();
     // A prompt with AND: no trailing commas, or Forge doesn't read the last part's weight (":0.5, " is text).
     if (job && job.payload && typeof job.payload.prompt === 'string' && /\bAND\b/.test(job.payload.prompt)) job.payload.prompt = job.payload.prompt.replace(/[\s,]+$/, '');
@@ -2136,6 +2568,12 @@ async function runJob(job, isBatch = false) {
     if (typeof dedupeJobPayload === 'function') dedupeJobPayload(job);
     // Tags in the negative out of the prompt; ~word out of both (ui.js).
     if (typeof negativeBlocksJob === 'function') negativeBlocksJob(job);
+    // ADetailer's whole-picture size from this image's own (random:: ratio sets it per image).
+    fitAdetailerSize(job.payload);
+    adPromptsAgainstMain(job.payload);
+    // Steering tags (~word~) never go to Forge, wildcards or not; nor, in tag-style tabs, a stray ~.
+    const natSteer = !(typeof usesAutoComma === 'function' ? usesAutoComma(job.mode) : ['xl', 'anima'].includes(job.mode));
+    if (window.WcEngine && WcEngine.steerSplit) ['prompt', 'hr_prompt'].forEach(k => { if (typeof job.payload[k] === 'string' && /~/.test(job.payload[k])) job.payload[k] = WcEngine.steerSplit(job.payload[k], natSteer).text; });
     // ADetailer detections the Progress Bridge reported in this job (galleryBadgesFor()); null until it reports.
     let adDetectionsInJob = null;
     // --- UPDATED ISOLATION LOGIC ---
@@ -2165,7 +2603,9 @@ async function runJob(job, isBatch = false) {
 
     try {
         // The button reads "SETTLING..." from the start of the job until the first real step count. The finally block below restores the real label on every exit.
-        btn.innerText = "SETTLING...";
+        // An image of a batch made one per request keeps "Batch x/y" on the first row.
+        const settling = job.splitOf ? `Batch ${job.splitOf[0]}/${job.splitOf[1]}\nSETTLING...` : 'SETTLING...';
+        btn.innerText = settling;
         // Start the background service while the app is in front; Android 12+ blocks it from the background.
         if (!isBatch) updateBatchNotification("Settling...", true, "");
         dlog(`job start: ${describeJob(job)}`);
@@ -2183,7 +2623,7 @@ async function runJob(job, isBatch = false) {
         // Unload when this job's LoRA set differs from the last generated one (skipped on the first job of a session).
         const thisJobLoraSet = extractLoraTags(job.payload?.prompt);
         if (lastGeneratedLoraSet !== null && loraSetChanged(lastGeneratedLoraSet, thisJobLoraSet)) {
-            btn.innerText = "SETTLING...";
+            btn.innerText = settling;
             dlog('LoRA set changed: unloading the model');
             if (onForgeHost() && typeof unloadModel === 'function') {
                 await withDeadline(unloadModel(true).catch(() => {}), 15000, sig);
@@ -2205,6 +2645,9 @@ async function runJob(job, isBatch = false) {
                 ({ data: opts } = await timedFetch(`${HOST}/sdapi/v1/options`, { headers: getHeaders() }, 15000, sig, true));
                 optsFailures = 0;
                 if (opts && 'samples_format' in opts) window.ImageFormat?.note(opts.samples_format);
+                if (opts && window.noteForgeResStep) window.noteForgeResStep(opts.res_step);
+                if (opts && window.noteForgeLpOptions) window.noteForgeLpOptions(opts);
+                if (opts && window.ForgeSys && ForgeSys.noteOptions) ForgeSys.noteOptions(opts);
             } catch (e) {
                 if (e.name === 'AbortError') throw e;
                 if (++optsFailures >= 5) throw connectionLostError("Couldn't reach the server: " + e.message);
@@ -2251,12 +2694,12 @@ async function runJob(job, isBatch = false) {
 
         // Short settle delay after a real checkpoint switch.
         if (attempts > 0) {
-            btn.innerText = "SETTLING...";
+            btn.innerText = settling;
             await abortableSleep(2500, sig);
         }
 
         // Re-asserts "SETTLING..." as the request goes out.
-        btn.innerText = "SETTLING...";
+        btn.innerText = settling;
         // A queue keeps showing its running step count between jobs.
         if (!isBatch) await updateBatchNotification("Settling...", true, "");
 
@@ -2278,14 +2721,23 @@ async function runJob(job, isBatch = false) {
         // ADetailer pass count is unknown until it runs; this estimate is only for the first display and as a fallback.
         const adArgs = job.payload.alwayson_scripts?.ADetailer?.args;
         const adetailerEnabled = adArgs?.[0] === true;
+        // One ADetailer pass's steps as Forge runs them: its Steps (the pass's own, else the job's) x its Denoise, rounded
+        // down, plus one. Denoise by size changes it per box, so that stays an estimate.
+        const adPassSteps = u => {
+            const steps = u && u.ad_use_steps && u.ad_steps > 0 ? u.ad_steps : job.payload.steps;
+            const d = u && typeof u.ad_denoising_strength === 'number' ? u.ad_denoising_strength : 0.4;
+            return Math.floor(Math.min(d, 0.999) * steps) + 1;
+        };
+        const adPassUnits = (adArgs || []).filter(u => u && typeof u === 'object');
         let adEstimate = 0;
+        // A pass's steps by its unit_index (Progress Bridge); the average when not known.
+        const adStepsOf = i => typeof i === 'number' && adPassUnits[i] ? adPassSteps(adPassUnits[i]) : adEstimate;
         if (adetailerEnabled) {
             // Average denoising strength across the enabled ADetailer passes, used as a per-pass estimate.
-            const units = adArgs.slice(1);
-            const avgDenoise = units.length > 0
-                ? units.reduce((sum, u) => sum + (u?.ad_denoising_strength ?? 0.4), 0) / units.length
-                : 0.4;
-            adEstimate = Math.round(job.payload.steps * avgDenoise);
+            const units = adArgs.filter(u => u && typeof u === 'object');
+            adEstimate = units.length > 0
+                ? Math.round(units.reduce((sum, u) => sum + adPassSteps(u), 0) / units.length)
+                : adPassSteps(null);
         }
         const jobTotalSteps = (job.payload.n_iter || 1) * (deterministicPerImage + adEstimate);
         // Per-batch display floor. ADetailer's estimate enters only via the dynamic growth path below.
@@ -2308,6 +2760,10 @@ async function runJob(job, isBatch = false) {
         const thisJobConfirmationDeadline = Date.now() + 1500;
         // Leftovers that are positively identifiable (Forge's empty job, or a poll already at its finish line) wait out a much longer deadline than a mere total mismatch. The long limit only ensures something is eventually shown.
         const thisJobStrongStaleDeadline = Date.now() + 120000;
+        // 5: the last poll held back as possible leftovers. Leftovers don't move, so a step count going up between two
+        // such polls (same total, not finished) is this job running, even while Forge reports itself idle.
+        let unconfirmedPrev = null;
+        let lastIdleStep = null;
 
         // Stall detection: step count unchanged for several consecutive polls (e.g. a server-side tiled Hi-Res upscale, which exposes no progress).
         let lastShownMsg = '';
@@ -2320,14 +2776,25 @@ async function runJob(job, isBatch = false) {
         // A pass only counts once it has shown real progress (sampling_step >= 1), which ignores the phantom extra job_no transition after ADetailer.
         let adPassesCommitted = 0;
         let currentAdJobSeenProgress = false;
+        let adBridgeSeq = livePreviewFrameSeq;  // the live preview's picture count at the last bridge check (toast timing)
         // Per-batch step total: sums each unit's count as unit_index or batch_index changes, within the current image only.
         let adCumulativeCount = 0;
-        let lastSeenUnitIndex = null;
+        // The same, in steps: each pass at its own count.
+        let adCommittedSteps = 0, adCumulativeSteps = 0;
+        let lastSeenUnitIndex = null, lastSeenAdSeq = null;
         // What ADetailer found in the image being made (Progress Bridge), for the notification: "[1 face, 2 hands]".
-        let adFound = {}, adFoundImage = 0;
+        let adFound = {}, adFoundImage = 0, adLast = null;
+        // ADetailer Ultimate + bridge 1.7: the areas being redrawn, in order, and which one is now.
+        let adArea = null;
+        // The bridge's box now and its pass's settings (for ADetailer-Neo's [face 2/3]).
+        let adBoxNow = null, adPassCfgNow = null;
+        // The area row shown, and one waiting for its redraw to show (lpFrames: preview frames received).
+        let areaShown = null, areaPend = null, lpFrames = 0, areaPrev = { job: null, step: 0 };
+        // Only the pass running now.
         const adNote = () => {
-            const p = adFoundImage === currentBatchNumber ? Object.values(adFound).map(f => `${f.n} ${f.n === 1 ? f.lab.singular : f.lab.plural}`) : [];
-            return p.length ? ` [${p.join(', ')}]` : '';
+            const area = adArea && adArea.img === currentBatchNumber ? adetailerAreaText(adArea.order, adArea.box, adArea.counts, adArea.invert, 0, adArea.model) : null;
+            if (area) return ` [${area}]`;
+            return adLast && adFoundImage === currentBatchNumber ? ` [${adLast.text || `${adLast.n} ${adLast.n === 1 ? adLast.lab.singular : adLast.lab.plural}`}]` : '';
         };
         let lastSeenBatchIndex = null; // batch-size's own equivalent of unit_index - distinguishes image slots sharing one base pass
         // 1-based, shown as "Batch N/M" when nIterCount > 1. Reset is bounded at nIterCount - 1 boundaries.
@@ -2359,7 +2826,9 @@ async function runJob(job, isBatch = false) {
             phaseIndex = 0;
             accumulatedKnownSteps = 0;
             adCumulativeCount = 0;
+            adCommittedSteps = 0; adCumulativeSteps = 0;
             lastSeenUnitIndex = null;
+            lastSeenAdSeq = null;
             lastSeenBatchIndex = null;
             adPassesCommitted = 0;
             maxStepInBatchShown = 0;
@@ -2423,20 +2892,27 @@ async function runJob(job, isBatch = false) {
                 if (livePreviewActive && window.DataUsage) DataUsage.markLive('gen');
                 if (wantFrame && data.current_image) {
                     updateLivePreviewImage(data.current_image);
+                    lpFrames++;
                 }
                 // Via the preview endpoint: asked once the step has moved on, and again each check until the new frame is in.
                 if (livePreviewActive && viaEndpoint && previewSeenStep !== previewFrameStep) {
                     const got = await fetchInternalPreview(previewEndpoint, sig);
                     if (jobFinished || sig.aborted) return;
                     if (got === 'frame' || got === 'none') previewFrameStep = previewSeenStep;
+                    if (got === 'frame') lpFrames++;
                 }
                 const bridge = await fetchBridgeStatus();
+                const adSinceSeq = adBridgeSeq;
+                adBridgeSeq = livePreviewFrameSeq;
                 if (jobFinished || sig.aborted) return;
                 const state = data.state || {};
                 jobAbort.serverBusy = !!state.job;
                 if (state.job) serverSawJob = jobAbort.serverSawJob = true;
-                // Server idle after this job ran: the image is done and still downloading.
-                if (thisJobConfirmedStarted && state.job === '') {
+                // Server idle after this job ran: the image is done and still downloading. Not while the step count is still
+                // going up: Forge can report idle while sampling (5).
+                const stillStepping = typeof state.sampling_step === 'number' && lastIdleStep !== null && state.sampling_step > lastIdleStep && state.sampling_step < (state.sampling_steps || 0);
+                lastIdleStep = typeof state.sampling_step === 'number' ? state.sampling_step : null;
+                if (thisJobConfirmedStarted && state.job === '' && !stillStepping) {
                     if (!idleSince) idleSince = Date.now();
                     if (Date.now() - idleSince >= DOWNLOADING_LABEL_DELAY_MS) {
                         btn.innerText = 'DOWNLOADING...';
@@ -2464,7 +2940,11 @@ async function runJob(job, isBatch = false) {
                         const stillWaitingOnLeftovers = looksStrongStale
                             ? Date.now() < thisJobStrongStaleDeadline
                             : (state.sampling_steps !== knownPhaseTotals[0] && Date.now() < thisJobConfirmationDeadline);
-                        if (stillWaitingOnLeftovers) {
+                        const rising = !!unconfirmedPrev && state.sampling_steps === unconfirmedPrev.steps
+                            && state.sampling_step > unconfirmedPrev.step && !looksAlreadyComplete;
+                        unconfirmedPrev = { step: state.sampling_step, steps: state.sampling_steps };
+                        if (rising && stillWaitingOnLeftovers) dlog(`progress confirmed by the step count going up (${state.sampling_step}/${state.sampling_steps}${looksIdle ? ', Forge says idle' : ''})`);
+                        if (stillWaitingOnLeftovers && !rising) {
                             // Possibly stale data: don't adopt it as the baseline, and wait for a genuine poll until the relevant deadline passes (1.5s for a mismatch, 120s for idle/finished leftovers).
                             // The button shows "SETTLING..." meanwhile.
                             btn.innerText = 'SETTLING...';
@@ -2505,6 +2985,7 @@ async function runJob(job, isBatch = false) {
                             } else if (adetailerEnabled && currentAdJobSeenProgress) {
                                 // An ADetailer phase that showed real progress: commit it.
                                 adPassesCommitted++;
+                                adCommittedSteps += adStepsOf(lastSeenUnitIndex);
                             }
                             // ADetailer disabled, or an ADetailer-range phase that never showed progress (phantom final phase): not counted.
                             if (phaseIndex >= knownPhaseTotals.length && nIterCount > 1 && currentBatchNumber < nIterCount) {
@@ -2555,12 +3036,24 @@ async function runJob(job, isBatch = false) {
                         if (bridge && !bridge.errors?.length && bridge.adetailer?.active && typeof bridge.adetailer.count === 'number' && typeof bridge.adetailer.unit_index === 'number') {
                             // A change in unit_index or batch_index means new data (batch_index covers jobs spanning several image slots in one base pass). null falls back to unit_index.
                             const batchIndexKnown = typeof bridge.adetailer.batch_index === 'number';
+                            // Bridge 1.6.7+: seq, one more per detection (one pass can detect once per class).
+                            const seqKnown = typeof bridge.adetailer.seq === 'number';
                             const isGenuinelyNew = lastSeenUnitIndex !== bridge.adetailer.unit_index
-                                || (batchIndexKnown && lastSeenBatchIndex !== bridge.adetailer.batch_index);
+                                || (batchIndexKnown && lastSeenBatchIndex !== bridge.adetailer.batch_index)
+                                || (seqKnown && lastSeenAdSeq !== null && lastSeenAdSeq !== bridge.adetailer.seq);
+                            if (seqKnown) lastSeenAdSeq = bridge.adetailer.seq;
+                            if (isGenuinelyNew) adArea = null;
+                            adBoxNow = typeof bridge.adetailer.box === 'number' ? bridge.adetailer.box : null;
+                            adPassCfgNow = adArgs.filter(u => u && typeof u === 'object')[bridge.adetailer.unit_index] || null;
+                            if (Array.isArray(bridge.adetailer.order) && bridge.adetailer.order.length) {
+                                const cfgNow = adArgs.filter(u => u && typeof u === 'object')[bridge.adetailer.unit_index];
+                                adArea = { order: bridge.adetailer.order, box: bridge.adetailer.box, counts: Array.isArray(bridge.adetailer.counts) ? bridge.adetailer.counts : null, invert: !!(cfgNow && cfgNow.ad_mask_merge_invert === 'Merge and Invert'), model: cfgNow && cfgNow.ad_model, img: currentBatchNumber };
+                            }
                             if (isGenuinelyNew) {
                                 lastSeenUnitIndex = bridge.adetailer.unit_index;
                                 if (batchIndexKnown) lastSeenBatchIndex = bridge.adetailer.batch_index;
-                                const enabledUnits = adArgs.slice(1);
+                                // The passes only (ADetailer Ultimate's list also holds skip img2img before them).
+                                const enabledUnits = adArgs.filter(u => u && typeof u === 'object');
                                 const unitConfig = enabledUnits[bridge.adetailer.unit_index];
                                 // Merge / Merge and Invert (ad_mask_merge_invert) combine all detections in a unit into one mask, so they cost one pass. Only the total needs this; adPassesCommitted counts observed transitions.
                                 const mergeActive = unitConfig && unitConfig.ad_mask_merge_invert !== 'None';
@@ -2569,25 +3062,33 @@ async function runJob(job, isBatch = false) {
                                 adDetectionsInJob = (adDetectionsInJob || 0) + bridge.adetailer.count;
                                 if (adFoundImage !== currentBatchNumber) { adFound = {}; adFoundImage = currentBatchNumber; }
                                 const found = bridge.adetailer.count > 0 && guessAdetailerLabel(unitConfig?.ad_model);
-                                if (found) (adFound[found.singular] = adFound[found.singular] || { lab: found, n: 0 }).n += bridge.adetailer.count;
+                                // ADetailer Ultimate (bridge 1.6.7+): the class of each box, ahead of the guess from the file name.
+                                const byClass = bridge.adetailer.count > 0 ? adetailerClassCounts(bridge.adetailer.classes, unitConfig?.ad_model) : null;
+                                if (byClass) byClass.forEach(c => { (adFound[c.lab.singular] = adFound[c.lab.singular] || { lab: c.lab, n: 0 }).n += c.n; });
+                                else if (found) (adFound[found.singular] = adFound[found.singular] || { lab: found, n: 0 }).n += bridge.adetailer.count;
+                                adLast = byClass ? { n: bridge.adetailer.count, text: adetailerClassText(byClass) } : found ? { lab: found, n: bridge.adetailer.count } : null;
                                 adCumulativeCount += mergeActive ? Math.min(1, processedCount) : processedCount;
+                                adCumulativeSteps += (mergeActive ? Math.min(1, processedCount) : processedCount) * adStepsOf(bridge.adetailer.unit_index);
                                 // Skipped while hidden: queued toasts would all play on returning to the app.
-                                if (bridge.adetailer.count > 0 && Toast && !document.hidden) {
+                                if (bridge.adetailer.count > 0 && Toast && !document.hidden && byClass) {
+                                    adToastSoon(`${adetailerClassText(byClass)} detected`, livePreviewActive, adSinceSeq);
+                                } else if (bridge.adetailer.count > 0 && Toast && !document.hidden) {
                                     const label = guessAdetailerLabel(unitConfig?.ad_model);
                                     if (label) {
                                         const noun = bridge.adetailer.count === 1 ? label.singular : label.plural;
-                                        Toast.show({ text: `${bridge.adetailer.count} ${noun} detected`, duration: 'short' });
+                                        adToastSoon(`${bridge.adetailer.count} ${noun} detected`, livePreviewActive, adSinceSeq);
                                     }
                                 }
                             }
                         }
-                        const adCommittedTotal = adPassesCommitted * adEstimate;
-                        const currentPassContribution = currentAdJobSeenProgress ? Math.min(state.sampling_step, adEstimate) : 0;
+                        const adCommittedTotal = adCommittedSteps;
+                        const adNow = adStepsOf(lastSeenUnitIndex);
+                        const currentPassContribution = currentAdJobSeenProgress ? Math.min(state.sampling_step, adNow) : 0;
                         currentStepInBatch = accumulatedKnownSteps + adCommittedTotal + currentPassContribution;
                         // Once the bridge reports a real count for this image, trust it over the cruder pass-counting estimate.
                         let adDisplayTotal = adCumulativeCount > 0
-                            ? adCumulativeCount * adEstimate
-                            : adCommittedTotal + (currentAdJobSeenProgress ? adEstimate : 0);
+                            ? adCumulativeSteps
+                            : adCommittedTotal + (currentAdJobSeenProgress ? adNow : 0);
                         displayTotal = accumulatedKnownSteps + adDisplayTotal;
                         displayTotalIsBridgeConfirmed = adCumulativeCount > 0;
                         // Never show more than 100% when the trusted bridge total is below the pass-built numerator.
@@ -2666,14 +3167,52 @@ async function runJob(job, isBatch = false) {
                 const stalledAtHrBoundary = Date.now() - lastMsgChangedAt >= STALL_MS_BEFORE_INDICATOR && currentStepInBatch >= MIN_STEP_BEFORE_STALL_INDICATOR;
                 const likelyTilePhase = !bridge && phaseIndex === 0 && job.payload.enable_hr && job.payload.hr_upscaler && !job.payload.hr_upscaler.startsWith('Latent');
                 let displayMsg = msg;
+                // Stalled while ADetailer runs a pass with its own checkpoint: Forge is loading a checkpoint (the pass's, or the
+                // job's back after it). Forge's progress still shows the last pass here, so the bridge's pass is what counts.
+                const adUnitNow = bridge && !bridge.errors?.length && bridge.adetailer?.active && typeof bridge.adetailer.unit_index === 'number'
+                    ? adArgs.filter(u => u && typeof u === 'object')[bridge.adetailer.unit_index] : null;
+                const ckKey = t => typeof checkpointConfigKey === 'function' ? checkpointConfigKey(t) : String(t || '');
+                const loadingPassModel = !!adUnitNow && !!adUnitNow.ad_use_checkpoint && !!adUnitNow.ad_checkpoint && ckKey(adUnitNow.ad_checkpoint) !== ckKey(job.modelTitle);
                 if (stalledAtHrBoundary && likelyTilePhase) {
                     displayMsg = 'UPSCALING...';
                 } else if (stalledAtHrBoundary) {
                     // In a batch it replaces the step line, as UPSCALING... does, so the label stays two lines.
-                    displayMsg = batchLabel ? 'PROCESSING...' : `${msg} (Processing...)`;
+                    // Full screen (Live Preview): on a line of its own, so the label stays readable (white-space: pre there).
+                    displayMsg = batchLabel ? (loadingPassModel ? 'LOADING MODEL...' : 'PROCESSING...')
+                        : `${msg}${btn.classList.contains('lp-fs-gen') ? '\n' : ' '}(${loadingPassModel ? 'Loading model' : 'Processing'}...)`;
                 }
                 // Nothing done yet (Forge still loading or preparing): SETTLING..., not "Step 0".
-                btn.innerText = currentStepInBatch === 0 && completedBatchesStepsSoFar === 0 ? 'SETTLING...' : batchLabel + displayMsg;
+                const genLabel = currentStepInBatch === 0 && completedBatchesStepsSoFar === 0 ? 'SETTLING...' : batchLabel + displayMsg;
+                // 2nd row: the ADetailer area when there is more than one to follow (not over SETTLING, a batch's 2 rows, or
+                // a stall's (PROCESSING...) / (LOADING MODEL...), which take the row over).
+                let areaRows = null;
+                if (genLabel !== 'SETTLING...' && !batchLabel && !stalledAtHrBoundary && phaseIndex >= knownPhaseTotals.length) {
+                    if (adArea && adArea.img === currentBatchNumber) areaRows = adetailerAreaRow(adArea.order, adArea.box, adArea.counts, adArea.invert, adArea.model);
+                    else if (adLast && adLast.lab && adFoundImage === currentBatchNumber && bridge?.adetailer?.active) {
+                        const n = adetailerProcessedCount(adLast.n, adPassCfgNow);
+                        const merged = adPassCfgNow && adPassCfgNow.ad_mask_merge_invert && adPassCfgNow.ad_mask_merge_invert !== 'None';
+                        if (n > 1 && !merged && typeof adBoxNow === 'number') areaRows = [`${adLast.lab.singular} ${Math.min(adBoxNow + 1, n)}/${n}`];
+                        else if (n > 1 && merged && adPassCfgNow.ad_mask_merge_invert === 'Merge') areaRows = [`${n} ${adLast.lab.plural}`];
+                    }
+                }
+                // A new area shows once its redraw does: its sampling started (the step count restarted) and, with Live
+                // Preview on, a frame came after that.
+                if (areaRows) {
+                    const key = areaRows.join('\u0001');
+                    if (areaShown && areaShown.key === key) areaPend = null;
+                    else {
+                        // Measured from the check before this one, so a redraw that started with this check counts.
+                        if (!areaPend || areaPend.key !== key) areaPend = { key, rows: areaRows, job: areaPrev.job, step: areaPrev.step, from: null };
+                        // Started: a new job, the step count gone back, or nothing sampled yet when it was set up (the first
+                        // area can run in the detection's job, from step 0).
+                        if (areaPend.from === null && (state.job_no !== areaPend.job || (state.sampling_step || 0) < areaPend.step || areaPend.step === 0)) areaPend.from = lpFrames;
+                        if (areaPend.from !== null && (state.sampling_step || 0) >= 1 && (!livePreviewActive || lpFrames > areaPend.from)) { areaShown = { key, rows: areaRows }; areaPend = null; }
+                    }
+                    areaRows = areaShown ? areaShown.rows : null;
+                } else { areaShown = null; areaPend = null; }
+                areaPrev = { job: state.job_no, step: state.sampling_step || 0 };
+                if (!areaRows) btn.innerText = genLabel;
+                else setGenBtnRows(btn, genLabel, areaRows.map(t => `[${t}]`));
                 // The job queue needs the whole-job total, so earlier images' contributions are added back to the per-image display.
                 lastDisplayTotal = completedBatchesStepsSoFar + displayTotal;
 
@@ -2685,7 +3224,9 @@ async function runJob(job, isBatch = false) {
                     maxBatchTotalShown = Math.max(maxBatchTotalShown, batchTotalDisplay);
                     batchTotalDisplay = maxBatchTotalShown;
                     document.getElementById('queueProgressText').innerText = `${actualTotal} / ${batchTotalDisplay} Steps`;
-                    if (window.QueueUI) QueueUI.progress(completedBatchesStepsSoFar + currentStepInBatch, completedBatchesStepsSoFar + displayTotal + (nIterCount - currentBatchNumber) * deterministicPerImage, currentBatchNumber, queueState.ongoing[0]);
+                    // With ADetailer working (after the known phases), the image in the batch it's on (Resolver Bridge's batch_index).
+                    const adOn = adetailerEnabled && phaseIndex >= knownPhaseTotals.length && typeof lastSeenBatchIndex === 'number' ? lastSeenBatchIndex : null;
+                    if (window.QueueUI) QueueUI.progress(completedBatchesStepsSoFar + currentStepInBatch, completedBatchesStepsSoFar + displayTotal + (nIterCount - currentBatchNumber) * deterministicPerImage, currentBatchNumber, queueState.ongoing[0], adOn);
                     updateBatchNotification(`Queue ${queueJobsDone + 1}/${queueJobsDone + queueState.ongoing.length}`, false, `${actualTotal} / ${batchTotalDisplay}${adNote()}`);
                 } else {
                     updateBatchNotification(nIterCount > 1 ? `${notificationLabel(job)} ${currentBatchNumber}/${nIterCount}` : job.splitOf ? `${notificationLabel(job)} ${job.splitOf[0]}/${job.splitOf[1]}` : notificationLabel(job), false, msg + adNote());
@@ -2746,6 +3287,8 @@ async function runJob(job, isBatch = false) {
         BgTimer.clear(progressPollTimeout);
         document.removeEventListener('visibilitychange', progressVisibilityHandler);
         jobFinished = true;
+        adToastFlush();
+        adToastLetGo();
         // On success the last live-preview frame stays on screen until the first real image is shown (addResult()). A failed response clears it at once; finally{} clears it on any other exit.
         if (!res.ok) {
             if (typeof clearLivePreviewImage === 'function') clearLivePreviewImage();
@@ -2753,7 +3296,8 @@ async function runJob(job, isBatch = false) {
             if (res.status === 502 || res.status === 504 || (res.status >= 520 && res.status <= 527)) {
                 throw new Error(`The connection to the server timed out (error ${res.status}), so the image couldn't be collected.`);
             }
-            throw await forgeResponseError(res);
+            const why = await forgeReason(res);
+            throw new Error(`Server Error ${res.status}${why ? `: ${why}` : ''}`);
         }
 
         // Recorded only after a real success.
@@ -2770,10 +3314,6 @@ async function runJob(job, isBatch = false) {
             if (sig.aborted) throw makeAbortError();
             throw connectionLostError("The image was generated, but the connection dropped while downloading it.");
         }
-        if (!Array.isArray(data?.images) || (!data.images.length && !job.skippedIters.size)) {
-            if (sig.aborted || isAborting) throw makeAbortError();
-            throw new Error('Forge returned no images.');
-        }
         if (isBatch) {
             currentBatchProgress += lastDisplayTotal;
             // Carries this job's final ADetailer growth forward for the next job.
@@ -2781,6 +3321,7 @@ async function runJob(job, isBatch = false) {
         }
 
         dlog(`${data.images ? data.images.length : 0} image(s) received`);
+        if ((!data.images || !data.images.length) && !sig.aborted && typeof Toast !== 'undefined') Toast.show({ text: 'Forge sent back no image', duration: 'long' });
         if (data.images) {
             const expectedImages = (job.payload.batch_size || 1) * (job.payload.n_iter || 1);
             // Skipped images (SKIP) are left out; the batch grid is then not made.
@@ -2792,10 +3333,14 @@ async function runJob(job, isBatch = false) {
             // Shown first; the History save (saveImageToDBInBackground(), utils.js) runs behind it.
             const jobBadges = galleryBadgesFor(job, adDetectionsInJob);
             const sourceUrl = job.payload.init_images && job.payload.init_images[0] ? base64ToDataUrl(job.payload.init_images[0]) : null;
+            // This job's queue card, held here: the batch grid arrives after the job ends, when queueThumbJob is the next job.
+            const thumbJob = queueThumbJob;
             const addResult = (finalB64, isGrid) => {
                 const saved = saveImageToDBInBackground(finalB64, null, isGrid ? null : jobBadges, isGrid ? null : job.wcPicks);
-                if (isBatch && queueThumbJob && window.QueueUI) QueueUI.thumb(queueThumbJob, finalB64, saved, isGrid);
+                if (isBatch && thumbJob && window.QueueUI) QueueUI.thumb(thumbJob, finalB64, saved, isGrid);
                 if (sourceUrl && !isGrid && window.ViewerCompare) ViewerCompare.remember(finalB64, sourceUrl);
+                // Its before image kept with it in History (beforestore.js): fetched now, while Resolver Bridge has it.
+                if (!isGrid && window.BeforeStore) BeforeStore.keep(saved, finalB64, sourceUrl);
 
                 const img = document.createElement('img');
                 img.src = finalB64;
@@ -2836,24 +3381,28 @@ async function runJob(job, isBatch = false) {
                     requestAnimationFrame(() => {
                         img.style.display = '';
                         stripCopyLater(img, finalB64, gal);
-                        if (isGrid) return;
+                        if (isGrid) {
+                            if (gridForViewer === gal) { gridForViewer = null; clearTimeout(gridForViewerTimer); openResultInViewer(img); }
+                            return;
+                        }
                         resultRevealsPending--;
                         // Live Preview full screen: with another Queue job to come it stays, showing this result until that
                         // job's frames; otherwise the newest result (a batch's last) opens in the viewer once all are shown.
-                        const lpStays = lpFullscreenReturn && isBatch && queueState.ongoing.length > 1;
+                        const lpStays = lpFullscreenReturn && ((isBatch && queueState.ongoing.length > 1) || (!isAborting && job.splitOf && job.splitOf[0] < job.splitOf[1]));
                         if (lpStays) document.getElementById('lpFsImage').src = finalB64;
                         else if (lpFullscreenReturn) resultCentreGal = gal;
                         if (typeof clearLivePreviewImage === 'function') clearLivePreviewImage(lpStays);
                         if (resultCentreGal === gal && !resultRevealsPending) {
                             resultCentreGal = null;
                             const newest = gal.querySelector('.gen-result:not([data-grid])');
-                            scrollToForTap(newest, 'centre');
-                            if (newest) {
+                            // The batch's grid on its way: it opens when it lands (the newest image if it doesn't within 5s).
+                            const gridComing = newest && job.gridMaxEdge > 0 && !isAborting && (job._gridSink ? !!(job.splitOf && job.splitOf[0] === job.splitOf[1] && job._gridSink.imgs.length >= 2) : expectedImages > 1 && data.images.length === expectedImages);
+                            if (gridComing) {
+                                gridForViewer = gal;
                                 viewerComing = true;
-                                clearTimeout(viewerComingTimer);
-                                viewerComingTimer = setTimeout(() => { viewerComing = false; syncStatusBar(); }, 3000);
-                                newest.click();
-                            } else syncStatusBar();
+                                clearTimeout(gridForViewerTimer);
+                                gridForViewerTimer = setTimeout(() => { if (gridForViewer === gal) { gridForViewer = null; openResultInViewer(newest); } }, 5000);
+                            } else openResultInViewer(newest);
                         }
                     });
                 };
@@ -2867,10 +3416,12 @@ async function runJob(job, isBatch = false) {
             for (const b64 of data.images) {
                 addResult(base64ToDataUrl(b64), false);
             }
+            // Part of a batch made one image per request: its images go to the batch's own grid (finishSplitGrid).
+            if (job._gridSink) { data.images.forEach(b => job._gridSink.imgs.push(base64ToDataUrl(b))); job._gridSink.add = addResult; }
             if (window.DataUsage && data.images.length) DataUsage.addImages('gen', data.images.length, base64ToDataUrl(data.images[0]));
 
             // Show & Download Batch Grids: Forge was asked for no grid, so one is built here from the received images (see batchGridsEnabled(), utils.js), only when exactly the expected number came back. Not awaited, so the job and queue don't wait; added when ready.
-            if (job.gridMaxEdge > 0 && expectedImages > 1 && data.images.length === expectedImages) {
+            if (!job._gridSink && job.gridMaxEdge > 0 && expectedImages > 1 && data.images.length === expectedImages) {
                 const gridSources = data.images.map(base64ToDataUrl);
                 (async () => {
                     try {
@@ -2888,6 +3439,9 @@ async function runJob(job, isBatch = false) {
         dlog('job end');
         // Skipped, with the next image of its set to come: the last frame stays until that image's arrives.
         const frameStays = !sig.aborted && job.splitOf && job.splitOf[0] < job.splitOf[1] && job.skippedIters && job.skippedIters.size > 0;
+        // Live Preview full screen stays open between a batch's images.
+        const moreToCome = !sig.aborted && !isAborting && !!job.splitOf && job.splitOf[0] < job.splitOf[1];
+        const lpBetween = moreToCome && !!lpFullscreenReturn;
         if (skipState && skipState.job === job) { skipState = null; paintSkip(); }
         activeJobs.delete(jobAbort);
         // Also stops any poll still in flight from relabelling the button.
@@ -2895,12 +3449,13 @@ async function runJob(job, isBatch = false) {
         if (progressPollTimeout) BgTimer.clear(progressPollTimeout);
         if (progressVisibilityHandler) document.removeEventListener('visibilitychange', progressVisibilityHandler);
         // No stale in-progress frame outlives the job; a result still decoding clears it when it's shown (addResult()).
-        if (!resultRevealsPending && !frameStays && typeof clearLivePreviewImage === 'function') clearLivePreviewImage();
+        if (!resultRevealsPending && !frameStays && typeof clearLivePreviewImage === 'function') clearLivePreviewImage(lpBetween);
         spinner.style.display = 'none';
         afterLpFullscreen(btn, () => {
             btn.disabled = false;
             // --- NEO HOOK: BUTTON TEXT ---
-            btn.innerText = getGenerateButtonLabel(currentMode);
+            // Another image of the batch to come: its batch line and SETTLING... until it starts.
+            btn.innerText = moreToCome && !isAborting ? `Batch ${job.splitOf[0] + 1}/${job.splitOf[1]}\nSETTLING...` : getGenerateButtonLabel(currentMode);
             runJobButtons.delete(btnId);
             refreshBusyButtons();
         });
@@ -2919,7 +3474,14 @@ let galleryLoadSeq = 0;
 const galleryShownCallbacks = [];
 // History's grid is rebuilt in the background once new images are saved and the app is idle, so it opens up to date.
 let galleryRefreshQueued = false;
+// A tile per image, kept between rebuilds (loadGallery): a batch saving images one by one rebuilt the page each time,
+// making and decoding every thumbnail again (History lagged while a batch ran). Unchanged tiles are moved into the new
+// page as they are; only new or changed ones are made. Holds the page on show only.
+const galleryTiles = new Map();
 function scheduleGalleryRefresh() {
+    // History not on show: nothing to do now (opening it loads it).
+    const gv = document.getElementById('view-gal');
+    if (gv && gv.classList.contains('hidden')) return;
     if (galleryRefreshQueued) return;
     galleryRefreshQueued = true;
     const run = () => { galleryRefreshQueued = false; window.loadGallery(); };
@@ -2962,7 +3524,7 @@ window.loadGallery = function(onShown, fresh = false) {
             imgs = GalleryFavs.filter(imgs);
             if (favOnly && !imgs.length) {
                 if (paginationRow) paginationRow.classList.add('hidden');
-                grid.innerHTML = '<div class="empty-note" style="margin-top:20px;grid-column:1/-1;">Empty</div>';
+                grid.innerHTML = '<div class="empty-note" style="margin-top:20px;grid-column:1/-1;">Empty.</div>';
                 allGalleryImagesData = [];
                 shown();
                 return;
@@ -2973,7 +3535,7 @@ window.loadGallery = function(onShown, fresh = false) {
             if (seq !== galleryLoadSeq) return;
             if (!imgs.length) {
                 if (paginationRow) paginationRow.classList.add('hidden');
-                grid.innerHTML = '<div class="empty-note" style="margin-top:20px;grid-column:1/-1;">No matches</div>';
+                grid.innerHTML = '<div class="empty-note" style="margin-top:20px;grid-column:1/-1;">No matches.</div>';
                 allGalleryImagesData = [];
                 shown();
                 return;
@@ -2987,7 +3549,7 @@ window.loadGallery = function(onShown, fresh = false) {
             const emptyMsg = document.createElement('div');
             emptyMsg.className = 'empty-note';
             emptyMsg.style.cssText = 'margin-top:20px;grid-column:1/-1;';
-            emptyMsg.textContent = 'Empty';
+            emptyMsg.textContent = 'Empty.';
             newContent.appendChild(emptyMsg);
             if (paginationRow) paginationRow.classList.add('hidden');
             grid.innerHTML = "";
@@ -3016,7 +3578,26 @@ window.loadGallery = function(onShown, fresh = false) {
         // Favourites are one group, without date sections.
         const dateSections = window.GalleryDates && !favOnly ? GalleryDates.sections(pageItems) : null;
 
+        const badgesOffKey = [...galleryBadgesOff()].sort().join(',');
+        const keep = new Set(), placeholders = [];
         pageItems.forEach((item, index) => {
+            // The same image, thumbnail and badges as on the page before: its tile as it is (selection and star brought
+            // up to date).
+            const tileKey = [item.thumbnail ? item.thumbnail.length + ':' + item.thumbnail.slice(-48) : String((item.data || '').length), item.fmt || item.jpg, (item.badges || []).join(','), item.upscale ? 'UP' : '', item.video ? 'V' : '', badgesOffKey].join('|');
+            const old = galleryTiles.get(item.id);
+            keep.add(item.id);
+            if (old && old.key === tileKey) {
+                const c = old.el, sel = isSelectionMode && selectedImageIds.has(item.id);
+                c.classList.toggle('gal-selected', sel);
+                const tk = c.querySelector('.gal-tick'); if (tk) tk.classList.toggle('hidden', !sel);
+                if (window.GalleryFavs) { const st = c.querySelector('.gal-fav'); if (st) st.replaceWith(GalleryFavs.star(item.id)); }
+                if (dateSections) dateSections.before(item, newContent);
+                // It stays on the page on show until the swap (a placeholder holds its place here).
+                const ph = document.createComment('tile');
+                ph._tile = c; placeholders.push(ph);
+                newContent.appendChild(ph);
+                return;
+            }
             const container = document.createElement('div');
             container.style.position = 'relative';
             const img = document.createElement('img');
@@ -3037,9 +3618,10 @@ window.loadGallery = function(onShown, fresh = false) {
             img.loading = 'eager';
             img.decoding = 'sync';
             thumbs.push(img);
+            // Its place on the page when tapped (a kept tile moves when new images come in).
             img.onclick = () => {
                 if (isSelectionMode) toggleSelectionForId(item.id, container);
-                else window.openFullscreenFromGallery(index);
+                else { const at = [...(container.parentNode || grid).querySelectorAll(':scope > [data-id]')].indexOf(container); window.openFullscreenFromGallery(at < 0 ? index : at); }
             };
             // Long press: selection mode with this image selected; sliding on selects a run (galleryDragSelect).
             attachLongPress(img, () => {
@@ -3080,9 +3662,12 @@ window.loadGallery = function(onShown, fresh = false) {
                 container.classList.add('gal-selected');
             }
             container.dataset.id = item.id;
+            galleryTiles.set(item.id, { el: container, key: tileKey });
             if (dateSections) dateSections.before(item, newContent);
             newContent.appendChild(container);
         });
+        // Tiles kept for this page only.
+        [...galleryTiles.keys()].forEach(id => { if (!keep.has(id)) galleryTiles.delete(id); });
 
         const ready = i => new Promise(r => { if (i.complete && i.naturalWidth) r(); else { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); } })
             .then(() => (i.decode ? i.decode() : null)).catch(() => {});
@@ -3091,6 +3676,7 @@ window.loadGallery = function(onShown, fresh = false) {
             new Promise(r => setTimeout(r, 3000))
         ]);
         if (seq !== galleryLoadSeq) return;
+        placeholders.forEach(ph => ph.replaceWith(ph._tile));
         // Atomic swap of the grid.
         grid.innerHTML = "";
         grid.appendChild(newContent);
@@ -3127,7 +3713,7 @@ window.changeGalleryPage = function(dir) {
 
 // Page controls floating above the dock while the ones under the grid are off screen.
 (function () {
-    let float = null, queued = false;
+    let float = null, queued = false, dockEl = null;
     const arrow = d => `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="currentColor"/></svg>`;
     function build() {
         float = document.createElement('div');
@@ -3140,19 +3726,24 @@ window.changeGalleryPage = function(dir) {
     }
     function paint() {
         queued = false;
-        const view = document.getElementById('view-gal'), rows = document.getElementById('galleryPaginationRow'), dock = document.querySelector('.glass-dock');
+        if (!dockEl || !dockEl.isConnected) dockEl = document.querySelector('.glass-dock');
+        const view = document.getElementById('view-gal'), rows = document.getElementById('galleryPaginationRow'), dock = dockEl;
         if (!view || !rows || !dock) return;
         if (!float) build();
         const d = dock.getBoundingClientRect(), r = rows.getBoundingClientRect();
         const show = !!view.getClientRects().length && !rows.classList.contains('hidden')
             && (r.top > d.top - 4 || r.bottom < 0);
-        float.classList.toggle('hidden', !show);
+        // Written only when it changes: a write each frame made every scroll frame lay the page out again.
+        if (float.classList.contains('hidden') === show) float.classList.toggle('hidden', !show);
         if (!show) return;
-        float.style.bottom = `${Math.round(window.innerHeight - d.top + 10)}px`;
-        float.querySelector('.gal-float-num').textContent = document.getElementById('pageIndicator')?.textContent || '';
+        const bottom = `${Math.round(window.innerHeight - d.top + 10)}px`, num = document.getElementById('pageIndicator')?.textContent || '';
+        if (float.style.bottom !== bottom) float.style.bottom = bottom;
+        const nb = float.querySelector('.gal-float-num');
+        if (nb.textContent !== num) nb.textContent = num;
         const [p, b] = [document.getElementById('prevPageBtn'), document.getElementById('nextPageBtn')];
-        float.querySelector('[data-d="-1"]').disabled = !!(p && p.disabled);
-        float.querySelector('[data-d="1"]').disabled = !!(b && b.disabled);
+        const [fp, fb] = [float.querySelector('[data-d="-1"]'), float.querySelector('[data-d="1"]')];
+        if (fp.disabled !== !!(p && p.disabled)) fp.disabled = !!(p && p.disabled);
+        if (fb.disabled !== !!(b && b.disabled)) fb.disabled = !!(b && b.disabled);
     }
     const queue = () => { if (!queued) { queued = true; requestAnimationFrame(paint); } };
     window.addEventListener('scroll', queue, { passive: true });
@@ -3168,12 +3759,18 @@ window.changeGalleryPage = function(dir) {
 // Gallery badges turned off (Config > Interface > Gallery badges): PNG at first; all, if the old switch was off.
 const GALLERY_BADGES = [['AD', 'ADetailer found something'], ['CN', 'ControlNet'], ['FC', 'Forge Couple'], ['HR', 'Hi-Res Fix'], ['IMG', 'img2img'],
     ['INP', 'Inpaint'], ['JPG', 'JPEG image'], ['PNG', 'PNG image'], ['UP', 'Upscaled'], ['WEBP', 'WEBP image']];
+let badgesOffSeen = null;
 function galleryBadgesOff() {
+    const a = localStorage.getItem('bojroGalleryBadgeOff'), b = localStorage.getItem('bojroGalleryBadgesOff');
+    if (badgesOffSeen && badgesOffSeen.a === a && badgesOffSeen.b === b) return new Set(badgesOffSeen.set);
+    let set = null;
     try {
-        const v = JSON.parse(localStorage.getItem('bojroGalleryBadgeOff'));
-        if (Array.isArray(v)) return new Set(v);
+        const v = JSON.parse(a);
+        if (Array.isArray(v)) set = new Set(v);
     } catch (e) {}
-    return new Set(localStorage.getItem('bojroGalleryBadgesOff') === 'true' ? GALLERY_BADGES.map(b => b[0]) : ['PNG']);
+    if (!set) set = new Set(b === 'true' ? GALLERY_BADGES.map(x => x[0]) : ['PNG']);
+    badgesOffSeen = { a, b, set };
+    return new Set(set);
 }
 window.openGalleryBadges = function() {
     document.getElementById('galleryBadgesModal')?.remove();
@@ -3297,7 +3894,7 @@ window.toggleSelectionForId = function(id, container) {
         tick.classList.remove('hidden');
         container.classList.add('gal-selected');
     }
-    // Select-all and a drag paint once when they're done (item 34); the SAVED marks don't change with the selection.
+    // Select-all and a drag paint once when they're done; the SAVED marks don't change with the selection.
     if (gallerySelBatch) return;
     updateDeleteBtn();
     updateGallerySelectAll(false);
@@ -3497,7 +4094,8 @@ window.downloadSelectedImages = async function() {
 };
 
 // Config > History & Results > Delete originals on the PC (bridge 1.6.0): the images Forge saved with the same
-// generation info, recycled when they're deleted here (the viewer's trash, selection's DELETE).
+// generation info, recycled when they're deleted here (the viewer's trash, selection's DELETE), or deleted for good
+// with Config > Interface > Delete permanently.
 const originalsOn = () => localStorage.getItem('bojroDelOriginals') === 'true';
 // Each image's generation info (and seed), read before it leaves History.
 async function originalsOf(ids) {
@@ -3518,7 +4116,9 @@ async function originalsOf(ids) {
 }
 function deleteOriginals(items) {
     if (!items || !items.length) return;
-    ForgeSys.call('outputs/delete', { items }, 60000)
+    // Delete permanently (Config > Interface) also covers these, when the PC allows permanent deletion (bridge 1.8).
+    const permanent = localStorage.getItem('bojroCivDelPerm') === 'true' && !!window.ForgeAuth?.allowed('permanentDelete');
+    ForgeSys.call('outputs/delete', { items, permanent }, 60000)
         .then(r => { if (typeof dlog === 'function') dlog(`originals on the PC deleted: ${(r && r.deleted) || 0} of ${items.length}${r && r.files && r.files.length ? ` (${r.files.join(', ')})` : ''}`); })
         .catch(e => { if (typeof Toast !== 'undefined') Toast.show({ text: `Couldn't delete the original on the PC: ${e.message || e}`, duration: 'long' }); });
 }
@@ -3570,7 +4170,7 @@ window.deleteSelectedImages = async function() {
     };
 }
 
-// The selected images through the share sheet at once (item 58): each is put in the share folder in turn (native,
+// The selected images through the share sheet at once: each is put in the share folder in turn (native,
 // ResolverDevicePlugin.shareStage), then one sheet for them all.
 window.shareSelectedImages = async function() {
     const ids = [...selectedImageIds];
@@ -3686,7 +4286,7 @@ async function sendImageToUpscaler(src, badges = null) {
     // As PROCEED: any ControlNet image belonged to the previous source image.
     if (typeof clearControlNetImage === 'function') {
         ['inp', 'img2img'].forEach(mode => {
-            for (let u = 0; u <= 2; u++) clearControlNetImage(mode, u);
+            for (let u = 0; u < (window.CN_MAX || 3); u++) clearControlNetImage(mode, u);
         });
     }
     document.getElementById('img-input-container').classList.add('hidden');
@@ -3724,7 +4324,7 @@ function renderUpscalePreview() {
     const previewImg = document.getElementById('upscalePreviewImg');
     if (!previewImg) return;
     // Direct property assignment so listeners don't stack. naturalWidth/Height aren't reliable until load.
-    previewImg.onload = updateUpscaleResolutionHint;
+    previewImg.onload = () => { upscaleKeepFrom('w'); updateUpscaleResolutionHint(); };
     if (sourceImageB64 && previewImg.src !== sourceImageB64) previewImg.src = sourceImageB64;
 }
 
@@ -3754,6 +4354,28 @@ window.updateUpscaleResolutionHint = function() {
     el.textContent = `${inW} × ${inH} → ${outW} × ${outH}`;
 }
 
+// TO SIZE > Keep Aspect Ratio: the field typed in ('w' or 'h') sets the other from the image's own ratio.
+window.upscaleKeepFrom = function(which) {
+    if (!document.getElementById('upscale_keep_ratio')?.checked) return;
+    const img = document.getElementById('upscalePreviewImg'), inW = img?.naturalWidth || 0, inH = img?.naturalHeight || 0;
+    if (!inW || !inH) return;
+    const wEl = document.getElementById('upscale_width'), hEl = document.getElementById('upscale_height');
+    if (which === 'h') { const h = parseInt(hEl.value); if (h > 0) wEl.value = Math.max(8, Math.round(h * inW / inH)); }
+    else { const w = parseInt(wEl.value); if (w > 0) hEl.value = Math.max(8, Math.round(w * inH / inW)); }
+};
+// Keep Aspect Ratio on: Crop to Fit greyed out (the size always matches the image, so nothing is cropped).
+window.setUpscaleKeepRatio = function(on, quiet) {
+    const sw = document.getElementById('upscale_keep_ratio');
+    if (sw) sw.checked = !!on;
+    if (!quiet) { try { localStorage.setItem('bojroUpscaleKeepRatio', on ? 'true' : 'false'); } catch (e) {} }
+    const row = document.getElementById('upscaleCropRow'), crop = document.getElementById('upscale_crop');
+    if (row) row.classList.toggle('is-disabled', !!on);
+    if (crop) crop.disabled = !!on;
+    document.getElementById('upscaleKeepHint')?.classList.toggle('hidden', !on);
+    if (on) upscaleKeepFrom('w');
+    updateUpscaleResolutionHint();
+};
+
 // Toggles the two Extras resize modes: 0 = scale by factor, 1 = exact width and height.
 window.setUpscaleResizeMode = function(mode) {
     const isFactor = mode === 'factor';
@@ -3775,7 +4397,7 @@ window.runUpscaleJob = async function() {
     // Freeze the source, options and metadata together before any await.
     const source = sourceImageB64;
     const chunks = inpSourceTextChunks;
-    const copyMetadata = document.getElementById('upscale_copy_metadata')?.checked;
+    const copyMetadata = !!document.getElementById('upscale_copy_metadata')?.checked;
     const isFactorMode = document.getElementById('upscale_resize_mode').value === '0';
     const upscaler1 = document.getElementById('upscale_upscaler_1').value;
     const upscaler2 = document.getElementById('upscale_upscaler_2').value;
@@ -3923,7 +4545,8 @@ window.runUpscaleJob = async function() {
             if (res.status === 502 || res.status === 504 || (res.status >= 520 && res.status <= 527)) {
                 throw new Error(`The connection to the server timed out (error ${res.status}), so the image couldn't be collected.`);
             }
-            throw await forgeResponseError(res);
+            const why = await forgeReason(res);
+            throw new Error(`Server Error ${res.status}${why ? `: ${why}` : ''}`);
         }
         try {
             data = await res.json();
@@ -3948,7 +4571,8 @@ window.runUpscaleJob = async function() {
         // Shown first, saved behind it - see saveImageToDBInBackground(), utils.js.
         const upscaleInfo = { scale: upscaleScaleTag, seed: upscaleSourceSeed };
         const saved = saveImageToDBInBackground(finalB64, upscaleInfo, jobBadges);
-        if (window.ViewerCompare) ViewerCompare.remember(finalB64, base64ToDataUrl(payload.image));
+        if (window.ViewerCompare?.enabled()) ViewerCompare.remember(finalB64, base64ToDataUrl(payload.image));
+        if (window.BeforeStore?.on()) BeforeStore.keep(saved, finalB64, base64ToDataUrl(payload.image));
 
         const img = document.createElement('img');
         img.className = 'gen-result';
@@ -4642,9 +5266,9 @@ window.removeFromGenResultsById = function(id) {
     });
 }
 
-// The viewer's trash (item 57): a first tap shows "Tap again to delete" and rings the trash; a second within 1.5s
+// The viewer's trash: a first tap shows "Tap again to delete" and rings the trash; a second within 1.5s
 // deletes. One toast stays up through a run of deletes and goes 1.5s after the last tap. Favourites can't be deleted
-// here (item 48: the trash is greyed, GalleryFavs.paintViewer()).
+// here).
 const FS_DEL_TEXT = 'Tap again to delete';
 let fsDelArmed = false, fsDelTimer = 0;
 function fsDelDisarm(dismiss) {
@@ -4727,16 +5351,22 @@ window.downloadCurrent = async function() {
 
 // Closing returns to the page the viewed image belongs to (only when opened from the paginated grid).
 window.closeFsModal = () => {
-    document.getElementById('fullScreenModal').classList.add('hidden');
+    const modal = document.getElementById('fullScreenModal');
     if (fullscreenOpenedFromGalleryGrid && currentGalleryImages && currentGalleryImages.length > 0) {
         // Videos occupy grid cells but have their own player outside the photo swipe list.
         const gridIndex = allGalleryImagesData.findIndex(item => item.id === currentGalleryImages[currentGalleryIndex]?.id);
         const newPage = Math.floor((gridIndex < 0 ? currentGalleryIndex : gridIndex) / galleryPerPage()) + 1;
-        if (newPage !== galleryPage) {
+        if (newPage !== galleryPage && typeof loadGallery === 'function') {
+            // The new page is put in the grid first, then the viewer goes.
             galleryPage = newPage;
-            if (typeof loadGallery === 'function') loadGallery();
+            let done = false;
+            const hide = () => { if (done) return; done = true; modal.classList.add('hidden'); };
+            setTimeout(hide, 1500);
+            loadGallery(hide);
+            return;
         }
     }
+    modal.classList.add('hidden');
 };
 
 window.analyzeCurrentFs = async () => {
@@ -4744,7 +5374,9 @@ window.analyzeCurrentFs = async () => {
     const src = document.getElementById('fsImage').src;
     // The viewer stays up until the image has loaded into the Analyzer preview, then the tab is switched and the viewer closed together.
     try {
-        const blob = await fetchImageBlob(src);
+        const blob = await fetch(src).then(res => res.blob());
+        // Its wildcard picks (History), for Analyze to color what they gave.
+        try { window.anaPicksNext = window.WcReroll && WcReroll.picksOfViewed ? await WcReroll.picksOfViewed() : null; } catch (e) { window.anaPicksNext = null; }
         await processImageForAnalysis(blob);
     } catch (e) {
         console.error('Analyze from viewer failed:', e);
@@ -4757,9 +5389,9 @@ window.analyzeCurrentFs = async () => {
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }));
 }
 
-// The viewer and Analyzer offer ControlNet when it is enabled for at least one model family.
+// ControlNet counts as on when it's shown for any model (Show ControlNet > MANAGE, showfor.js). The viewer's send-to-ControlNet button and the Analyzer's Send-to-ControlNet button and sticky-bar panel (analyzer.js) all use this one rule.
 function isControlNetEnabledAnywhere() {
-    return ShowFor.any('controlnet');
+    return !!(window.ShowFor && ShowFor.any('controlnet'));
 }
 
 window.updateFsControlNetButtons = function() {
@@ -4791,11 +5423,11 @@ window.sendCurrentFsImageToControlNet = async function() {
 function sendImageToControlNet(src, fromFullscreen) {
     const mode = resolveControlNetModePrefix();
     if (!controlNetImages[mode]) return;
-    if (!ShowFor.on('controlnet', mode)) {
+    if (window.ShowFor && !ShowFor.on('controlnet', ShowFor.modelOf(mode))) {
         Toast.show({ text: 'ControlNet is hidden for this model. Enable it in Config › Extensions.' });
         return;
     }
-    for (let unit = 0; unit <= 2; unit++) {
+    for (let unit = 0; unit < (window.cnUnitCount ? cnUnitCount() : 3); unit++) {
         if (!controlNetImages[mode][unit]) {
             applyControlNetImage(mode, unit, src);
             if (Toast) Toast.show({ text: `Sent to CONTROLNET ${unit + 1}` });
@@ -4883,6 +5515,9 @@ async function processImageForAnalysis(blob, onShown) {
     let shownDone = false;
     const shown = () => { if (!shownDone && onShown) { shownDone = true; onShown(); } };
     const myLoadToken = ++anaLoadToken;
+    // The picks of the image being analyzed (from the viewer only; none otherwise).
+    window.anaPicks = window.anaPicksNext || null;
+    window.anaPicksNext = null;
     // Shown immediately: these pieces stay hidden until an image is picked.
     const postUpload = document.getElementById('anaPostUploadSection');
     if (postUpload) postUpload.classList.remove('hidden');
@@ -5014,7 +5649,9 @@ const USE_IN_MODE_ORDER = [
 ];
 function getUseInModes() {
     const saved = localStorage.getItem('bojro_model_visibility');
-    const visibility = saved ? JSON.parse(saved) : { xl: true, flux: true, qwen: true, anima: true, krea: true };
+    let visibility = null;
+    try { visibility = saved ? JSON.parse(saved) : null; } catch (e) {}
+    if (!visibility || typeof visibility !== 'object') visibility = { xl: true, flux: true, qwen: true, anima: true, krea: true };
     return USE_IN_MODE_ORDER.filter(m => visibility[m.key] !== false);
 }
 
@@ -5088,13 +5725,17 @@ function applyAnalyzedGenParams(mode) {
         if (!checkpoint) skipped.push('checkpoint "' + (model || modelHash) + '"');
         else if (select.value !== checkpoint.value) {
             const wasQuiet = checkpointSelectionQuiet;
+            // The image's checkpoint first (its modules and defaults), so the image's own settings below win; no LoRA overrides.
             checkpointSelectionQuiet = true;
+            checkpointSkipLoraOverrides = true;
             try {
                 select.value = checkpoint.value;
                 select.dispatchEvent(new Event('change', { bubbles: true }));
             } finally {
                 checkpointSelectionQuiet = wasQuiet;
+                checkpointSkipLoraOverrides = false;
             }
+            if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(select.id);
         }
     }
     const setIfPresent = (field, value) => {
@@ -5118,6 +5759,8 @@ function applyAnalyzedGenParams(mode) {
     setIfPresent('seed', currentAnalyzedPrompts.seed);
     setIfOptionExists('sampler', currentAnalyzedPrompts.sampler, 'sampler');
     setIfOptionExists('scheduler', currentAnalyzedPrompts.scheduler, 'scheduler');
+    // Variation seed and the Refiner (More Settings, opened when set; a Refiner turns Hi-Res Fix off).
+    if (window.MoreSettings && MoreSettings.fromAnalyzed) MoreSettings.fromAnalyzed(mode, currentAnalyzedPrompts, skipped);
     // Programmatic assignment fires no oninput, so refresh the negative prompt's dimming explicitly.
     if (typeof updateNegPromptDimming === 'function') updateNegPromptDimming(mode);
     if (typeof updateResSwitchHighlight === 'function') updateResSwitchHighlight(mode);
@@ -5134,6 +5777,7 @@ function analyzerUseInToast(label, skipped) {
 
 window.copyToSdxl = function() {
     if (!currentAnalyzedPrompts) return;
+    if (window.LoraManager && LoraManager.forgetInsertions) LoraManager.forgetInsertions('xl');
     document.getElementById('xl_prompt').value = window.ForgeCouple ? ForgeCouple.fromAnalyzed('xl', currentAnalyzedPrompts) : currentAnalyzedPrompts.pos;
     document.getElementById('xl_neg').value = currentAnalyzedPrompts.neg;
     if (typeof savePrompt === 'function') savePrompt('xl');
@@ -5146,6 +5790,7 @@ window.copyToSdxl = function() {
 
 window.copyToFlux = function() {
     if (!currentAnalyzedPrompts) return;
+    if (window.LoraManager && LoraManager.forgetInsertions) LoraManager.forgetInsertions('flux');
     document.getElementById('flux_prompt').value = currentAnalyzedPrompts.pos;
     if (typeof savePrompt === 'function') savePrompt('flux');
     const skippedParams = applyAnalyzedGenParams('flux');
@@ -5156,6 +5801,7 @@ window.copyToFlux = function() {
 
 window.copyToQwen = function() {
     if (!currentAnalyzedPrompts) return;
+    if (window.LoraManager && LoraManager.forgetInsertions) LoraManager.forgetInsertions('qwen');
     document.getElementById('qwen_prompt').value = currentAnalyzedPrompts.pos;
     document.getElementById('qwen_neg').value = currentAnalyzedPrompts.neg || "bad quality, blur, watermark";
     if (typeof savePrompt === 'function') savePrompt('qwen');
@@ -5168,6 +5814,7 @@ window.copyToQwen = function() {
 
 window.copyToAnima = function() {
     if (!currentAnalyzedPrompts) return;
+    if (window.LoraManager && LoraManager.forgetInsertions) LoraManager.forgetInsertions('anima');
     document.getElementById('anima_prompt').value = window.ForgeCouple ? ForgeCouple.fromAnalyzed('anima', currentAnalyzedPrompts) : currentAnalyzedPrompts.pos;
     document.getElementById('anima_neg').value = currentAnalyzedPrompts.neg || "bad quality, blur, watermark";
     if (typeof savePrompt === 'function') savePrompt('anima');
@@ -5180,6 +5827,7 @@ window.copyToAnima = function() {
 
 window.copyToKrea = function() {
     if (!currentAnalyzedPrompts) return;
+    if (window.LoraManager && LoraManager.forgetInsertions) LoraManager.forgetInsertions('krea');
     document.getElementById('krea_prompt').value = currentAnalyzedPrompts.pos;
     document.getElementById('krea_neg').value = currentAnalyzedPrompts.neg || "bad quality, blur, watermark";
     if (typeof savePrompt === 'function') savePrompt('krea');
@@ -5205,7 +5853,8 @@ window.copyToKrea = function() {
         if (forgeRun || !b || b.disabled || b.classList.contains('gen-pending')) return;
         b.classList.add('gen-pending');
         b.dataset.pendingLabel = b.textContent;
-        b.dataset.pendingText = b.id === 'genBtn' && window.Scene && Scene.wouldSet() ? 'SETTING SCENE...' : 'SETTLING...';
+        // SETTING SCENE... is shown by scene.js once the model is really asked (not for colours the app picks).
+        b.dataset.pendingText = 'SETTLING...';
         b.textContent = b.dataset.pendingText;
     }, true);
     ['generate', 'runUpscaleJob', 'processQueue'].forEach(name => {
@@ -5242,3 +5891,18 @@ function rememberSafeTop() {
 window.addEventListener('resize', rememberSafeTop);
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', rememberSafeTop);
 else rememberSafeTop();
+
+// Browser pictures in full screen (fs-civ): a loading circle while the shown picture hasn't arrived.
+(function () {
+    const modal = document.getElementById('fullScreenModal'), img = document.getElementById('fsImage'), spin = document.getElementById('fsLoading');
+    if (!modal || !img || !spin) return;
+    const paint = () => {
+        const want = img.getAttribute('src');
+        const wait = modal.classList.contains('fs-civ') && !modal.classList.contains('hidden') && !!want && !(img.complete && img.naturalWidth);
+        spin.classList.toggle('hidden', !wait);
+    };
+    img.addEventListener('load', paint);
+    img.addEventListener('error', () => spin.classList.add('hidden'));
+    new MutationObserver(paint).observe(img, { attributes: true, attributeFilter: ['src', 'class'] });
+    new MutationObserver(paint).observe(modal, { attributes: true, attributeFilter: ['class'] });
+})();

@@ -28,12 +28,11 @@ window.normalizeBatchField = function(el) {
 }
 
 // Tapping into a seed box showing -1 (random) empties it, so a seed can be pasted straight in; left empty it goes back
-// to -1 (normalizeSeedField()).
+// to -1 (normalizeSeedField()). A batch size / count box showing 1 the same: left empty it's 1 (numberboxes.js).
 document.addEventListener('focusin', e => {
     const el = e.target;
-    if (!el?.matches || el.readOnly) return;
-    if (el.matches('input[onblur*="normalizeSeedField"]') && el.value.trim() === '-1') el.value = '';
-    if (el.matches('input[onblur*="normalizeBatchField"]') && el.value.trim() === '1') el.value = '';
+    if (el && el.matches && el.matches('input[onblur*="normalizeSeedField"]') && el.value.trim() === '-1') el.value = '';
+    else if (el && el.matches && el.matches('input[onblur*="normalizeBatchField"]') && !el.readOnly && el.value.trim() === '1') el.value = '';
 }, true);
 // As normalizeBatchField, for seed fields: an empty value means -1 (random). Uses parseSeedValue since 0 is a valid seed.
 window.normalizeSeedField = function(el) {
@@ -61,7 +60,12 @@ window.updateNegPromptDimming = function(mode) {
 window.toggleTheme = function() {
     const light = document.documentElement.getAttribute('data-theme') !== 'light';
     localStorage.setItem('bojroTheme', light ? 'light' : 'dark');
+    // Every colour changes at once: without transitions for the switch, no half-changed frames (cards before the page)
+    // and no hundreds of colour animations to run.
+    const root = document.documentElement;
+    root.classList.add('theme-switching');
     loadSavedTheme();
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')));
 };
 
 window.loadSavedTheme = function() {
@@ -195,12 +199,11 @@ function updateInpFluxModuleVisibility(mode) {
     fluxRow.classList.toggle('hidden', !isFlux);
     teCol.classList.toggle('hidden', isFlux);
 
-    window.ShowFor?.paintMode(mode);
+    // Inpaint/img2img can have any checkpoint: their ControlNet / ADetailer shown as Config says for its type (showfor.js).
+    if (window.ShowFor) ShowFor.paintMode(mode);
 }
 
 window.saveSelection = function(key) {
-    const model = document.getElementById(`${key}_modelSelect`);
-    if (model && window.LoraManager) window.LoraManager.checkpointSelectionChanged(key, model.value);
     if (key === 'xl') {
         localStorage.setItem('bojroModel_xl', document.getElementById('xl_modelSelect').value);
         if (typeof applyCheckpointSelection === 'function') applyCheckpointSelection('xl', document.getElementById('xl_modelSelect').value);
@@ -305,8 +308,43 @@ function tagGroups(pieces) {
     }
     return { inGroup, keys };
 }
+// A loose tag that is also an option (or part of one) of a {a|b} choice: the loose one goes; its weight or brackets go
+// onto the choice's option. Returns the count.
+function dropChoiceDuplicates(el) {
+    const v = el.value, CH = /(^|[^\\$])\{([^{}\n]*\|[^{}\n]*)\}/g, spans = [], opt = new Map();
+    for (const m of v.matchAll(CH)) {
+        const s = m.index + m[1].length, body = m[2];
+        spans.push({ s, e: s + body.length + 2, opts: body.split('|').map(o => o.split(',')) });
+        spans[spans.length - 1].opts.forEach((parts, oi) => parts.forEach((t, pi) => { const k = t.trim() && !/__/.test(t) ? bareTag(t.trim()) : ''; if (k && !opt.has(k)) opt.set(k, [spans.length - 1, oi, pi]); }));
+    }
+    if (!opt.size) return 0;
+    const weighted = t => /^[([]/.test(t) && /[)\]]$/.test(t);
+    let n = 0, out = '', at = 0;
+    const loose = seg => {
+        const pieces = seg.split(/(\s*[,\n][\s,]*)/), kept = [];
+        for (let i = 0; i < pieces.length; i += 2) {
+            const tag = pieces[i].trim(), k = tag && !/[{}|]/.test(tag) && !/__/.test(tag) ? bareTag(tag) : '';
+            const hit = k && opt.get(k);
+            if (hit) {
+                n++;
+                const [si, oi, pi] = hit, part = spans[si].opts[oi][pi];
+                if (weighted(tag) && !weighted(part.trim())) spans[si].opts[oi][pi] = part.replace(part.trim(), tag);
+                if (kept.length) kept[kept.length - 1].sep = mergeTagSeparators(kept[kept.length - 1].sep, pieces[i + 1] || '');
+                continue;
+            }
+            kept.push({ tag: pieces[i], sep: pieces[i + 1] || '' });
+        }
+        return kept.map(x => x.tag + x.sep).join('');
+    };
+    spans.forEach(sp => { out += loose(v.slice(at, sp.s)) + '{' + sp.opts.map(o => o.join(',')).join('|') + '}'; at = sp.e; });
+    out += loose(v.slice(at));
+    if (n) el.value = out.replace(/^[\s,]+/, '').replace(/[\s,]+$/, '') + (/,\s*$/.test(v) ? ', ' : '');
+    return n;
+}
 function removeDuplicateTagsFrom(el) {
     if (!el || !el.value) return 0;
+    const fromChoices = dropChoiceDuplicates(el);
+    if (fromChoices) return fromChoices + removeDuplicateTagsFrom(el);
     const pieces = el.value.split(/(\s*[,\n][\s,]*)/);
     const groups = tagGroups(pieces);
     const seen = new Map(); // normalised tag -> its kept item
@@ -352,6 +390,20 @@ window.formatInsertedTags = function(text, mode) {
 
 // Pony's own tags keep their underscores (score_9, source_anime, rating_safe), as do one-letter faces (o_o).
 const KEEP_UNDERSCORE = /^(score|source|rating)_|^\p{L}_\p{L}$/iu;
+// Artist tags need their underscores: words with one in Artstyle LoRAs' trigger words (and their variants') keep them;
+// formatKeepUnderscores keeps every one (an Artstyle LoRA's own boxes, below).
+let formatKeepUnderscores = false;
+function artUnderscoreWords() {
+    const out = new Set(), cfgs = typeof loraConfigs !== 'undefined' ? loraConfigs : {};
+    const take = t => String(t || '').toLowerCase().replace(/[\p{L}\p{N}_]*_[\p{L}\p{N}_]*/gu, w => { out.add(w); return w; });
+    Object.keys(cfgs).forEach(k => {
+        const c = cfgs[k];
+        if (!c || c.type !== 'artstyle') return;
+        take(c.trigger);
+        if (window.LoraVariants && LoraVariants.list) try { LoraVariants.list(k).forEach(v => take(v.trigger)); } catch (e) {}
+    });
+    return out;
+}
 // Embedding names, whose underscores stay too (saved by fetchEmbeddingNames(), network.js).
 let promptEmbeddingNames = new Set();
 try { promptEmbeddingNames = new Set(JSON.parse(localStorage.getItem('bojroEmbeddingNames') || '[]')); } catch (e) {}
@@ -383,12 +435,48 @@ function tightenBracketColons(line) {
 const EMOTICON_TAG = /(^|,)([ \t]*)(>?[:;=8][-'^o]?(?:\\[)(\]\[]|[)(\]\[DdPpOo3|\/<>*$@])|[^\s,_]_[^\s,_])(?=[ \t]*(?:,|\n|$))/gm;
 // Its brackets escaped, so Forge reads them as text (not emphasis); ones already escaped left alone.
 const escapeEmoticon = e => e.replace(/(^|[^\\])([()\[\]])/g, '$1\\$2');
+// random:: / order:: tokens (randomtokens.js) and LoRA tags, before the rules below:
+// - unfinished "random::", "order::", "style::", "random::group::" go (they were left as the words random / order);
+// - a comma before random:: / order:: after a word ("1girl random::character" -> "1girl, random::character");
+// - one for something random:: / order:: can't pick goes: a LoRA type, style, ratio / landscape / portrait, saac
+//   (random only), or group::Name for a group or variants LoRA there is (any model; kept while the LoRA list isn't read).
+function tidyPromptTokens(t, tagStyle) {
+    const RT = window.RandomTokens, LM = window.LoraManager;
+    const okKey = (how, k) => !RT || (RT.TYPES || []).includes(k) || k === 'style' || (RT.RATIO || []).includes(k) || (k === 'saac' && how === 'random');
+    let groups = null;
+    const okGroup = name => {
+        if (!RT || !RT.groupNames || !RT.groupKey || !LM || !(LM.allLoras || []).length) return true;
+        if (!groups) {
+            groups = new Set();
+            // Every group made (with LoRAs for a model or not), and LoRAs with variants (groupNames(), per model).
+            try { (window.LoraGroups && LoraGroups.list ? LoraGroups.list() : []).forEach(g => groups.add(RT.groupKey(g.title))); } catch (e) {}
+            ['xl', 'anima', 'flux', 'qwen', 'krea'].forEach(m => { try { RT.groupNames(m).forEach(g => groups.add(RT.groupKey(g.name))); } catch (e) {} });
+        }
+        return groups.has(RT.groupKey(name));
+    };
+    return String(t)
+        .replace(/(^|[^\p{L}\p{N}_:])(?:random|order|style)::(?:group::)?[ \t]*(?=[,\n]|$)/giu, '$1')
+        .replace(/([^\s,(\[{|])[ \t]+(?=(?:random|order)::)/giu, '$1, ')
+        .replace(/(^|[^\p{L}\p{N}_:])(random|order)::(group::)?([^,\n<>]*)/giu, (m, pre, how, grp, rest) => {
+            const h = how.toLowerCase();
+            if (grp) return okGroup(rest.trim().replace(/[ \t]*:+$/, '')) ? m : pre;
+            const k = (/^[ \t]*([a-z]+)/i.exec(rest) || [])[1];
+            return k && okKey(h, k.toLowerCase()) ? m : pre;
+        });
+}
 function formatPromptText(text, tagStyle) {
-    const loras = [];
+    text = tidyPromptTokens(text == null ? '' : text, tagStyle);
+    const loras = [], art = tagStyle && !formatKeepUnderscores ? artUnderscoreWords() : null;
     // Empty lines go first (collapseBlankLines(), utils.js, keeps a comma-only line's comma), and any a rule below empties after.
     // Choices missing a brace are completed first (tag-style prompts), so the whole choice is held aside below
     // (repairChoices(), utils.js).
-    const s = collapseBlankLines(String(text == null ? '' : text)).split('\n').map(l => (tagStyle ? repairChoices(l) : l)).join('\n')
+    const wide = { '、': ', ', '，': ', ', '：': ':', '（': '(', '）': ')', '［': '[', '］': ']', '｛': '{', '｝': '}', '｜': '|', '“': '"', '”': '"', '‘': "'", '’': "'" };
+    const plain = t => (tagStyle ? t.replace(/[、，：（）［］｛｝｜“”‘’]/g, c => wide[c]) : t);
+    const s = collapseBlankLines(plain(String(text == null ? '' : text))).split('\n').map(l => (tagStyle ? repairChoices(l) : l)).join('\n')
+        // A <...> tag stuck to the next word gets a space ("<lora:x:1>tag" -> "<lora:x:1> tag").
+        .replace(/(<[^<>\n]*>)(?=[\p{L}\p{N}_(\[{~])/gu, '$1 ')
+        // ...and so does a wildcard ("__hair__long hair" -> "__hair__ long hair").
+        .replace(/(__[A-Za-z0-9(-](?:(?!__)[A-Za-z0-9_ ()-])*?__)(?=[\p{L}\p{N}(\[{~])/gu, '$1 ')
         // With AND: a weight ending a part (before AND, or at the end, commas after or not) is the part's: held aside.
         .replace(/\bAND\b/.test(String(text || '')) ? /[ \t]*:[ \t]*[-+]?(?:\d+\.?\d*|\.\d+)(?=[ \t]*(?:\bAND\b|[\s,]*$(?![\s\S])))/g : /$^/, m => `\u0000${loras.push(m) - 1}\u0000`)
         // Emoticon tags (;) :d >_< ^_^ ...) held aside first, as they are (tag-style prompts).
@@ -399,8 +487,22 @@ function formatPromptText(text, tagStyle) {
         // Tags: one ending a line has its comma before the break (not after BREAK, nor on the last line with text), added
         // first so the rules below tidy it.
         if (tagStyle && i < lastText && !/(,|\bBREAK)[ \t]*$/.test(line) && /\S/.test(line)) line = line.replace(/[ \t]*$/, ',');
+        // A broken wildcard, underscores only at its end ("smile__"): a plain tag. Real wildcards are held aside above; a
+        // tag with "__" anywhere before (one they couldn't take) is left alone.
+        line = line.replace(/(^|,)([^,]*?[^\s_,])_{2,}(?=[ \t]*(?:,|$))/g, (m, pre, body) => body.includes('__') ? m : pre + body);
+        // A tag that is only underscores ("tag, _, tag"): gone (emoticons like ^_^ are held aside above).
+        if (tagStyle) line = line.replace(/(^|,)[ \t]*_+[ \t]*(?=,|$)/g, '$1');
         // A "..." tag is held aside so the full-stop rules leave it alone.
         if (tagStyle) line = repairTagBrackets(line).replace(ELLIPSIS_TAG, '$1$2\u0001').replace(STOP_RUN, '$1.');
+        // Stray "::": alone ("tag, ::, tag"), at a tag's start ("::smile"); at its end too in natural language (tags: below).
+        line = line.replace(/(^|,)[ \t]*:{2,}[ \t]*(?=,|$)/g, '$1').replace(/(^|,)([ \t]*):{2,}[ \t]*(?=[^\s:,])/g, '$1$2');
+        if (!tagStyle) line = line.replace(/([^\s:,(\\])[ \t]*:{2,}(?=[ \t]*(?:,|$))/g, '$1');
+        // "(a;1.2)": a semicolon typed for the weight's colon.
+        line = line.replace(/(\((?:[^()\n]|\\[()])*?)[ \t]*;[ \t]*([-+]?(?:\d+\.?\d*|\.\d+))[ \t]*\)/g, '$1:$2)');
+        // A colon left at the end of a tag: "tag:", "(tag:)", "__wildcard__:" (held tokens, LoRAs and emoticons are aside).
+        if (tagStyle) line = line.replace(/([^\s:,(\\])[ \t]*:+(?=[ \t]*\))/g, '$1').replace(/([^\s:,(\\])[ \t]*:+(?=[ \t]*(?:,|$))/g, '$1')
+            // ...and one right after a wildcard, before a word ("__pattern__: hoodie"); others ("Note: a", "[a : b : 0.5]") stay.
+            .replace(/(\u0000(\d+)\u0000)[ \t]*:+[ \t]+(?=\S)/g, (m, ph, i) => (/^__/.test(loras[+i]) ? ph + ' ' : m));
         // Weights: "(a:1 5)", "(smile1.5)", "a:1.5" outside brackets, "((a:1.5))" (repairWeights(), utils.js).
         line = repairWeights(line, tagStyle);
         // Brackets first, so what an empty one leaves behind is tidied by the rules below.
@@ -433,7 +535,7 @@ function formatPromptText(text, tagStyle) {
                 // Between words, not initials ("smile.blue eyes" but not "d.va").
                 .replace(/(\p{L}{2})\.(?=\p{L}{2})/gu, '$1 ')
                 .replace(/[ \t]*_[ \t]*/g, '_')
-                .replace(/[\p{L}\p{N}_]*_[\p{L}\p{N}_]*/gu, w => KEEP_UNDERSCORE.test(w) || promptEmbeddingNames.has(w.toLowerCase()) ? w : w.replace(/(\p{L})_(?=\p{L})/gu, '$1 '))
+                .replace(/[\p{L}\p{N}_]*_[\p{L}\p{N}_]*/gu, w => formatKeepUnderscores || KEEP_UNDERSCORE.test(w) || promptEmbeddingNames.has(w.toLowerCase()) || (art && art.has(w.toLowerCase())) ? w : w.replace(/(\p{L})_(?=\p{L})/gu, '$1 '))
                 .replace(/[ \t]*\|[ \t]*/g, '|');
         } else {
             // ",." keeps the comma and ".," the full stop (not before a digit or another full stop, as in ",.5" or ",...").
@@ -446,6 +548,14 @@ function formatPromptText(text, tagStyle) {
         }
         // Again, now the full stop rules have run ("b:1.1...." is "b:1.1" only now), before the comma spacing.
         line = repairWeights(line, tagStyle);
+        // A LoRA tag stuck to a word, or after one with a space (tags): "smile<lora:x:1>" -> "smile, <lora:x:1>" (natural
+        // language: "smile <lora:x:1>"); not after BREAK / AND. Here, after the rules that take commas and full stops away.
+        line = line.replace(/([^\s,(\[{|])([ \t]*)\u0000(\d+)\u0000/gu, (m, a, sp, n, i, str) => {
+            if (!/^<(?:lora|lyco|lycoris):/i.test(loras[+n] || '') || /(^|[^\p{L}])(?:BREAK|AND)$/u.test(str.slice(0, i + 1))) return m;
+            // Tags: a stray full stop before it goes, as one before a comma does ("smile.<lora>" -> "smile, <lora>").
+            if (tagStyle && a === '.' && strayFullStop(str.slice(0, i))) return `, \u0000${n}\u0000`;
+            return `${a}${tagStyle ? ', ' : ' '}\u0000${n}\u0000`;
+        });
         line = line
             .replace(/[ \t]+,/g, ',')
             .replace(/,(?:[ \t]*,)+/g, ',')
@@ -475,7 +585,12 @@ function formatPromptText(text, tagStyle) {
     // A full stop taken off the end can leave a bare weight ("b:1.1." -> "b:1.1").
     if (tagStyle) end = end.split('\n').map(l => repairWeights(l, true)).join('\n');
     // A choice held aside: no spaces around its "|" ("{pants | bare legs}" -> "{pants|bare legs}"); not ${...}.
-    return end.replace(/\u0000(\d+)\u0000/g, (m, i) => (/^\{[\s\S]*\|[\s\S]*\}$/.test(loras[+i]) ? loras[+i].replace(/[ \t]*\|[ \t]*/g, '|') : loras[+i]));
+    // style:: / random:: / order:: tokens: no spaces after "::" ("random:: ratio" -> "random::ratio"), none at the end.
+    const held = t => (/^\{[\s\S]*\}$/.test(t) ? t.replace(/[ \t]*\|[ \t]*/g, '|').replace(/[ \t]*,[ \t]*(?=[|}])/g, '').replace(/([{|])[ \t]*,[ \t]*/g, '$1')
+            // A space after each comma inside it ("{tag,(tag)}" -> "{tag, (tag)}"), none before; not between digits ("1,000").
+            .replace(/[ \t]+,/g, ',').replace(/,[ \t]*(?=[^\s|}])/g, (m, i, str) => (/\d/.test(str[i - 1] || '') && /\d/.test(str[i + m.length] || '') && m === ',' ? m : ', '))
+        : /^(?:style|random|order)::/i.test(t) ? t.replace(/::[ \t]+/g, '::').replace(/[ \t]+$/, '').replace(/([^:]):+$/, '$1') : t);
+    return end.replace(/\u0000(\d+)\u0000/g, (m, i) => held(loras[+i]));
 }
 
 // Tag-style prompt modes only (xl, anima, inp/img2img via 'inp'); flux/qwen/krea are natural-language. img2img shares inp_prompt/inp_neg.
@@ -508,16 +623,19 @@ const WC_FULL = /__([A-Za-z0-9(-](?:(?!__)[A-Za-z0-9_ ()-])*?)(\([^()\n]*=[^()\n
 function tidyWildcards(text) {
     const W = window.Wildcards;
     if (!W || !W.enabled || !W.enabled() || !W._parts || !/__/.test(text)) return { text, removed: 0 };
-    const key = W._parts.nameKey, have = new Set(W._parts.read().map(w => key(w.name)));
+    const list = W._parts.read(), key = W._parts.nameKey;
+    const hasWc = name => !!(W._parts.byName ? W._parts.byName(list, name) : list.some(w => key(w.name) === key(name)));
     let removed = 0;
     // Unfinished ones: a tag that starts with "__" and doesn't end with it.
     let out = text.replace(/(^|[,\n])([ \t]*)__((?:(?!__)[A-Za-z0-9 _()-])*?)[ \t]*(?=,|\n|$)/g, (m, pre, sp, name) => {
         if (/__$/.test(m.trim()) && name) return m;
-        if (name && have.has(key(name))) return `${pre}${sp}__${name.trim()}__`;
+        // "__fangs_": one underscore short.
+        name = name.replace(/_+$/, '');
+        if (name && hasWc(name)) return `${pre}${sp}__${name.trim()}__`;
         removed++;
         return pre;
     });
-    out = out.replace(WC_FULL, (m, name) => (have.has(key(name)) ? m : (removed++, '')));
+    out = out.replace(WC_FULL, (m, name) => (hasWc(name) ? m : (removed++, '')));
     return { text: out, removed };
 }
 // Tags in lower case (SDXL, Anima): not BREAK / AND / ADDROW..., <lora:...>, style::NAME or embedding names.
@@ -588,24 +706,34 @@ window.dedupeJobPayload = function(job) {
     return removed;
 };
 
-// What a job sends: tags in the negative taken out of the prompt (Config > Prompts, on by default), and ~word (any
-// prompt tag ending in that word, always) taken out of the prompt and then the negative. Line by line, so Forge
+// What a job sends: tags in the negative taken out of the prompt (Config > Prompts, on by default), and ~word / word~ /
+// ~word~ (any prompt tag ending in, starting with or holding that word, always; WcEngine.tildeOf()) taken out of the
+// prompt and then the negative. Line by line, so Forge
 // Couple's regions keep their lines; <...> tags stay. The negative keeps its own tags. Returns how many went.
 window.negBlocksOn = () => localStorage.getItem('bojroNegBlocks') !== 'false';
 // A tag without its brackets and weight: ((smile)) and (smile:1.2) as smile (normaliseTag() keeps double brackets).
 const bareTag = x => { const k = normaliseTag(x); return !k || k[0] === '<' ? k : normaliseTag(k.replace(/^[(\[]+/, '').replace(/(?::\s*-?[\d.]+)?[)\]]+$/, '')); };
-function blockByNegative(pos, neg, on) {
+function blockByNegative(pos, neg, on, keep) {
     if (typeof neg !== 'string' || !neg.trim()) return { pos, neg, n: 0 };
     const tags = new Set(), ends = [], tilde = new Set();
     neg.split(/[,\n]/).forEach(x => {
         const k = bareTag(x);
         if (!k || k[0] === '<') return;
-        if (k[0] === '~') { tilde.add(normaliseTag(x)); const w = k.slice(1).trim(); if (w) ends.push(w); } else if (on) tags.add(k);
+        const p = k.includes('~') && window.WcEngine ? WcEngine.tildeOf(k) : null;
+        if (p) { tilde.add(normaliseTag(x)); ends.push(p); } else if (on && !k.includes('~')) tags.add(k);
     });
     if (tilde.size) neg = neg.split('\n').map(l => removeTagsFromText(l, tilde)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     let n = 0;
+    const gone = [];
+    const form = p => (p.how === 'in' ? `~${p.w}~` : p.how === 'end' ? `~${p.w}` : `${p.w}~`);
     if ((tags.size || ends.length) && typeof pos === 'string' && pos) {
-        const hit = k => !!k && k[0] !== '<' && (tags.has(k) || ends.some(w => k === w || k.endsWith(' ' + w)));
+        const hit = k => {
+            if (!k || k[0] === '<') return false;
+            if (tags.has(k)) { gone.push({ t: k, why: 'in the negative' }); return true; }
+            const p = !(keep && keep.has(k)) && ends.find(q => WcEngine.tildeHit(k, q));
+            if (p) gone.push({ t: k, why: `${form(p)} in the negative` });
+            return !!p;
+        };
         pos = pos.split('\n').map(line => {
             const out = new Set();
             // removeTagsFromText() compares the tag as normaliseTag() gives it.
@@ -615,15 +743,30 @@ function blockByNegative(pos, neg, on) {
             return removeTagsFromText(line, out);
         }).join('\n');
     }
-    return { pos, neg, n };
+    return { pos, neg, n, gone };
 }
 window.negativeBlocksJob = function(job) {
     const pl = job && job.payload;
     if (!pl) return 0;
     const on = negBlocksOn();
     let n = 0;
-    const pair = (o, a, b) => { const r = blockByNegative(o[a], o[b], on); if (typeof o[a] === 'string') o[a] = r.pos; if (typeof o[b] === 'string') o[b] = r.neg; n += r.n; };
-    pair(pl, 'prompt', 'negative_prompt');
+    // Kept from ~word~: what random:: / order:: put in, and the trigger words of a LoRA the prompt has with all of them.
+    const keep = new Set(), addAll = t => String(t || '').split(/[,\n]/).forEach(x => { const k = bareTag(x); if (k && k[0] !== '<') keep.add(k); });
+    ((job.wcPicks && job.wcPicks.picks) || []).forEach(p => { if ((p.random || (p.vrow && String(p.parent || '').match(/^(random|order):/))) && typeof p.pick === 'string') addAll(p.pick); });
+    if (typeof pl.prompt === 'string' && window.LoraManager && typeof loraConfigs !== 'undefined') {
+        const have = new Set(pl.prompt.split(/[,\n]/).map(bareTag).filter(Boolean)), LM = window.LoraManager, V = window.LoraVariants;
+        [...pl.prompt.matchAll(/<lora:([^:>]+):[^>]*>/gi)].forEach(m => {
+            const l = (LM.allLoras || []).find(x => String(LM.resolveTagIdentifier(x)).toLowerCase() === m[1].toLowerCase());
+            if (!l) return;
+            const sets = [loraConfigs[l.name] && loraConfigs[l.name].trigger].concat(V && V.enabledFor && V.enabledFor(l.name) ? V.list(l.name).map(v => v.trigger) : []);
+            sets.forEach(t => { const ks = String(t || '').split(/[,\n]/).map(bareTag).filter(Boolean); if (ks.length && ks.every(k => have.has(k))) ks.forEach(k => keep.add(k)); });
+        });
+    }
+    const pair = (o, a, b) => { const r = blockByNegative(o[a], o[b], on, keep); if (typeof o[a] === 'string') o[a] = r.pos; if (typeof o[b] === 'string') o[b] = r.neg; n += r.n; return r; };
+    const main = pair(pl, 'prompt', 'negative_prompt');
+    // Labels and removals (Wildcard picks): what the negative took out of the prompt.
+    const lab = job.wcPicks && job.wcPicks.labels;
+    if (lab && main.gone && main.gone.length) { lab.removed = lab.removed || []; main.gone.forEach(g => { if (!lab.removed.some(x => x.t === g.t)) lab.removed.push(g); }); }
     if (typeof pl.hr_negative_prompt === 'string' && pl.hr_negative_prompt) pair(pl, 'hr_prompt', 'hr_negative_prompt');
     const ad = pl.alwayson_scripts?.ADetailer?.args;
     if (Array.isArray(ad)) ad.forEach(u => { if (u && typeof u === 'object') pair(u, 'ad_prompt', 'ad_negative_prompt'); });
@@ -636,7 +779,7 @@ const AD_TAG_FIELD_RE = /^(xl|flux|qwen|anima|krea|inp|img2img)_adetailer_(\d+)_
 function tidyAdetailerBoxes(prefix, enabledOnly, onlyEl) {
     const realMode = normalizeDedupeMode(prefix);
     let removed = 0, changed = false;
-    for (let n = 1; n <= 8; n++) {
+    for (let n = 1; n <= AD_PASSES; n++) {
         if (enabledOnly && !document.getElementById(`${prefix}_adetailer_${n}_enable`)?.checked) continue;
         ['prompt', 'neg'].forEach(field => {
             const el = document.getElementById(`${prefix}_adetailer_${n}_${field}`);
@@ -699,6 +842,8 @@ window.saveAsNewDefault = function(mode) {
     const el = document.getElementById(`${mode}_prompt`);
     if (el) {
         localStorage.setItem(`bojro_custom_default_${defaultKeyMode(mode)}`, el.value);
+        // The tag check leaves the saved default's tags unmarked: recolor now.
+        if (window.PromptColors) PromptColors.refresh();
         // Toast is always defined now (a plain in-app object).
         Toast.show({ text: 'Saved as new default prompt!', duration: 'short' });
     }
@@ -709,6 +854,8 @@ window.saveNegativeAsNewDefault = function(mode) {
     const el = document.getElementById(`${mode}_neg`);
     if (el) {
         localStorage.setItem(`bojro_custom_default_neg_${defaultKeyMode(mode)}`, el.value);
+        // The tag check leaves the saved default's tags unmarked: recolor now.
+        if (window.PromptColors) PromptColors.refresh();
         Toast.show({ text: 'Saved as new default negative!', duration: 'short' });
     }
 }
@@ -784,6 +931,8 @@ window.saveAdetailerPromptFieldAsDefault = function(fieldId) {
     const el = document.getElementById(fieldId);
     if (el) {
         localStorage.setItem(`bojro_adetailer_default_${fieldId}`, el.value);
+        // The tag check leaves the saved default's tags unmarked: recolor now.
+        if (window.PromptColors) PromptColors.refresh();
         Toast.show({ text: 'Saved as default', duration: 'short' });
     }
 }
@@ -923,6 +1072,8 @@ function syncResChipOrientation(mode) {
         if ((btnH > btnW ? 'portrait' : 'landscape') !== want) flipResChip(btn, mode);
     });
     try { localStorage.setItem(key, want); } catch (e) { /* storage unavailable - orientation just won't persist */ }
+    // The phone chip turns with the others.
+    grid.classList.toggle('res-land', want === 'landscape');
 }
 
 // Highlights the res-switch preset matching the mode's width/height. WP depends on the screen (computeWallpaperRes()). Flip has no single target.
@@ -942,22 +1093,28 @@ window.updateResSwitchHighlight = function(mode) {
     });
     const wpMatch = computeWallpaperRes();
     grid.querySelectorAll('.res-switch[data-wp]').forEach(btn => {
-        btn.classList.toggle('active-ratio', wpMatch.w === w && wpMatch.h === h);
+        btn.classList.toggle('active-ratio', (wpMatch.w === w && wpMatch.h === h) || (wpMatch.h === w && wpMatch.w === h));
     });
 }
 
 // The "WP" (Wallpaper) preset calculation, factored out of setWallpaperRes() so updateResSwitchHighlight() can check against it.
-function computeWallpaperRes() {
+// Portrait; area about 1.06MP, or what's given (Crop & Edit's 2MP row).
+function computeWallpaperRes(area) {
     const ratio = window.screen.width / window.screen.height;
     const landscapeRatio = Math.max(ratio, 1 / ratio);
 
     // About 1.06MP, as the 1MP presets.
-    const targetArea = 1.06 * 1024 * 1024;
-    let w = Math.sqrt(targetArea * landscapeRatio);
-    let h = Math.sqrt(targetArea / landscapeRatio);
-
-    w = Math.max(16, Math.round(w / 16) * 16);
-    h = Math.max(16, Math.round(h / 16) * 16);
+    const targetArea = area || 1.06 * 1024 * 1024;
+    // Multiples of 64 (Forge's default step): the pair within 12% of the area closest to the screen's shape.
+    let w = 0, h = 0, best = Infinity;
+    for (let s = 64; s * s <= targetArea * 1.12; s += 64) {
+        for (const l of [Math.floor(s * landscapeRatio / 64) * 64, Math.ceil(s * landscapeRatio / 64) * 64]) {
+            if (l < s || Math.abs(l * s / targetArea - 1) > 0.12) continue;
+            const score = Math.abs(l / s / landscapeRatio - 1) + Math.abs(l * s / targetArea - 1) / 100;
+            if (score < best) { best = score; w = l; h = s; }
+        }
+    }
+    if (!w) { w = Math.max(64, Math.round(Math.sqrt(targetArea * landscapeRatio) / 64) * 64); h = Math.max(64, Math.round(Math.sqrt(targetArea / landscapeRatio) / 64) * 64); }
 
     return { w: h, h: w }; // swapped: w/h above are landscape; portrait (what tapping WP actually sets) is the reverse
 }
@@ -966,6 +1123,7 @@ window.setRes = (mode, w, h) => {
     document.getElementById(`${mode}_width`).value = w;
     document.getElementById(`${mode}_height`).value = h;
     updateResSwitchHighlight(mode);
+    window.hrSizeHint(mode);
     // Direct .value assignment fires no input event, so save explicitly so a tapped preset persists.
     if (typeof saveLiveGenParams === 'function') saveLiveGenParams(mode);
 }
@@ -985,14 +1143,16 @@ window.flipRes = (mode) => {
     }
 
     updateResSwitchHighlight(mode);
+    window.hrSizeHint(mode);
     // As setRes(): save explicitly, since a flip fires no input event.
     if (typeof saveLiveGenParams === 'function') saveLiveGenParams(mode);
 }
 
-// "WP" (Wallpaper) preset: detects the device's screen aspect ratio and outputs portrait dimensions by default; the flip (⇄) button gives landscape.
+// "WP" (Wallpaper) preset: the device's screen ratio, portrait or landscape as the other chips show (⇄ turns them all).
 window.setWallpaperRes = function(mode) {
-    const res = computeWallpaperRes();
-    window.setRes(mode, res.w, res.h);
+    const res = computeWallpaperRes(), grid = document.getElementById(`resGrid-${mode}`);
+    const land = !!grid && grid.classList.contains('res-land');
+    window.setRes(mode, land ? res.h : res.w, land ? res.w : res.h);
 }
 
 // Auto-Save: autoDlCheck (main tabs) is the one read; inpAutoDlCheck (Inpaint tab) mirrors it.
@@ -1042,8 +1202,23 @@ window.loraSliderRange = function (cfg) {
 // Slider Name and Weight Range show while Slider is on.
 window.syncLoraSliderSwitch = function () {
     const on = document.getElementById('cfgLoraSliderSwitch');
+    // A Slider-type LoRA always has its slider: the switch shows on, greyed.
+    const typed = document.getElementById('cfgLoraType')?.value === 'slider';
+    if (on) {
+        // What the switch was before the type forced it, put back if the type changes again.
+        if (typed && !on.disabled) { on.dataset.was = on.checked ? '1' : ''; on.checked = true; }
+        else if (!typed && on.disabled) on.checked = on.dataset.was === '1';
+        on.disabled = typed;
+        on.closest('.row')?.classList.toggle('lora-cfg-forced', typed);
+    }
     const all = window.ForgeCouple && ForgeCouple.allSliders && ForgeCouple.allSliders();
-    document.getElementById('cfgLoraSliderNameRow')?.classList.toggle('hidden', !(on && on.checked) && !all);
+    document.getElementById('cfgLoraSliderNameRow')?.classList.toggle('hidden', !(on && (on.checked || typed)) && !all);
+};
+document.addEventListener('change', e => { if (e.target && e.target.id === 'cfgLoraType') syncLoraSliderSwitch(); });
+// The grey slider name is the LoRA's name (its first part): it follows the name box as it's typed.
+window.paintSliderNameHint = function (name) {
+    const el = document.getElementById('cfgLoraSliderName');
+    if (el) el.placeholder = (typeof splitLoraName === 'function' ? splitLoraName(name)[0] : name).slice(0, 20);
 };
 
 // The LoRA's own thumbnail picked in its settings, saved with SAVE (undefined: unchanged; null: the server's again).
@@ -1075,7 +1250,7 @@ function injectConfigModal() {
             <div class="modal-header">
                 <h3 id="cfgLoraTitle" onclick="enterLoraNameEditMode()" style="max-width:70%; cursor:text; font-size:var(--fs-window-title); text-transform:none; white-space:normal;" title="Tap to rename">Config</h3>
                 <div class="clear-field" style="flex:1; margin: 0 8px;">
-                    <input type="text" id="cfgLoraTitleEdit" class="hidden" onblur="commitLoraNameEdit()" onkeydown="if(event.key==='Enter'){event.preventDefault(); this.blur();}" style="font-size:16px; font-weight:700;">
+                    <input type="text" id="cfgLoraTitleEdit" class="hidden" onblur="commitLoraNameEdit()" oninput="paintSliderNameHint(this.value.trim() || window.cfgOwnLoraName())" onkeydown="if(event.key==='Enter'){event.preventDefault(); this.blur();}" style="font-size:16px; font-weight:700;">
                     <button type="button" class="clear-field-btn hidden" aria-label="Clear"><i data-lucide="x" width="16" height="16"></i></button>
                 </div>
                 <div class="row" style="width:auto; gap:8px; flex-shrink:0;">
@@ -1103,13 +1278,13 @@ function injectConfigModal() {
                     </button>
                     <input type="file" id="cfgLoraThumbInput" accept="image/*" class="hidden">
                     <div class="lora-cfg-switches">
-                        <div class="row" style="justify-content:space-between; align-items:center;">
-                            <label for="cfgLoraLink" class="opt-name">Link to ADetailer</label>
-                            <input type="checkbox" id="cfgLoraLink" class="bojro-switch" checked>
-                        </div>
                         <div class="row" style="justify-content:space-between; align-items:center; gap:10px;">
                             <label class="opt-name">Type</label>
                             <select id="cfgLoraType" style="display:none;"><option value="">None</option><option value="artstyle">Artstyle</option><option value="background">Background</option><option value="character">Character</option><option value="characterpack">Character pack</option><option value="clothing">Clothing</option><option value="concept">Concept</option><option value="other">Other</option><option value="pose">Pose</option><option value="slider">Slider</option><option value="tool">Tool</option></select><button type="button" class="model-picker-trigger hidden lora-cfg-type" data-target="cfgLoraType" data-kind="lora-type" data-custom-order=",artstyle,background,character,characterpack,clothing,concept,other,pose,slider,tool" data-modal-title="LoRA Type" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button>
+                        </div>
+                        <div class="row" style="justify-content:space-between; align-items:center;">
+                            <label for="cfgLoraLink" class="opt-name">Link to ADetailer</label>
+                            <input type="checkbox" id="cfgLoraLink" class="bojro-switch" checked>
                         </div>
                         <div class="row" style="justify-content:space-between; align-items:center;">
                             <label for="cfgLoraSliderSwitch" class="opt-name">Slider</label>
@@ -1129,7 +1304,7 @@ function injectConfigModal() {
                     <div class="col" style="flex:1; min-width:0;">
                         <label for="cfgLoraSliderName">Slider Name</label>
                         <div class="clear-field" style="margin-top:5px;">
-                            <input type="text" id="cfgLoraSliderName" maxlength="12" placeholder="Max 12 characters">
+                            <input type="text" id="cfgLoraSliderName" maxlength="20" placeholder="Max 20 characters" oninput="keepSliderNameFitting(this)">
                             <button type="button" class="clear-field-btn hidden" aria-label="Clear"><i data-lucide="x" width="16" height="16"></i></button>
                         </div>
                     </div>
@@ -1149,16 +1324,15 @@ function injectConfigModal() {
                     </div>
                     <div id="grp-lora-overrides">
                     <div class="row" style="margin-top:12px;">
+                        <div class="col"><label>Checkpoint</label><div class="row"><select id="cfgLoraOverrideCheckpoint" style="display:none;"><option value="">Not Set</option></select><button type="button" class="model-picker-trigger hidden" data-target="cfgLoraOverrideCheckpoint" data-kind="checkpoint" data-pin-first="" data-modal-title="Select Checkpoint" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button></div></div>
+                    </div>
+                    <div class="row" style="margin-top:10px;">
                         <div class="col"><label>Sampler</label><div class="row"><select id="cfgLoraOverrideSampler" style="display:none;"><option value="">Not Set</option></select><button type="button" class="model-picker-trigger hidden" data-target="cfgLoraOverrideSampler" data-kind="sampler" data-pin-first="" data-modal-title="Select Sampler" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button></div></div>
                         <div class="col"><label>Schedule</label><div class="row"><select id="cfgLoraOverrideScheduler" style="display:none;"><option value="">Not Set</option></select><button type="button" class="model-picker-trigger hidden" data-target="cfgLoraOverrideScheduler" data-kind="schedule" data-pin-first="" data-modal-title="Select Schedule" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button></div></div>
                     </div>
                     <div class="row" style="margin-top: 10px;">
                         <div class="col"><label>Steps</label><input type="number" id="cfgLoraOverrideSteps" placeholder="Default"></div>
                         <div class="col"><label>CFG</label><input type="number" id="cfgLoraOverrideCfg" placeholder="Default" step="0.5"></div>
-                    </div>
-                    <div style="margin-top: 10px;">
-                        <label>Checkpoint</label>
-                        <div class="row"><select id="cfgLoraOverrideCheckpoint" style="display:none;"><option value="">Not Set</option></select><button type="button" class="model-picker-trigger hidden" data-target="cfgLoraOverrideCheckpoint" data-kind="lora-checkpoint" aria-label="Checkpoint" data-pin-first="" data-modal-title="Select Checkpoint" onclick="openModelPicker(this)"><span class="model-picker-trigger-primary"></span><span class="model-picker-trigger-subtitle hidden"></span></button></div>
                     </div>
                     <div style="margin-top: 10px;">
                         <label for="cfgLoraAdditionalNegative">Negative</label>
@@ -1213,26 +1387,44 @@ function populateLoraOverrideSelectors() {
     copyOptions('xl_scheduler', 'cfgLoraOverrideScheduler');
 }
 
-function fillLoraCheckpointSelect(saved, mode) {
+// The Checkpoint override's choices: the checkpoints of the tab the LoRA window is open on (Inpaint / img2img list every
+// type, so only those of the architecture its LoRA list shows), by title without its [hash] (as the Checkpoint Manager
+// keys them). One saved from another tab is kept as the choice but not listed.
+function fillLoraCheckpointSelect(saved) {
     const target = document.getElementById('cfgLoraOverrideCheckpoint');
-    const manager = window.LoraManager;
-    if (!target || !manager) return;
-    const source = document.getElementById(`${mode || 'xl'}_modelSelect`);
-    const arch = (mode === 'inp' || mode === 'img2img') ? manager.detectedCheckpointArch : null;
+    if (!target) return;
+    const LM = window.LoraManager;
+    const mode = LM && LM.targetMode && document.getElementById(`${LM.targetMode}_modelSelect`) ? LM.targetMode : 'xl';
+    const source = document.getElementById(`${mode}_modelSelect`);
+    const arch = (mode === 'inp' || mode === 'img2img') && LM ? LM.detectedCheckpointArch : null;
+    const key = t => typeof checkpointConfigKey === 'function' ? checkpointConfigKey(t) : String(t || '');
+    target.innerHTML = '<option value="">Not Set</option>';
     const listed = new Set();
-    target.replaceChildren(new Option('Not Set', ''));
-    for (const opt of Array.from(source?.options || [])) {
-        if (!manager.checkpointOption(source, opt.value) || (arch && manager.detectCheckpointArchitecture(opt.value) !== arch)) continue;
-        const key = manager.checkpointKey(opt.value);
-        if (listed.has(key)) continue;
-        listed.add(key);
-        target.add(new Option(opt.text, key));
+    Array.from(source ? source.options : []).forEach(o => {
+        const k = key(o.value);
+        if (!k || listed.has(k) || (arch && LM.detectCheckpointArchitecture(o.value) !== arch)) return;
+        listed.add(k);
+        target.appendChild(new Option(o.text, k));
+    });
+    const want = key(saved);
+    if (want && !listed.has(want)) {
+        const kept = new Option(want, want);
+        kept.hidden = true;
+        target.appendChild(kept);
     }
-    const wanted = manager.checkpointKey(saved);
-    if (wanted && !listed.has(wanted)) target.add(new Option(`${wanted} (Unavailable)`, wanted));
-    target.value = wanted;
-    if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(target.id);
+    target.value = want;
+    if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('cfgLoraOverrideCheckpoint');
 }
+
+// Slider Name: up to 20 characters, and only as long as the label can show it at its smallest size (wide letters
+// fill it sooner); a change that wouldn't fit is undone, the caret kept where it was.
+window.keepSliderNameFitting = function(el) {
+    if (el.value !== el.value.toUpperCase()) { const a = el.selectionStart, b = el.selectionEnd; el.value = el.value.toUpperCase(); try { el.setSelectionRange(a, b); } catch (e) { } }
+    if (!window.LoraSliders || !LoraSliders.fitsLabel || LoraSliders.fitsLabel(el.value.trim())) { el._fitVal = el.value; return; }
+    const pos = Math.max(0, (el.selectionStart || 0) - (el.value.length - (el._fitVal || '').length));
+    el.value = el._fitVal || '';
+    try { el.setSelectionRange(pos, pos); } catch (e) { }
+};
 
 window.openLoraSettings = async (e, loraName, loraPath) => {
     e.stopPropagation();
@@ -1297,7 +1489,7 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
     document.getElementById('cfgLoraOverrideScheduler').value = cfg.overrideScheduler || '';
     document.getElementById('cfgLoraOverrideSteps').value = cfg.overrideSteps || '';
     document.getElementById('cfgLoraOverrideCfg').value = cfg.overrideCfg || '';
-    fillLoraCheckpointSelect(cfg.overrideCheckpoint, window.LoraManager?.targetMode);
+    fillLoraCheckpointSelect(cfg.overrideCheckpoint);
     document.getElementById('cfgLoraAdditionalNegative').value = cfg.additionalNegative || '';
     // Its type (random::<type>, randomtokens.js; Slider is a type too, for the Sliders filter) and Slider.
     // A type this list doesn't have (from a newer or older version) is shown and kept, not saved back as None.
@@ -1306,10 +1498,12 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
     if (t && ![...typeSel.options].some(o => o.value === t)) typeSel.insertAdjacentHTML('beforeend', `<option value="${t.replace(/[^a-z0-9_-]/gi, '')}" data-kept>${t.replace(/[^a-z0-9_ -]/gi, '')}</option>`);
     typeSel.value = t;
     document.getElementById('cfgLoraSliderSwitch').checked = !!cfg.slider;
+    document.getElementById('cfgLoraSliderSwitch').disabled = false;
     if (typeof initModelPickers === 'function') initModelPickers();
     if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('cfgLoraType');
-    document.getElementById('cfgLoraSliderName').value = cfg.sliderName || '';
-    document.getElementById('cfgLoraSliderName').placeholder = (typeof splitLoraName === 'function' ? splitLoraName(displayName)[0] : displayName).slice(0, 12);
+    document.getElementById('cfgLoraSliderName').value = (cfg.sliderName || '').toUpperCase();
+    document.getElementById('cfgLoraSliderName')._fitVal = (cfg.sliderName || '').toUpperCase();
+    document.getElementById('cfgLoraSliderName').placeholder = (typeof splitLoraName === 'function' ? splitLoraName(displayName)[0] : displayName).slice(0, 20);
     document.getElementById('cfgLoraSliderMin').value = loraSliderRange(cfg)[0];
     document.getElementById('cfgLoraSliderMax').value = loraSliderRange(cfg)[1];
     syncLoraSliderSwitch();
@@ -1325,7 +1519,13 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
     document.getElementById('cfgSaveBtn').onclick = () => {
         // SAVE also closes a mid-rename (commitLoraNameEdit() is a no-op if the name box isn't open), then keeps the name.
         commitLoraNameEdit();
+        // RECENTLY EDITED: its settings, name or thumbnail changed (pins and bookkeeping don't count).
+        const range0 = typeof loraSliderRange === 'function' ? loraSliderRange({}) : [];
+        const editSig = c => { const r = Object.assign({}, c || {}); if (+r.sliderMin === range0[0]) delete r.sliderMin; if (+r.sliderMax === range0[1]) delete r.sliderMax; return window.ListSort ? ListSort.sig(r, ['sliderPin', 'userEdited', 'sliderAlias']) : JSON.stringify(r); };
+        const LMr = window.LoraManager, nameNow = () => (LMr && LMr.userRenames && LMr.userRenames[loraName]) || '';
+        const sigBefore = editSig(loraConfigs[loraName]), nameBefore = nameNow(), thumbChanged = cfgPendingThumb !== undefined;
         if (cfgPendingName !== undefined && window.LoraManager) window.LoraManager.saveUserRename(loraName, cfgPendingName);
+        const renamed = nameNow() !== nameBefore;
         cfgPendingName = undefined;
         const reset = cfgPendingReset;
         cfgPendingReset = null;
@@ -1340,8 +1540,9 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
         const overrideCheckpoint = document.getElementById('cfgLoraOverrideCheckpoint').value;
         const additionalNegative = document.getElementById('cfgLoraAdditionalNegative').value.trim();
         const type = document.getElementById('cfgLoraType').value;
-        const slider = document.getElementById('cfgLoraSliderSwitch').checked;
-        const sliderName = document.getElementById('cfgLoraSliderName').value.trim().slice(0, 12);
+        // Forced on by the Slider type: its own setting is what it was.
+        const sw = document.getElementById('cfgLoraSliderSwitch'), slider = sw.disabled ? sw.dataset.was === '1' : sw.checked;
+        const sliderName = document.getElementById('cfgLoraSliderName').value.trim().toUpperCase().slice(0, 20);
         const [sliderMin, sliderMax] = loraSliderRange({ sliderMin: document.getElementById('cfgLoraSliderMin').value, sliderMax: document.getElementById('cfgLoraSliderMax').value });
         const loraEntry = window.LoraManager && (window.LoraManager.allLoras || []).find(l => l.name === loraName);
         if (window.LoraManager) window.LoraManager.setLoraLinkEnabled(loraName, linkEnabled);
@@ -1356,6 +1557,8 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
             overrideScheduler,
             overrideSteps,
             overrideCfg,
+            // The checkpoint selected on the tab when it's added, before the overrides above; the one it replaced is put
+            // back when it's removed (LoraManager.applyCheckpointOverride() / releaseCheckpoint(), lora.js). Title without [hash].
             overrideCheckpoint,
             // Tags appended to the Negative box when this LoRA is added and removed when toggled off (LoraManager.applyAdditionalNegative()/removeAdditionalNegative(), lora.js). The object is rebuilt on every save, so it must be listed here.
             additionalNegative,
@@ -1366,7 +1569,9 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
             sliderName,
             sliderMin,
             sliderMax,
-            sliderAlias: loraEntry ? window.LoraManager.resolveTagIdentifier(loraEntry) : loraName
+            sliderAlias: loraEntry ? window.LoraManager.resolveTagIdentifier(loraEntry) : loraName,
+            // Pinned in the Sliders list, kept through SAVE.
+            sliderPin: !!(loraConfigs[loraName] && loraConfigs[loraName].sliderPin)
         };
         // Reset and saved unchanged: the sidecar's settings again, not an override, so later edits on the PC show.
         const c = loraConfigs[loraName];
@@ -1375,6 +1580,10 @@ window.openLoraSettings = async (e, loraName, loraPath) => {
             loraConfigs[loraName] = { weight: reset.weight, trigger: reset.trigger };
         }
         localStorage.setItem('bojroLoraConfigs', JSON.stringify(loraConfigs));
+        if (window.ListSort && (renamed || thumbChanged || editSig(loraConfigs[loraName]) !== sigBefore)) {
+            const le = window.LoraManager && (window.LoraManager.allLoras || []).find(l => l.name === loraName);
+            ListSort.edited('lora', ListSort.loraKey(le ? window.LoraManager.resolveTagIdentifier(le) : loraName));
+        }
         if (cfgPendingThumb !== undefined && window.LoraVariants) {
             window.LoraVariants.setParentThumb(loraName, cfgPendingThumb);
             const rowImg = loraRowThumb(loraName);
@@ -1430,10 +1639,17 @@ window.commitLoraNameEdit = function() {
     const L = window.LoraManager;
     const ownName = L ? ((L.nameCache[loraName]) || loraName.replace(/_/g, ' ')) : loraName;
     titleEl.innerText = cfgPendingName || ownName;
+    paintSliderNameHint(cfgPendingName || ownName);
 
     titleEl.classList.remove('hidden');
     editEl.classList.add('hidden');
 }
+
+// Its own name (the server's, or the file name), for a blank name box.
+window.cfgOwnLoraName = function () {
+    const L = window.LoraManager, n = window.currentConfigLoraName || '';
+    return L ? ((L.nameCache[n]) || n.replace(/_/g, ' ')) : n;
+};
 
 // Discards an uncommitted name edit (shared by resetLoraOverrides() and the hardware back button) without saving it.
 window.discardLoraNameEditIfOpen = function() {
@@ -1478,7 +1694,8 @@ window.resetLoraOverrides = async function() {
     document.getElementById('cfgLoraOverrideScheduler').value = '';
     document.getElementById('cfgLoraOverrideSteps').value = '';
     document.getElementById('cfgLoraOverrideCfg').value = '';
-    fillLoraCheckpointSelect('', window.LoraManager?.targetMode);
+    document.getElementById('cfgLoraOverrideCheckpoint').value = '';
+    if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('cfgLoraOverrideCheckpoint');
     document.getElementById('cfgLoraAdditionalNegative').value = '';
     document.getElementById('cfgLoraType').value = '';
     if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('cfgLoraType');
@@ -1522,6 +1739,22 @@ window.openPromptMaster = async function(event) {
     }
 };
 
+// Magic Prompt's scroll bars (Prompt and Describe), set up once. The bar follows the area's size and scrolling; its
+// contents growing inside a full window (the gear card opening, a source's rows) are watched too.
+let mpScrollBarsOn = false;
+function mpScrollBars() {
+    if (mpScrollBarsOn || typeof window.attachScrollIndicator !== 'function') return;
+    mpScrollBarsOn = true;
+    ['llmPromptScroll', 'descScroll'].forEach(id => {
+        const list = document.getElementById(id);
+        if (!list) return;
+        window.attachScrollIndicator(list);
+        const poke = () => list.dispatchEvent(new Event('scroll'));
+        const ro = new ResizeObserver(poke), watch = () => [...list.children].forEach(c => ro.observe(c));
+        watch();
+        new MutationObserver(() => { watch(); poke(); }).observe(list, { childList: true });
+    });
+}
 window.openLlmModal = (mode) => {
     activeLlmMode = mode;
     const llmModalEl = document.getElementById('llmModal');
@@ -1531,6 +1764,7 @@ window.openLlmModal = (mode) => {
         if (typeof lockBodyScroll === 'function') lockBodyScroll();
     }
     llmModalEl.classList.remove('hidden');
+    mpScrollBars();
     if (window.Scene) Scene.fixTab();
     window.Describe?.refresh();
     
@@ -1581,6 +1815,31 @@ window.toggleLlmPersistent = function() {
     updateLlmButtonState();
 };
 
+// The CHAT tag by Idea is Persistent Chat's switch (the hidden checkbox keeps its old role).
+window.toggleLlmChatTag = function() {
+    const c = document.getElementById('llmPersistentCheck');
+    const had = (llmState[activeLlmMode].history || []).length > 0;
+    c.checked = !c.checked;
+    toggleLlmPersistent();
+    // Off also forgets the turns kept: said so when there were any.
+    if (typeof Toast !== 'undefined' && Toast) Toast.show({ text: c.checked ? 'Persistent Chat on' : had ? 'Persistent Chat off, history cleared' : 'Persistent Chat off', duration: 'short' });
+};
+// CHAT OFF / CHAT ON / CHAT · n TURNS (the turns the next idea carries: up to 4, the same server and model), one width
+// for all (its widest text, measured once shown).
+function paintLlmChatTag(iterate) {
+    const b = document.getElementById('llmChatBtn');
+    if (!b) return;
+    const state = llmState[activeLlmMode], on = !!state.persistent, n = iterate ? Math.floor(state.history.length / 2) : 0;
+    if (!b.dataset.w && b.offsetParent) {
+        b.textContent = 'CHAT · 4 TURNS';
+        const w = Math.ceil(b.getBoundingClientRect().width);
+        if (w) { b.style.minWidth = `${w}px`; b.dataset.w = String(w); }
+    }
+    b.textContent = !on ? 'CHAT OFF' : n ? `CHAT · ${n} TURN${n === 1 ? '' : 'S'}` : 'CHAT ON';
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+}
+
 window.resetLlmHistory = async function() {
     const state = llmState[activeLlmMode];
     if (await window.appConfirm("Clear chat history for this mode?", { title: 'Reset Chat History', okText: 'RESET', danger: true })) {
@@ -1600,6 +1859,7 @@ function updateLlmButtonState() {
     btn.innerText = state.busy ? 'GENERATING...' : source && source.route !== 'local' ? source.label() :
         iterate ? 'ITERATE' : 'GENERATE PROMPT';
     document.getElementById('llmResetBtn').disabled = !state.history.length;
+    paintLlmChatTag(iterate);
     document.getElementById('llmUseBtn').disabled = !!state.busy || !state.output;
 }
 
@@ -1640,7 +1900,33 @@ window.useLlmPrompt = async function() {
 
 // --- HIGH-RES FIX LOGIC ---
 
+// Hi-Res final size under Scale By, rounded to Forge's Resolution Step (the one it runs with, from Resolver Bridge 1.6.6;
+// else its saved option; 64 until read).
+window.hrSizeHint = function(mode) {
+    const el = document.getElementById(`${mode}_hr_size`);
+    if (!el) return;
+    const w = parseInt(document.getElementById(`${mode}_width`)?.value), h = parseInt(document.getElementById(`${mode}_height`)?.value);
+    const sc = parseFloat(document.getElementById(`${mode}_hr_scale`)?.value);
+    if (!(w > 0) || !(h > 0) || !(sc > 0)) { el.textContent = '— × — → — × —'; return; }
+    let step = 64;
+    try { step = Number(localStorage.getItem('bojroForgeResStepRun')) || Number(localStorage.getItem('bojroForgeResStep')) || 64; } catch (e) {}
+    const r = v => Math.floor(v / step + 0.5) * step;
+    el.textContent = `${w} × ${h} → ${r(w * sc)} × ${r(h * sc)}`;
+};
+window.noteForgeResStep = function(v) {
+    const n = Number(v);
+    if (!(n > 0)) return;
+    try { if (localStorage.getItem('bojroForgeResStep') === String(n)) return; localStorage.setItem('bojroForgeResStep', String(n)); } catch (e) {}
+    ['xl', 'flux', 'qwen', 'anima', 'krea'].forEach(m => window.hrSizeHint(m));
+};
+['input', 'change'].forEach(t => document.addEventListener(t, e => {
+    const m = e.target && e.target.id && e.target.id.match(/^(xl|flux|qwen|anima|krea)_(width|height|hr_scale)$/);
+    if (m) window.hrSizeHint(m[1]);
+}, true));
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => ['xl', 'flux', 'qwen', 'anima', 'krea'].forEach(m => window.hrSizeHint(m)));
+else setTimeout(() => ['xl', 'flux', 'qwen', 'anima', 'krea'].forEach(m => window.hrSizeHint(m)), 0);
 window.saveHr = function(mode) {
+    window.hrSizeHint(mode);
     localStorage.setItem(`bojro_${mode}_hr_enable`, document.getElementById(`${mode}_hr_enable`).checked);
     localStorage.setItem(`bojro_${mode}_hr_upscaler`, document.getElementById(`${mode}_hr_upscaler`).value);
     localStorage.setItem(`bojro_${mode}_hr_steps`, document.getElementById(`${mode}_hr_steps`).value);
@@ -1652,7 +1938,7 @@ window.saveHr = function(mode) {
 // --- ADETAILER (SDXL, Inpaint, img2img) ---
 // Switches which ADetailer pass's fields are shown (pass chip 1-4). Each pass's enable checkbox (inside the chip) is independent of the one being viewed.
 window.selectAdetailerPass = function(mode, passNum) {
-    for (let i = 1; i <= 8; i++) {
+    for (let i = 1; i <= AD_PASSES; i++) {
         const chip = document.getElementById(`${mode}-adetailer-pass-chip-${i}`);
         const fields = document.getElementById(`${mode}_adetailer_${i}_fields`);
         if (chip) chip.classList.toggle('active', i === passNum);
@@ -1690,11 +1976,298 @@ window.setAdetailerMaskMerge = function(mode, n, value) {
     saveAdetailer(mode);
 }
 
+// ADetailer Ultimate options: buttons over hidden <select>s and checkboxes, as Mask merge.
+const AD_SEGS = { masked_content: ['mc', { original: 'original', fill: 'fill', noise: 'latent noise', nothing: 'latent nothing' }],
+    prompt_mode: ['prompt_mode', { replace: 'replace', add: 'add' }], neg_mode: ['neg_mode', { replace: 'replace', add: 'add' }] };
+const AD_PH = { prompt: ['If blank, the original prompt is used.', 'Added to the original prompt.'], neg: ['If blank, the original negative prompt is used.', 'Added to the original negative prompt.'] };
+window.syncAdetailerExtras = function(mode, n) {
+    if (typeof updateModelPickerTriggerText === 'function') ['det_size', 'res_scale', 'dyn_denoise'].forEach(f => { if (document.getElementById(`${mode}_adetailer_${n}_${f}`)) updateModelPickerTriggerText(`${mode}_adetailer_${n}_${f}`); });
+    paintAdClassesClear(document.getElementById(`${mode}_adetailer_${n}_classes`));
+    const g = f => document.getElementById(`${mode}_adetailer_${n}_${f}`);
+    Object.entries(AD_SEGS).forEach(([f, [pre, keys]]) => {
+        const sel = g(f), v = sel ? sel.value : Object.values(keys)[0];
+        Object.entries(keys).forEach(([k, val]) => g(`${pre}_${k}`)?.classList.toggle('active', v === val));
+    });
+    const ex = g('classes_exclude');
+    g('classes_exclude_btn')?.classList.toggle('active', !!(ex && ex.checked));
+    const ult = window.adetailerKind && adetailerKind() === 'ultimate';
+    ['prompt', 'neg'].forEach(f => { const t = g(f); if (t) t.placeholder = AD_PH[f][ult && g(`${f}_mode`)?.value === 'add' ? 1 : 0]; });
+    // Masked content other than Original: the hint about what it needs.
+    const mc = g('masked_content'), mch = g('mc_hint');
+    if (mch) mch.classList.toggle('hidden', !mc || mc.value === 'original');
+    paintAdGroup(mode, n);
+    // ADD uses the main prompt, its LoRAs with it: LoRA link does nothing then (its setting is kept).
+    const ll = g('lora_link');
+    if (ll) { const off = !!(ult && g('prompt_mode')?.value === 'add'); ll.disabled = off; ll.closest('.ad-more-switch')?.classList.toggle('ad-opt-off', off); }
+};
+// One class at a time: Ultimate runs it only with two or more listed classes, without EXCLUDE or MERGE AND INVERT.
+const adListed = (mode, n) => (document.getElementById(`${mode}_adetailer_${n}_classes`)?.value || '').split(',').map(x => x.trim()).filter(Boolean).length;
+const adMerge = (mode, n) => document.getElementById(`${mode}_adetailer_${n}_mask_merge`)?.value || 'None';
+window.adSeqUsable = function (mode, n) {
+    return adListed(mode, n) > 1 && !adExcluding(mode, n) && adMerge(mode, n) !== 'Merge and Invert';
+};
+// EXCLUDE: World / YOLOE models need bridge 1.7.1 (adWorldExclude); other models always.
+window.adExcludeUsable = function (mode, n) {
+    const i = adModelClassInfo(document.getElementById(`${mode}_adetailer_${n}_model`)?.value);
+    if (!(i && i.open)) return true;
+    try { return localStorage.getItem('bojroBridgeAdWorldExclude') === 'true'; } catch (e) { return false; }
+};
+const adExcluding = (mode, n) => !!document.getElementById(`${mode}_adetailer_${n}_classes_exclude`)?.checked && adExcludeUsable(mode, n);
+// Group by class: bridge 1.7 (adGroup), Mask merge NONE, not one listed class (nothing to group) unless it's excluded,
+// and not while One class at a time runs (its runs are one class each already).
+window.adGroupUsable = function (mode, n) {
+    let bridge = false;
+    try { bridge = localStorage.getItem('bojroBridgeAdGroup') === 'true'; } catch (e) { }
+    const seqRuns = !!document.getElementById(`${mode}_adetailer_${n}_classes_seq`)?.checked && adSeqUsable(mode, n);
+    return bridge && adMerge(mode, n) === 'None' && (adListed(mode, n) !== 1 || adExcluding(mode, n)) && !seqRuns;
+};
+// A detection model's classes from the bridge (bojroAdModelClasses): {open: true} (world / YOLOE), {classes: [...]}, or
+// null when not known.
+window.adModelClassInfo = function (model) {
+    let all = null;
+    try { all = JSON.parse(localStorage.getItem('bojroAdModelClasses') || 'null'); } catch (e) { }
+    return all && model && all[model] ? all[model] : null;
+};
+// A single-class model: the class rows hidden (their settings kept, not sent).
+window.adClassRowsHidden = function (mode, n) {
+    const i = adModelClassInfo(document.getElementById(`${mode}_adetailer_${n}_model`)?.value);
+    return !!(i && !i.open && Array.isArray(i.classes) && i.classes.length === 1);
+};
+// Greyed out (setting kept, not sent) while it can't apply.
+window.paintAdGroup = function (mode, n) {
+    const hide = adClassRowsHidden(mode, n);
+    const cls = document.getElementById(`${mode}_adetailer_${n}_classes`);
+    [cls?.closest('.ad-more-opt'), document.getElementById(`${mode}_adetailer_${n}_classes_seq`)?.closest('.ad-more-switch'),
+        document.getElementById(`${mode}_adetailer_${n}_group_classes`)?.closest('.ad-more-switch'), document.getElementById(`${mode}_adetailer_${n}_group_hint`)]
+        .forEach(el => el && el.classList.toggle('ad-cls-hide', hide));
+    const exOff = !adExcludeUsable(mode, n), exBtn = document.getElementById(`${mode}_adetailer_${n}_classes_exclude_btn`);
+    if (exBtn) {
+        exBtn.closest('.ad-seg')?.classList.toggle('ad-opt-off', exOff);
+        exBtn.classList.toggle('active', adExcluding(mode, n));
+    }
+    [['classes_seq', adSeqUsable], ['group_classes', adGroupUsable]].forEach(([f, usable]) => {
+        const c = document.getElementById(`${mode}_adetailer_${n}_${f}`);
+        if (!c) return;
+        const off = !usable(mode, n);
+        c.disabled = off;
+        c.closest('.ad-more-switch')?.classList.toggle('ad-opt-off', off);
+    });
+};
+// Only the tabs whose passes are built: looking a pass up would otherwise build every tab at once (about a second and a
+// half on a phone right after connecting, with the dock not answering). A tab built later paints itself (initAdetailer).
+window.paintAdGroupAll = function () {
+    const all = () => ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(m => {
+        if (window.AdLazy && !AdLazy.isBuilt(m)) return;
+        for (let n = 1; n <= AD_PASSES; n++) paintAdGroup(m, n);
+    });
+    if (window.AdLazy) AdLazy.quiet(all); else all();
+};
+if (window.AdLazy) AdLazy.onBuilt(mode => { for (let n = 1; n <= AD_PASSES; n++) paintAdGroup(mode, n); });
+// A pass's text boxes save as they're typed (a closed app fires no change), at once when the app is hidden; the class
+// switches follow the Classes box as it's typed.
+(function () {
+    const due = {};
+    const flush = mode => { clearTimeout(due[mode]); delete due[mode]; saveAdetailer(mode); };
+    document.addEventListener('input', e => {
+        const m = e.target && e.target.id && /^(\w+)_adetailer_(\d+)_(classes|prompt|neg|indices)$/.exec(e.target.id);
+        if (!m) return;
+        if (m[3] === 'classes') { if (window.paintAdGroup) paintAdGroup(m[1], +m[2]); paintAdClassesClear(e.target); }
+        clearTimeout(due[m[1]]);
+        due[m[1]] = setTimeout(() => flush(m[1]), 300);
+    });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) Object.keys(due).forEach(flush); });
+    window.addEventListener('pagehide', () => Object.keys(due).forEach(flush));
+})();
+// Classes box tidied on leaving it (before it's saved): "cup" -> "cup, ", "cup ,clock" -> "cup, clock, ".
+window.adClassesTidy = v => { const l = String(v || '').split(',').map(x => x.trim().replace(/\s+/g, ' ')).filter(Boolean); return l.length ? `${l.join(', ')}, ` : ''; };
+document.addEventListener('change', e => {
+    const t = e.target;
+    if (!t || !t.id || !/^\w+_adetailer_\d+_classes$/.test(t.id)) return;
+    t.value = adClassesTidy(t.value);
+    const m = /^(\w+)_adetailer_(\d+)_/.exec(t.id);
+    if (window.paintAdGroup) paintAdGroup(m[1], +m[2]);
+}, true);
+(function () {
+    let bar = null, box = null;
+    const listOf = el => {
+        const m = /^(\w+)_adetailer_(\d+)_classes$/.exec(el.id);
+        const i = m && adModelClassInfo(document.getElementById(`${m[1]}_adetailer_${m[2]}_model`)?.value);
+        return i && !i.open && Array.isArray(i.classes) && i.classes.length > 1 ? i.classes : null;
+    };
+    const hide = () => { if (bar) bar.classList.add('hidden'); };
+    function paint() {
+        const list = box && listOf(box);
+        if (!list) return hide();
+        const parts = box.value.split(',');
+        const term = parts[parts.length - 1].trim().toLowerCase();
+        const have = new Set(parts.slice(0, -1).map(x => x.trim().toLowerCase()).filter(Boolean));
+        const shown = list.filter(c => !have.has(c.toLowerCase()) && (!term || c.toLowerCase().includes(term)));
+        if (!shown.length) return hide();
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'adClsBar';
+            bar.className = 'tac-bar hidden';
+            // Tapping a class keeps the keyboard up.
+            bar.addEventListener('mousedown', e => e.preventDefault());
+            document.body.appendChild(bar);
+        }
+        bar.innerHTML = '';
+        const strip = document.createElement('div');
+        strip.className = 'tac-scroll';
+        shown.forEach(c => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'tac-chip';
+            const s = document.createElement('span');
+            s.className = 'tac-name tac-net';
+            s.textContent = c;
+            b.appendChild(s);
+            b.addEventListener('click', () => {
+                const p = box.value.split(',');
+                p[p.length - 1] = ` ${c}`;
+                box.value = `${p.join(',').replace(/^\s+/, '')}, `;
+                box.dispatchEvent(new Event('input', { bubbles: true }));
+                box.focus();
+                paint();
+            });
+            strip.appendChild(b);
+        });
+        bar.appendChild(strip);
+        bar.classList.remove('hidden');
+        const vv = window.visualViewport;
+        bar.style.top = `${Math.round((vv ? vv.offsetTop + vv.height : window.innerHeight) - bar.offsetHeight) + 2}px`;
+    }
+    document.addEventListener('focusin', e => { if (e.target && /^\w+_adetailer_\d+_classes$/.test(e.target.id || '')) { box = e.target; paint(); } });
+    document.addEventListener('focusout', e => { if (e.target === box) setTimeout(() => { if (document.activeElement !== box) { box = null; hide(); } }, 150); });
+    document.addEventListener('input', e => { if (e.target === box) paint(); });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { if (box) paint(); });
+})();
+// Classes box: x shows while it has text; clears it and saves.
+function paintAdClassesClear(input) {
+    const b = input && input.parentElement && input.parentElement.querySelector('.ad-classes-clear');
+    if (b) b.classList.toggle('hidden', !input.value);
+}
+function clearAdClasses(id, mode) {
+    const input = document.getElementById(id);
+    if (!input) return;
+    input.value = '';
+    paintAdClassesClear(input);
+    saveAdetailer(mode);
+}
+window.setAdetailerSeg = function(mode, n, f, value) {
+    const sel = document.getElementById(`${mode}_adetailer_${n}_${f}`);
+    if (sel) sel.value = value;
+    syncAdetailerExtras(mode, n);
+    saveAdetailer(mode);
+};
+window.toggleAdetailerFlag = function(mode, n, f) {
+    const c = document.getElementById(`${mode}_adetailer_${n}_${f}`);
+    if (c) c.checked = !c.checked;
+    syncAdetailerExtras(mode, n);
+    saveAdetailer(mode);
+};
+// Only detections: numbers from 1, as "1, 3".
+window.normalizeAdetailerIndices = el => { el.value = (String(el.value).match(/\d+/g) || []).filter(x => Number(x) > 0).map(Number).join(', '); };
+// A box whose blank means off / main: a value kept within its min and max; 0 or less is blank.
+// A pass picker (Detection size, Box × scale, Denoise by size): a value it hasn't got is added before it's set.
+window.adSelKeep = (el, v) => {
+    if (!el || el.tagName !== 'SELECT' || v === null || v === undefined || v === '') return;
+    if (![...el.options].some(o => o.value === String(v))) el.appendChild(new Option(String(v), String(v)));
+};
+window.clampAdetailerBox = el => {
+    if (el.value === '') return;
+    let v = parseFloat(el.value);
+    if (isNaN(v) || v <= 0) { el.value = ''; return; }
+    const lo = parseFloat(el.min), hi = parseFloat(el.max);
+    if (!isNaN(lo) && v < lo) v = lo;
+    if (!isNaN(hi) && v > hi) v = hi;
+    el.value = String(v);
+};
+// PASS OVERRIDES menus: checkpoints (the tab's own checkpoint list, its groups too), samplers and schedulers (the SDXL tab's menus), VAEs and text
+// encoders (Forge's modules, from the img2img text encoder menu). A saved pick the list no longer has stays in its menu.
+window.fillAdetailerOverrideMenus = function () {
+    const opts = id => Array.from(document.getElementById(id)?.options || []).map(o => [o.value, o.textContent]).filter(([v]) => v && !/^(Automatic|None)$/.test(v));
+    const lists = {
+        ckpt: (window.allCheckpointModels || []).map(m => [m.title, m.model_name]),
+        sampler: opts('xl_sampler'), scheduler: opts('xl_scheduler'), vae: opts('img2img_te'), te: opts('img2img_te')
+    };
+    const run = () => ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(mode => {
+        const known = new Set(lists.ckpt.map(([v]) => v));
+        const tabCkpts = [];
+        Array.from(document.getElementById(`${mode}_modelSelect`)?.children || []).forEach(c => {
+            const pick = o => known.has(o.value) ? [new Option(o.textContent, o.value)] : [];
+            if (c.tagName === 'OPTGROUP') {
+                const g = document.createElement('optgroup'); g.label = c.label;
+                Array.from(c.children).flatMap(pick).forEach(o => g.appendChild(o));
+                if (g.children.length) tabCkpts.push(g);
+            } else pick(c).forEach(o => tabCkpts.push(o));
+        });
+        for (let n = 1; n <= AD_PASSES; n++) Object.entries(lists).forEach(([f, list]) => {
+            const sel = document.getElementById(`${mode}_adetailer_${n}_${f}`);
+            if (!sel) return;
+            const saved = localStorage.getItem(`bojro_${mode}_adetailer_${n}_${f}`) || '';
+            const first = sel.options[0] ? sel.options[0].outerHTML : '<option value="">Main</option>';
+            sel.innerHTML = first;
+            if (f === 'ckpt') tabCkpts.forEach(c => sel.appendChild(c.cloneNode(true)));
+            else list.forEach(([v, t]) => sel.appendChild(new Option(t, v)));
+            if (saved && !Array.from(sel.options).some(o => o.value === saved)) sel.appendChild(new Option(saved, saved));
+            sel.value = saved;
+            if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(sel.id);
+        });
+    });
+    window.AdLazy ? AdLazy.quiet(run) : run();
+};
+if (window.AdLazy) AdLazy.onBuilt(() => fillAdetailerOverrideMenus());
+
+// A pass checkpoint picked: its Checkpoint Manager Sampler, Scheduler, Steps and CFG fill the pass's boxes, as on the
+// main tabs; outside SDXL, VAE / Text encoder still on Main go to Use preferred when it has its own. Boxes the last one filled that nobody changed go back to Main first (bojro_<mode>_adetailer_<n>_ckptfill); Main
+// checkpoint puts every override back to Main.
+window.applyAdetailerCkptDefaults = function (mode, n, title) {
+    const key = `bojro_${mode}_adetailer_${n}_ckptfill`;
+    const g = f => document.getElementById(`${mode}_adetailer_${n}_${f}`);
+    let filled = {};
+    try { filled = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { }
+    const same = (el, v) => el.tagName === 'SELECT' ? el.value === v : el.value !== '' && Number(el.value) === Number(v);
+    const prefKey = f => typeof usePreferredModuleFlagKey === 'function' ? usePreferredModuleFlagKey(`${mode}_adetailer_${n}_${f}`) : '';
+    const onPref = f => { try { return localStorage.getItem(prefKey(f)) === 'true'; } catch (e) { return false; } };
+    const setPref = (f, on) => { try { on ? localStorage.setItem(prefKey(f), 'true') : localStorage.removeItem(prefKey(f)); } catch (e) { } };
+    if (!title) {
+        // Back to Main checkpoint: every override back to Main, changed by hand or not.
+        ['sampler', 'scheduler', 'steps', 'cfg', 'vae', 'te'].forEach(f => { const el = g(f); if (el) el.value = ''; if (f === 'vae' || f === 'te') setPref(f, false); });
+    } else Object.entries(filled).forEach(([f, v]) => {
+        const el = g(f);
+        if (v === '@preferred') { if (el && onPref(f) && el.value === '') setPref(f, false); }
+        else if (el && same(el, v)) el.value = '';
+    });
+    const cfg = (title && typeof getCheckpointConfig === 'function' && getCheckpointConfig(title)) || {};
+    const now = {};
+    ['sampler', 'scheduler', 'steps', 'cfg'].forEach(f => {
+        const el = g(f), v = cfg[f];
+        if (!el || v === undefined || v === '') return;
+        if (el.tagName === 'SELECT' && !Array.from(el.options).some(o => o.value === v)) return;
+        el.value = v; now[f] = v;
+    });
+    // VAE / text encoder (not SDXL): Use preferred when the checkpoint has its own, if still on Main.
+    if (mode !== 'xl') ['vae', 'te'].forEach(f => {
+        const el = g(f), v = cfg[f];
+        if (!el || !v || /^(Automatic|None)$/.test(v) || el.value !== '' || onPref(f)) return;
+        setPref(f, true); now[f] = '@preferred';
+    });
+    try { Object.keys(now).length ? localStorage.setItem(key, JSON.stringify(now)) : localStorage.removeItem(key); } catch (e) { }
+    ['sampler', 'scheduler', 'vae', 'te'].forEach(f => { if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(`${mode}_adetailer_${n}_${f}`); });
+    saveAdetailer(mode);
+    if (Object.keys(now).length && typeof Toast !== 'undefined' && Toast) Toast.show({ text: 'Checkpoint defaults applied', duration: 'short' });
+};
+document.addEventListener('change', e => {
+    const m = e.target && e.target.id && /^(\w+)_adetailer_(\d+)_ckpt$/.exec(e.target.id);
+    if (m) applyAdetailerCkptDefaults(m[1], +m[2], e.target.value);
+});
+
 window.saveAdetailer = function(mode) {
     if (window.AdLazy && AdLazy.isQuiet() && !AdLazy.isBuilt(mode)) return;
     if (window.AdModelSets) AdModelSets.track(mode);
     let anyEnabled = false;
-    for (let n = 1; n <= 8; n++) {
+    for (let n = 1; n <= AD_PASSES; n++) {
         const enableEl = document.getElementById(`${mode}_adetailer_${n}_enable`);
         if (enableEl) {
             localStorage.setItem(`bojro_${mode}_adetailer_${n}_enable`, enableEl.checked);
@@ -1705,11 +2278,14 @@ window.saveAdetailer = function(mode) {
         if (inpaintOnlyMaskedEl) localStorage.setItem(`bojro_${mode}_adetailer_${n}_inpaint_only_masked`, inpaintOnlyMaskedEl.checked);
         const loraLinkEl = document.getElementById(`${mode}_adetailer_${n}_lora_link`);
         if (loraLinkEl) localStorage.setItem(`bojro_${mode}_adetailer_${n}_lora_link`, loraLinkEl.checked);
-        ['model', 'confidence', 'denoise', 'mask_blur', 'padding', 'prompt', 'neg', 'max_masks', 'mask_merge', 'filter_method', 'cn_model', 'cn_module', 'cn_weight', 'cn_guidance_start', 'cn_guidance_end'].forEach(field => {
+        // The ADetailer Ultimate options' switches.
+        ['classes_exclude', 'classes_seq', 'group_classes', 'bbox_mask', 'hires_only'].forEach(f => { const c = document.getElementById(`${mode}_adetailer_${n}_${f}`); if (c) localStorage.setItem(`bojro_${mode}_adetailer_${n}_${f}`, c.checked); });
+        ['model', 'confidence', 'denoise', 'mask_blur', 'padding', 'prompt', 'neg', 'max_masks', 'mask_merge', 'filter_method', 'cn_model', 'cn_module', 'cn_weight', 'cn_guidance_start', 'cn_guidance_end', 'classes', 'indices', 'det_size', 'masked_content', 'res_scale', 'dyn_denoise', 'prompt_mode', 'neg_mode', 'ckpt', 'vae', 'te', 'sampler', 'scheduler', 'steps', 'cfg'].forEach(field => {
             const el = document.getElementById(`${mode}_adetailer_${n}_${field}`);
             if (el) localStorage.setItem(`bojro_${mode}_adetailer_${n}_${field}`, el.value);
         });
     }
+    for (let n = 1; n <= AD_PASSES; n++) if (window.paintAdGroup) paintAdGroup(mode, n);
     // Keep the master switch in step when any pass is toggled directly.
     const masterEl = document.getElementById(`${mode}_adetailer_master`);
     if (masterEl) masterEl.checked = anyEnabled;
@@ -1722,8 +2298,8 @@ window.saveAdetailer = function(mode) {
 // expression above has none.)
 ;(function () {
     const KEY = 'bojroAdModelSets';
-    const FIELDS = ['confidence', 'denoise', 'mask_blur', 'padding', 'prompt', 'neg', 'max_masks', 'mask_merge', 'filter_method', 'cn_model', 'cn_module', 'cn_weight', 'cn_guidance_start', 'cn_guidance_end'];
-    const CHECKS = ['inpaint_only_masked', 'lora_link'];
+    const FIELDS = ['confidence', 'denoise', 'mask_blur', 'padding', 'prompt', 'neg', 'max_masks', 'mask_merge', 'filter_method', 'cn_model', 'cn_module', 'cn_weight', 'cn_guidance_start', 'cn_guidance_end', 'classes', 'indices', 'det_size', 'masked_content', 'res_scale', 'dyn_denoise', 'prompt_mode', 'neg_mode', 'ckpt', 'vae', 'te', 'sampler', 'scheduler', 'steps', 'cfg'];
+    const CHECKS = ['inpaint_only_masked', 'lora_link', 'classes_exclude', 'classes_seq', 'group_classes', 'bbox_mask', 'hires_only'];
     const MODES = ['xl', 'img2img', 'inp', 'qwen', 'flux', 'anima', 'krea'];
     const el = (mode, n, f) => document.getElementById(`${mode}_adetailer_${n}_${f}`);
     const last = {};
@@ -1744,22 +2320,24 @@ window.saveAdetailer = function(mode) {
         FIELDS.forEach(f => {
             const e = el(mode, n, f);
             if (!e || !(f in s)) return;
+            adSelKeep(e, s[f]);
             e.value = s[f];
             if (f === 'prompt' || f === 'neg') e.dispatchEvent(new Event('input', { bubbles: true }));
         });
         CHECKS.forEach(f => { const e = el(mode, n, f); if (e && f in s) e.checked = !!s[f]; });
         if (typeof syncAdetailerFilterMethodButtons === 'function') syncAdetailerFilterMethodButtons(mode, n);
         if (typeof syncAdetailerMaskMergeButtons === 'function') syncAdetailerMaskMergeButtons(mode, n);
-        if (typeof updateModelPickerTriggerText === 'function') ['cn_model', 'cn_module'].forEach(f => { if (el(mode, n, f)) updateModelPickerTriggerText(`${mode}_adetailer_${n}_${f}`); });
+        if (typeof syncAdetailerExtras === 'function') syncAdetailerExtras(mode, n);
+        if (typeof updateModelPickerTriggerText === 'function') ['cn_model', 'cn_module', 'ckpt', 'vae', 'te', 'sampler', 'scheduler'].forEach(f => { if (el(mode, n, f)) updateModelPickerTriggerText(`${mode}_adetailer_${n}_${f}`); });
     }
     // What each pass holds now, without saving (start, and after a restore).
     function mark(mode) {
-        for (let n = 1; n <= 8; n++) { const m = el(mode, n, 'model'); if (m) last[`${mode}_${n}`] = { model: m.value, js: JSON.stringify(snap(mode, n)) }; }
+        for (let n = 1; n <= AD_PASSES; n++) { const m = el(mode, n, 'model'); if (m) last[`${mode}_${n}`] = { model: m.value, js: JSON.stringify(snap(mode, n)) }; }
     }
     function track(mode) {
         const all = load(), sets = all[mode] = all[mode] || {};
         let wrote = false;
-        for (let n = 1; n <= 8; n++) {
+        for (let n = 1; n <= AD_PASSES; n++) {
             const m = el(mode, n, 'model');
             if (!m) continue;
             const k = `${mode}_${n}`, prev = last[k], model = m.value, hand = picked.delete(k);
@@ -1791,11 +2369,20 @@ window.initNeverOom = function() {
     });
 }
 
-window.initAdetailer = function() {
+window.initAdetailer = function(only) {
     const defaultModelPerPass = { 1: 'face_yolov8n.pt', 2: 'hand_yolov8n.pt', 3: 'person_yolov8n-seg.pt', 4: 'face_yolov8n.pt', 5: 'face_yolov8n.pt', 6: 'hand_yolov8n.pt', 7: 'person_yolov8n-seg.pt', 8: 'face_yolov8n.pt' };
-    ['xl', 'img2img', 'inp', 'qwen', 'flux', 'anima', 'krea'].forEach(mode => {
+    for (let n = 9; n <= AD_PASSES; n++) defaultModelPerPass[n] = defaultModelPerPass[((n - 1) % 4) + 1];
+    (only ? [only] : ['xl', 'img2img', 'inp', 'qwen', 'flux', 'anima', 'krea']).forEach(mode => {
+        if (window.AdLazy && !AdLazy.isBuilt(mode)) {
+            const masterEl = document.getElementById(`${mode}_adetailer_master`);
+            let on = false;
+            for (let n = 1; n <= AD_PASSES; n++) if (localStorage.getItem(`bojro_${mode}_adetailer_${n}_enable`) === 'true') on = true;
+            if (masterEl) masterEl.checked = on;
+            initGenericSectionClosed(`grp-${mode}-adetailer`, `arr-${mode}-adetailer`, `bojro_vis_${mode}_adetailer`);
+            return;
+        }
         let anyEnabled = false;
-        for (let n = 1; n <= 8; n++) {
+        for (let n = 1; n <= AD_PASSES; n++) {
             const sEnable = localStorage.getItem(`bojro_${mode}_adetailer_${n}_enable`);
             const elEnable = document.getElementById(`${mode}_adetailer_${n}_enable`);
             const isEnabled = (sEnable === 'true');
@@ -1818,7 +2405,7 @@ window.initAdetailer = function() {
             const loadVal = (field, def) => {
                 const el = document.getElementById(`${mode}_adetailer_${n}_${field}`);
                 const saved = localStorage.getItem(`bojro_${mode}_adetailer_${n}_${field}`);
-                if (el) el.value = saved !== null ? saved : def;
+                if (el) { adSelKeep(el, saved !== null ? saved : def); el.value = saved !== null ? saved : def; }
             };
             loadVal('model', defaultModelPerPass[n]);
             loadVal('confidence', 0.3);
@@ -1830,8 +2417,12 @@ window.initAdetailer = function() {
             loadVal('max_masks', '');
             loadVal('mask_merge', 'None');
             loadVal('filter_method', 'Area');
+            // Classes, PASS OVERRIDES and the ADetailer Ultimate options (override menus are filled, and their saved picks put back, by fillAdetailerOverrideMenus()).
+            [['classes', ''], ['indices', ''], ['det_size', ''], ['masked_content', 'original'], ['res_scale', ''], ['dyn_denoise', ''], ['prompt_mode', 'replace'], ['neg_mode', 'replace'], ['steps', ''], ['cfg', '']].forEach(([f, d]) => loadVal(f, d));
+            ['classes_exclude', 'classes_seq', 'group_classes', 'bbox_mask', 'hires_only'].forEach(f => { const c = document.getElementById(`${mode}_adetailer_${n}_${f}`); if (c) c.checked = localStorage.getItem(`bojro_${mode}_adetailer_${n}_${f}`) === 'true'; });
             syncAdetailerFilterMethodButtons(mode, n);
             syncAdetailerMaskMergeButtons(mode, n);
+            syncAdetailerExtras(mode, n);
             // The model list is populated by populateAdetailerControlNetModels() (network.js); this restores only weight/guidance.
             loadVal('cn_weight', 1.0);
             loadVal('cn_guidance_start', 0.0);
@@ -1843,25 +2434,30 @@ window.initAdetailer = function() {
         if (masterEl) masterEl.checked = anyEnabled;
 
         if (window.AdModelSets) AdModelSets.mark(mode);
+        if (only) return;
         initGenericSectionClosed(`grp-${mode}-adetailer`, `arr-${mode}-adetailer`, `bojro_vis_${mode}_adetailer`);
-        for (let n = 1; n <= 8; n++) {
+        for (let n = 1; n <= AD_PASSES; n++) {
             initGenericSectionClosed(`grp-${mode}-adetailer-${n}-more`, `arr-${mode}-adetailer-${n}-more`, `bojro_vis_${mode}_adetailer_${n}_more`);
         }
     });
 }
 
 // Master ADetailer switch: off disables every pass but remembers which were on; on restores those (first use: pass 1 only).
+if (window.AdLazy) AdLazy.onBuilt(mode => initAdetailer(mode));
+
 window.toggleAdetailerMaster = function(mode, isOn) {
     if (isOn) {
         const remembered = localStorage.getItem(`bojro_${mode}_adetailer_remembered_enables`);
-        const enables = remembered ? JSON.parse(remembered) : [true, false, false, false, false, false, false, false];
-        for (let n = 1; n <= 8; n++) {
+        let enables = null;
+        try { enables = remembered ? JSON.parse(remembered) : null; } catch (e) {}
+        if (!Array.isArray(enables)) enables = [true, false, false, false, false, false, false, false];
+        for (let n = 1; n <= AD_PASSES; n++) {
             const el = document.getElementById(`${mode}_adetailer_${n}_enable`);
             if (el) el.checked = !!enables[n - 1];
         }
     } else {
         const current = [];
-        for (let n = 1; n <= 8; n++) {
+        for (let n = 1; n <= AD_PASSES; n++) {
             const el = document.getElementById(`${mode}_adetailer_${n}_enable`);
             current.push(el ? el.checked : false);
         }
@@ -1869,7 +2465,7 @@ window.toggleAdetailerMaster = function(mode, isOn) {
         if (current.some(v => v)) {
             localStorage.setItem(`bojro_${mode}_adetailer_remembered_enables`, JSON.stringify(current));
         }
-        for (let n = 1; n <= 8; n++) {
+        for (let n = 1; n <= AD_PASSES; n++) {
             const el = document.getElementById(`${mode}_adetailer_${n}_enable`);
             if (el) el.checked = false;
         }
@@ -2207,16 +2803,99 @@ if (window.StyleManager && typeof window.StyleManager.init === 'function') {
     window.attachScrollIndicator = setUp;
 })();
 
-// The title's glitch repaints every frame, which makes scrolling stutter; it pauses while scrolling or off screen.
+// Debug Log: frames over 50 ms while the page scrolls, one line per scroll (only while the Debug Log is on).
 ;(function () {
-    const title = document.getElementById('appTitle');
-    if (!title) return;
-    let onScreen = true, scrollTimer = 0;
-    const sync = () => title.classList.toggle('glitch-paused', !onScreen || scrollTimer !== 0);
-    new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; sync(); }).observe(title);
+    let on = false, last = 0, n = 0, slow = 0, worst = 0, quiet = 0;
+    const tab = () => { const v = [...document.querySelectorAll('[id^="view-"]')].find(e => !e.classList.contains('hidden')); return v ? v.id.slice(5) : '?'; };
+    function frame(t) {
+        if (last) { const d = t - last; n++; if (d > 50) { slow++; worst = Math.max(worst, d); } }
+        last = t;
+        if (performance.now() - quiet < 300) { requestAnimationFrame(frame); return; }
+        if (slow && window.dbg) dbg(`Scrolling (${tab()}): ${slow} slow frame${slow === 1 ? '' : 's'} of ${n}, longest ${Math.round(worst)} ms`);
+        on = false;
+    }
     window.addEventListener('scroll', () => {
-        clearTimeout(scrollTimer);
-        scrollTimer = setTimeout(() => { scrollTimer = 0; sync(); }, 300);
-        sync();
-    }, { passive: true, capture: true });
+        quiet = performance.now();
+        if (on || localStorage.getItem('bojroDebugLogEnabled') !== 'true') return;
+        on = true; last = 0; n = 0; slow = 0; worst = 0;
+        requestAnimationFrame(frame);
+    }, { passive: true });
+})();
+
+// ---- LoRA settings and variant editor: Prompt Auto-Formatting on leaving the Prompt / Negative box ----
+(function () {
+    const IDS = ['cfgTrigger', 'cfgLoraAdditionalNegative', 'lvTrigger', 'lvNegative'];
+    // The style editor's boxes: tags unless the tab it's for is Flux / Qwen / Krea.
+    const STYLE_BOX = /^(styleEditPrompt|styleEditNeg|styleFcBg|styleFcR\d+)$/;
+    // Tags (lower case, duplicates out) unless the LoRA is in a Flux / Qwen / Krea folder.
+    function tagStyleFor(name) {
+        const lm = window.LoraManager, l = lm && (lm.allLoras || []).find(x => x.name === name);
+        const arch = l && lm.detectLoraArchitecture ? lm.detectLoraArchitecture(l) : 'unknown';
+        return arch === 'unknown' || AUTO_COMMA_MODES.includes(arch);
+    }
+    function formatPart(t, tagStyle) {
+        if (!t.trim()) return t;
+        let v = tagStyle ? lowerTags(t) : t;
+        for (let i = 0; i < 4; i++) {
+            v = formatPromptText(v, tagStyle);
+            if (!tagStyle) break;
+            const box = { value: v }, r = removeDuplicateTagsFrom(box);
+            v = box.value;
+            if (!r) break;
+        }
+        return v.replace(/[\s,]+$/, '');
+    }
+    // Part by part: the empty lines between parts stay as they were typed.
+    window.formatKeepingBlankLines = (text, tagStyle) => String(text).split(/(\n[ \t]*\n(?:[ \t]*\n)*)/).map((p, i) => (i % 2 ? p : formatPart(p, tagStyle))).join('');
+    document.addEventListener('focusout', e => {
+        const el = e.target;
+        if (!el || !promptFormatOn() || !el.value) return;
+        if (STYLE_BOX.test(el.id)) {
+            const mode = window.StyleManager && StyleManager.activeMode ? StyleManager.activeMode() : 'xl';
+            const v = formatKeepingBlankLines(el.value, usesAutoComma(normalizeDedupeMode(mode)));
+            if (v !== el.value) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }
+            return;
+        }
+        if (!IDS.includes(el.id)) return;
+        const ed = el.closest('#loraVariantEditor'), name = ed ? ed.dataset.lora : window.currentConfigLoraName;
+        // An Artstyle LoRA's words keep their underscores (artist tags).
+        const typeEl = document.getElementById('cfgLoraType');
+        const art = ed ? ((typeof loraConfigs !== 'undefined' && loraConfigs[name]) || {}).type === 'artstyle' : !!typeEl && typeEl.value === 'artstyle';
+        formatKeepUnderscores = art;
+        let v;
+        try { v = formatKeepingBlankLines(el.value, tagStyleFor(name)); } finally { formatKeepUnderscores = false; }
+        if (v !== el.value) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }
+    }, true);
+})();
+
+// The keyboard doesn't capitalise the first letter in tag boxes (prompts and negatives of the tag tabs, ADetailer and
+// Forge Couple boxes, styles, presets, LoRA words, wildcards); capitals can still be typed (BREAK, names). The
+// natural-language tabs (Flux, Qwen, Krea) keep it. Set as a box is touched or focused, before the keyboard opens.
+(function () {
+    const MODE_BOX = /^(xl|flux|qwen|anima|krea|inp|img2img)_(?:prompt|neg|adetailer_\d+_(?:prompt|neg))$/;
+    const TAG_BOX = /^(styleEditPrompt|styleEditNeg|styleFcBg|styleFcR\d*|img2imgPresetEdPrompt|img2imgPresetEdNeg|cfgTrigger|cfgLoraAdditionalNegative|lvTrigger|lvNegative|wcEditorText|wcEditorName|wxText|wxCondRaw)$/;
+    function tagBox(el) {
+        if (!el || !el.id && !el.classList) return null;
+        const id = el.id || '';
+        let m = MODE_BOX.exec(id);
+        if (!m && el.classList.contains('fc-text')) { const r = el.closest('[id^="fc-"][id$="-regions"]'); m = r && /^fc-(\w+)-regions$/.exec(r.id); }
+        if (m) return typeof usesAutoComma === 'function' ? usesAutoComma(normalizeDedupeMode(m[1])) : ['xl', 'anima'].includes(m[1]);
+        if (TAG_BOX.test(id) || el.classList.contains('wx-in')) {
+            if (/^style/.test(id) && window.StyleManager && StyleManager.activeMode) return usesAutoComma(normalizeDedupeMode(StyleManager.activeMode()));
+            return true;
+        }
+        return null;
+    }
+    function set(e) {
+        const el = e.target;
+        if (!el || !/^(TEXTAREA|INPUT)$/.test(el.tagName)) return;
+        const t = tagBox(el);
+        if (t == null) return;
+        const want = t ? 'none' : 'sentences';
+        if (el.getAttribute('autocapitalize') !== want) el.setAttribute('autocapitalize', want);
+    }
+    document.addEventListener('touchstart', set, { capture: true, passive: true });
+    document.addEventListener('mousedown', set, true);
+    document.addEventListener('focusin', set, true);
+    window.TagKeyboard = { _tagBox: tagBox };
 })();

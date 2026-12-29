@@ -679,10 +679,25 @@ function updateComfyValue(controlId, field, value, nestedField) {
         value = value === true || value === 'true';
     }
     inputs[key] = value;
-
-    localStorage.setItem('bojro_comfy_snapshot', JSON.stringify(comfyLoadedWorkflow));
-    localStorage.setItem('bojro_comfy_snapshot_name', comfyTemplateName);
+    // Saved once changes pause (a slider dragged writes the whole workflow on every step otherwise).
+    saveComfySnapshotSoon();
 }
+let comfySnapTimer = 0;
+function saveComfySnapshotNow() {
+    clearTimeout(comfySnapTimer);
+    comfySnapTimer = 0;
+    if (!comfyLoadedWorkflow) return;
+    try {
+        localStorage.setItem('bojro_comfy_snapshot', JSON.stringify(comfyLoadedWorkflow));
+        localStorage.setItem('bojro_comfy_snapshot_name', comfyTemplateName);
+    } catch (e) {}
+}
+function saveComfySnapshotSoon() {
+    clearTimeout(comfySnapTimer);
+    comfySnapTimer = setTimeout(saveComfySnapshotNow, 400);
+}
+// Leaving the app saves at once.
+document.addEventListener('visibilitychange', () => { if (document.hidden && comfySnapTimer) saveComfySnapshotNow(); });
 
 function randomizeComfySeed(uid) {
     const random = Math.floor(Math.random() * 1000000000000);

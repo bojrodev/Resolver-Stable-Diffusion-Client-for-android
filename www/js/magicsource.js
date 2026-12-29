@@ -96,7 +96,7 @@ window.MagicSource = (() => {
             const foot = $(kind === 'prompt' ? 'llmPromptFoot' : 'descFoot');
             foot.querySelector('.btn-icon').classList.toggle('hidden', route !== 'local');
             if (kind === 'prompt') {
-                foot.querySelector('.llm-chat-row').classList.toggle('hidden', route !== 'local');
+                $('llmChatTag').classList.toggle('hidden', route !== 'local');
                 scroll.querySelector('.prompt-model-link').classList.toggle('hidden', route !== 'local');
                 $('llmOutput').readOnly = route !== 'external';
                 $('llmPaste').classList.toggle('hidden', route !== 'external');

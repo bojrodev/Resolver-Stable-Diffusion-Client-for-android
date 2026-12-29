@@ -14,7 +14,13 @@
     };
     let groups = readGroups();
     groups.forEach(g => { g.pinned = Array.isArray(g.pinned) ? g.pinned : []; g.favWas = g.favWas && typeof g.favWas === 'object' ? g.favWas : {}; });
+    // RECENTLY EDITED (LoRA list): a group whose title, LoRAs or settings changed (pins and stars don't), not a new one.
+    const gSigs = () => Object.fromEntries(groups.map(g => [g.id, JSON.stringify([g.title, g.members.slice().sort(), !!g.hideParents])]));
+    let lastGSigs = gSigs();
     function save() {
+        const now = gSigs();
+        if (window.ListSort && ListSort.edited) Object.keys(now).forEach(id => { if (id in lastGSigs && now[id] !== lastGSigs[id]) ListSort.edited('lora', 'group:' + id); });
+        lastGSigs = now;
         try { localStorage.setItem(KEY, JSON.stringify(groups)); } catch (e) {}
     }
 
@@ -44,20 +50,49 @@
     const inPrompt = l => LM().getActivePrompt().toLowerCase().includes(`<lora:${String(tagOf(l)).toLowerCase()}:`);
     const activeVariantOf = l => { const lv = LV(); return lv && lv.enabledFor(l.name) ? lv.activeVariant(lv.currentMode(), tagOf(l), l.name) : null; };
     // Takes the group's other LoRAs out of the prompt before one of its LoRAs goes in (LoraManager.toggle(), LoraVariants.apply()).
-    // LoRAs with Slider on are left out of this both ways, so a group's sliders can all be in together.
+    // A group made of Slider-type LoRAs is left alone, so its sliders can all be in together; in any other group the
+    // Slider switch makes no difference.
     const isSlider = n => !!(window.LoraSliders && window.LoraSliders.hasSlider(n));
-    async function clearOthers(name, promptEl = document.getElementById(LM().resolvePromptId()), targetBox = null) {
+    const sliderGroup = g => !!(window.LoraSliders && LoraSliders.inSliderType && g.members.length && g.members.every(m => LoraSliders.inSliderType(m)));
+    // With Allow only one Artstyle LoRA on (Config > Generation), an Artstyle LoRA also takes out any other Artstyle LoRA
+    // in the prompt, in a group or not.
+    const cfgTypeOf = n => String((typeof loraConfigs !== 'undefined' && loraConfigs[n] && loraConfigs[n].type) || '').toLowerCase();
+    // Forge Couple on, in a group of Character / Character pack / Clothing / Pose LoRAs: only the one whose words are in
+    // the box this one's go to is taken out, so others can stay in other regions.
+    async function clearOthers(name) {
         const g = groupOf(name);
-        if (!g || !promptEl || isSlider(name)) return;
-        const manager = LM();
-        const mode = promptEl.id.replace(/_prompt$/, '');
-        const local = window.ForgeCouple?.isOn(mode) && manager.regionGroupTypes.includes(loraConfigs[name]?.type);
-        const box = local ? targetBox || manager.triggerBox(promptEl, loraConfigs[name]).id : null;
-        for (const member of g.members) {
-            const lora = member !== name && !isSlider(member) && loraByName(member);
-            if (!lora) continue;
-            const alias = tagOf(lora);
-            if (manager.hasLora(promptEl.value, alias)) await manager.toggle(alias, member, promptEl.id, box);
+        dropDice(g ? (sliderGroup(g) ? null : g.title) : diceTitleOf(name));
+        const L = LM(), mode = L.resolvePromptId().replace(/_prompt$/, '');
+        const self = loraByName(name);
+        const needSelfCfg = (g && !sliderGroup(g) && L.multiOn(mode)) || localStorage.getItem('bojroOneArtstyle') === 'true';
+        if (needSelfCfg && self && self.path && typeof loraConfigs !== 'undefined' && !loraConfigs[name] && typeof loadSidecarConfig === 'function') {
+            await Promise.race([loadSidecarConfig(name, self.path).catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
+        }
+        if (g && !sliderGroup(g)) {
+            const multi = L.multiOn(mode) && L.MULTI_TYPES.includes(cfgTypeOf(name));
+            const target = multi ? L.targetBox(mode) : null;
+            for (const m of g.members) {
+                const l = m !== name && loraByName(m);
+                if (!l || !inPrompt(l)) continue;
+                const alias = tagOf(l);
+                const parts = L.partsOf(mode, alias);
+                const boxes = parts.length ? parts.map(p => L.boxOf(mode, p)) : [`${mode}_prompt`];
+                if (multi && !boxes.includes(target)) continue;
+                if (multi && parts.length > 1) {
+                    const here = parts.filter(p => L.boxOf(mode, p) === target);
+                    if (here.length < parts.length) {
+                        here.forEach(p => { if (p.variant) L.removeVariantPart(mode, alias, m, p.variant); });
+                        continue;
+                    }
+                }
+                await L.toggle(alias, m);
+            }
+        }
+        if (localStorage.getItem('bojroOneArtstyle') !== 'true') return;
+        if (cfgTypeOf(name) !== 'artstyle') return;
+        await LM().loadPromptLoraConfigs(mode, LM().getActivePrompt());
+        for (const l of (LM().allLoras || []).slice()) {
+            if (l.name !== name && cfgTypeOf(l.name) === 'artstyle' && inPrompt(l)) await LM().toggle(tagOf(l), l.name);
         }
     }
 
@@ -79,8 +114,8 @@
             if (g.hideParents && lv && lv.enabledFor(l.name)) {
                 let vs = lv.list(l.name);
                 if (query && !titleHit && !matches(nameOf(l), query)) vs = vs.filter(v => matches(v.name, query));
-                const active = lv.activeVariants(lv.currentMode(), tagOf(l), l.name);
-                vs.forEach(v => items.push(Object.assign({}, l, { _variant: v, _inGroup: g.id, _flat: true, _rank: active.includes(v.id) ? 0 : v.pinned ? 1 : 2, _label: v.name })));
+                const active = activeVariantOf(l);
+                vs.forEach(v => items.push(Object.assign({}, l, { _variant: v, _inGroup: g.id, _flat: true, _rank: v.id === active ? 0 : v.pinned ? 1 : 2, _label: v.name })));
             } else {
                 items.push(Object.assign({}, l, { _inGroup: g.id, _rank: inPrompt(l) ? 0 : g.pinned.includes(l.name) ? 1 : 2, _label: nameOf(l) }));
             }
@@ -89,7 +124,7 @@
         items.sort((a, b) => a._rank - b._rank || byOrder(a, b));
         return items;
     }
-    // The order chosen with the LoRA window's sort button (item 85): a group header by its newest LoRA, its most recently
+    // The order chosen with the LoRA window's sort button: a group header by its newest LoRA, its most recently
     // used one, or its LoRAs' uses added up.
     function loraOrder() {
         const LS = window.ListSort, label = x => (x._groupHead ? x._title : (x._label || nameOf(x)));
@@ -98,6 +133,7 @@
         return LS.compare('lora', {
             name: label, key: x => (x._groupHead ? '' : key(x)),
             added: x => (x._groupHead ? Math.max(0, ...membersOf(x).map(l => seenAt[key(l)] || 0)) : seenAt[key(x)] || 0),
+            edited: x => (x._groupHead ? Math.max(LS.editedAt('lora', 'group:' + x._groupHead), ...membersOf(x).map(l => LS.editedAt('lora', key(l)))) : LS.editedAt('lora', key(x))),
             use: x => (x._groupHead ? membersOf(x).reduce((t, l) => { const e = u[key(l)] || [0, 0]; return [t[0] + e[0], Math.max(t[1], e[1])]; }, [0, 0]) : u[key(x)])
         });
     }
@@ -111,26 +147,22 @@
         const rest = sorted.filter(l => !grouped.has(l.name));
         const inBase = new Set(base.map(l => l.name));
         const heads = [];
-        const content = LM().contentHits;
-        const searchRank = name => content?.get(name) ?? -1;
         groups.forEach(g => {
-            if (view === 'starred' && !g.fav) return;
+            if (view === 'starred' && !g.fav && !query) return;
             const titleHit = !!query && matches(g.title, query);
             const lv = LV();
-            let ls = g.members.map(loraByName).filter(l => l && (view === 'starred' || (inBase.has(l.name) && inView(l))));
+            let ls = g.members.map(loraByName).filter(l => l && ((view === 'starred' && g.fav) || (inBase.has(l.name) && inView(l))));
+            const content = window.LoraManager && window.LoraManager.contentHits;
             if (query && !titleHit) ls = ls.filter(l => matches(nameOf(l), query) || (lv && lv.variantMatches(l, query)) || (content && content.has(l.name)));
             if (!ls.length) return;
             const bySearch = !!query && !titleHit;
             shown[g.id] = { members: ls, titleHit, bySearch };
-            heads.push({
-                name: HEAD + g.id, _groupHead: g.id, _title: g.title, _active: ls.some(inPrompt),
-                _searchRank: titleHit ? -1 : Math.min(...ls.map(l => searchRank(l.name)))
-            });
+            heads.push({ name: HEAD + g.id, _groupHead: g.id, _title: g.title, _active: ls.some(inPrompt) || diceOn(g.title) });
         });
-        const activeOf = x => (x._groupHead ? x._active : inPrompt(x));
+        // Its dice on (random::group::) counts as in the prompt too.
+        const activeOf = x => (x._groupHead ? x._active : inPrompt(x) || diceOn(nameOf(x)));
         const order = loraOrder();
-        const rankOf = x => x._groupHead ? x._searchRank : searchRank(x.name);
-        const all = rest.concat(heads).sort((a, b) => (activeOf(b) - activeOf(a)) || (rankOf(a) - rankOf(b)) || order(a, b));
+        const all = rest.concat(heads).sort((a, b) => (activeOf(b) - activeOf(a)) || order(a, b));
         const out = [];
         all.forEach(x => {
             out.push(x);
@@ -144,37 +176,62 @@
 
     // ---- the dice (random::group::Name) ----
     const tokensFor = (text, key) => window.RandomTokens ? [...String(text || '').matchAll(new RegExp(RandomTokens.GROUP_TOKEN.source, 'gi'))].filter(m => RandomTokens.groupKey(m[2]) === key) : [];
+    // A group of only Concept and Tool LoRAs: no dice or order (nothing to pick between).
+    const noDice = g => !!g && g.members.length > 0 && g.members.every(n => { const c = typeof loraConfigs !== 'undefined' && loraConfigs[n]; return !!c && (c.type === 'concept' || c.type === 'tool'); });
+    // Either token in the prompt (the row counts as in it).
     const diceOn = title => !!window.RandomTokens && tokensFor(LM().getActivePrompt(), RandomTokens.groupKey(title)).length > 0;
-    // The status line: the dice, then the name of what's in the prompt.
+    // That kind's token ('random' or 'order').
+    const kindOn = (title, kind) => !!window.RandomTokens && tokensFor(LM().getActivePrompt(), RandomTokens.groupKey(title)).some(m => m[1].toLowerCase() === kind);
+    // The status line: the dice and the order button, then the name of what's in the prompt.
     function diceHtml(title, label) {
-        const on = diceOn(title);
-        return `<button type="button" class="lr-dice${on ? ' on' : ''}" title="${on ? 'Take random::group out' : 'A random one each image'}" aria-label="${on ? 'Take random::group out' : 'A random one each image'}" aria-pressed="${on}"><i data-lucide="dices" width="12" height="12"></i></button><span class="lr-active">${esc(label || '')}</span>`;
+        const b = (kind, icon, onT, offT) => { const on = kindOn(title, kind), t = on ? onT : offT; return `<button type="button" class="lr-dice${kind === 'order' ? ' lr-order' : ''}${on ? ' on' : ''}" data-kind="${kind}" title="${t}" aria-label="${t}" aria-pressed="${on}"><i data-lucide="${icon}" width="12" height="12"></i></button>`; };
+        return b('random', 'dices', 'Take random::group out', 'A random one each image') + b('order', 'list-ordered', 'Take order::group out', 'Each in turn, one per image') + `<span class="lr-active">${esc(label || '')}</span>`;
+    }
+    // A LoRA with its own dice (two or more variants, in no group): its title as the dice has it, or null.
+    function diceTitleOf(name) {
+        const lv = LV(), l = loraByName(name);
+        return l && lv && lv.enabledFor(name) && lv.list(name).length >= 2 ? LM().getDisplayName(l) : null;
+    }
+    // Takes title's random::group:: out of the prompt box (a LoRA of it is going in).
+    function dropDice(title) {
+        if (!title || !window.RandomTokens) return;
+        const el = document.getElementById(LM().resolvePromptId());
+        const key = RandomTokens.groupKey(title);
+        if (!el || !tokensFor(el.value, key).length) return;
+        dropTokens(el, key);
+        if (typeof savePrompt === 'function') savePrompt(el.id.replace(/_prompt$/, ''));
+    }
+    function dropTokens(el, key) {
+        let v = el.value;
+        tokensFor(v, key).reverse().forEach(m => { v = v.slice(0, m.index) + v.slice(m.index + m[0].length); });
+        el.value = withTrailingComma(collapseBlankLines(v.replace(/,[ \t]*(?=,)/g, '').replace(/[ \t]{2,}/g, ' ')).replace(/^[\s,]+/, '').replace(/[\s,]+$/, ''));
     }
     // members: the LoRA names the token stands for (the group's, or the one LoRA with variants).
-    async function diceTap(title, members) {
+    async function diceTap(title, members, kind = 'random') {
         if (!window.RandomTokens) return;
         const el = document.getElementById(LM().resolvePromptId());
         if (!el) return;
         const mode = el.id.replace(/_prompt$/, '');
         const key = RandomTokens.groupKey(title);
-        if (tokensFor(el.value, key).length) {
-            let v = el.value;
-            tokensFor(v, key).reverse().forEach(m => { v = v.slice(0, m.index) + v.slice(m.index + m[0].length); });
-            el.value = withTrailingComma(collapseBlankLines(v.replace(/,[ \t]*(?=,)/g, '').replace(/[ \t]{2,}/g, ' ')).replace(/^[\s,]+/, '').replace(/[\s,]+$/, ''));
-        } else {
+        // Its own token in: out. The other kind's in: swapped for this one.
+        const had = tokensFor(el.value, key);
+        if (had.length) dropTokens(el, key);
+        if (had.some(m => m[1].toLowerCase() === kind)) { /* taken out */ }
+        else {
+            // Sliders stay only in a group of Slider-type LoRAs (as clearOthers()).
+            const g = groupOf(members[0]);
             for (const m of members) {
                 const l = loraByName(m);
-                if (l && !isSlider(m) && inPrompt(l)) await LM().toggle(tagOf(l), m);
+                if (l && !(g && sliderGroup(g)) && inPrompt(l)) await LM().toggle(tagOf(l), m);
             }
-            appendTagsToBox(el, `random::group::${RandomTokens.groupName(title)}`);
+            appendTagsToBox(el, `${kind}::group::${RandomTokens.groupName(title).toLowerCase()}`);
         }
         if (typeof savePrompt === 'function') savePrompt(mode);
         el.dispatchEvent(new Event('input', { bubbles: true }));
         LM().filterAndRender(LM().currentFolder);
     }
     function wireDice(row, title, members) {
-        const b = row.querySelector('.lr-dice');
-        if (b) b.onclick = e => { e.stopPropagation(); diceTap(title, members); };
+        row.querySelectorAll('.lr-dice').forEach(b => { b.onclick = e => { e.stopPropagation(); diceTap(title, members, b.dataset.kind || 'random'); }; });
     }
 
     // A header row: the group's thumbnail (its first LoRA's until one is chosen) with a count of what it holds (a LoRA
@@ -202,13 +259,15 @@
             <div class="lv-thumb-wrap"><img src="${src}" class="lora-item-thumb"><span class="lv-thumb-count"><i data-lucide="boxes" width="10" height="10"></i>${n}</span></div>
             <div class="lora-item-info">
                 <div class="lora-item-name">${loraNameHtml(g.title)}</div>
-                <div class="lora-item-meta lg-meta">${diceHtml(g.title, active ? activeLabel : '')}</div>
+                <div class="lora-item-meta lg-meta">${noDice(g) ? `<span class="lr-active">${esc(active ? activeLabel : '')}</span>` : diceHtml(g.title, active ? activeLabel : '')}</div>
             </div>
             <div class="lora-star-toggle-stack">
                 <button class="lora-btn-star" style="color:${g.fav ? '#ffc107' : 'var(--text-muted)'}" title="Favorite"><i data-lucide="star" size="16" ${g.fav ? 'fill="currentColor"' : ''}></i></button>
                 <button class="lora-btn-action" style="color:var(--text-muted)"><i data-lucide="settings-2" size="16"></i></button>
             </div>`;
         row.onclick = () => toggleOpen(g.id);
+        // Long press: the group's LoRAs out of the prompt.
+        if (typeof attachLongPress === 'function') attachLongPress(row, () => LM().removeAllOf(g.members.slice(), g.title));
         row.querySelector('.lora-btn-star').onclick = e => {
             e.stopPropagation();
             g.fav = !g.fav;
@@ -450,12 +509,28 @@
                 const nv = lv && lv.enabledFor(l.name) ? lv.list(l.name).length : 0;
                 const row = document.createElement('div');
                 row.className = 'lg-mem';
-                row.innerHTML = `<img src="${LM().thumbFor(l.name) || 'icon.png'}"><div class="lg-mem-name">${esc(nameOf(l))}${nv ? `<div class="lv-sub">${nv} variant${nv === 1 ? '' : 's'}</div>` : ''}</div><button type="button" class="lg-mem-x" aria-label="Remove"><i data-lucide="x" width="16" height="16"></i></button>`;
+                row.innerHTML = `<img src="${LM().thumbFor(l.name) || 'icon.png'}"><div class="lg-mem-name">${esc(nameOf(l))}${nv ? `<div class="lv-sub">${nv} variant${nv === 1 ? '' : 's'}</div>` : ''}</div>${l.path ? '<button type="button" class="lg-mem-cfg" aria-label="Settings"><i data-lucide="settings-2" width="16" height="16"></i></button>' : ''}<button type="button" class="lg-mem-x" aria-label="Remove"><i data-lucide="x" width="16" height="16"></i></button>`;
                 row.querySelector('.lg-mem-x').onclick = () => { members.splice(members.indexOf(l.name), 1); paintMembers(); };
+                const cfgBtn = row.querySelector('.lg-mem-cfg');
+                if (cfgBtn) cfgBtn.onclick = ev => openSettingsFor(ev, l);
                 list.appendChild(row);
             });
             paintThumb();
             if (window.lucide) lucide.createIcons();
+        };
+        // A LoRA's settings over the editor: moved to the end of the page so it sits on top (and is the one back
+        // closes); the rows drawn again once it closes.
+        const openSettingsFor = (ev, l) => {
+            const cfg = document.getElementById('loraConfigModal');
+            if (!cfg || typeof window.openLoraSettings !== 'function') return;
+            document.body.appendChild(cfg);
+            window.openLoraSettings(ev, l.name, String(l.path).replace(/\\/g, '/'));
+            const watch = new MutationObserver(() => {
+                if (!cfg.classList.contains('hidden')) return;
+                watch.disconnect();
+                if (modal.isConnected) paintMembers();
+            });
+            watch.observe(cfg, { attributes: true, attributeFilter: ['class'] });
         };
         paintMembers();
         modal.querySelector('#lgAddBtn').onclick = () => openPicker({ title: 'Add LoRAs', verb: 'ADD', exclude: members, groupId: id }, names => {
@@ -499,7 +574,7 @@
         if (window.lucide) lucide.createIcons();
     }
     // A type on these LoRAs (their settings fetched first where there are none yet, so weight and trigger stay theirs).
-    // A member's type as its settings have it (RandomTokens.typeOf() reads Slider as none, item 50).
+    // A member's type as its settings have it (RandomTokens.typeOf reads Slider as none).
     const typeOf = n => ((typeof loraConfigs !== 'undefined' && loraConfigs[n] && loraConfigs[n].type === 'slider') ? 'slider' : (window.RandomTokens ? RandomTokens.typeOf(n) : ''));
     async function setType(names, type) {
         names = names.filter(n => typeOf(n) !== type);
@@ -536,7 +611,10 @@
         closePicker();
         const selected = new Set();
         let othersOpen = false;
-        const all = (LM().allLoras || []).filter(l => !opts.exclude.includes(l.name)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+        // Only LoRAs for the current tab's model type (unknown ones too), as the LoRA list's model chip shows.
+        const ea = LM().getEffectiveArch ? LM().getEffectiveArch() : null;
+        const fits = l => { if (!ea) return true; const a = LM().detectLoraArchitecture(l); return a === 'unknown' || a === ea; };
+        const all = (LM().allLoras || []).filter(l => !opts.exclude.includes(l.name) && fits(l)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
         const elsewhere = l => { const g = groupOf(l.name); return g && g.id !== opts.groupId ? g : null; };
         const modal = document.createElement('div');
         modal.id = 'loraGroupPicker';
@@ -606,7 +684,7 @@
                 listEl.appendChild(h);
                 if (othersOpen) taken.forEach(l => listEl.appendChild(rowFor(l, elsewhere(l))));
             }
-            if (!found.length) listEl.innerHTML = '<div class="lg-pick-empty">No LoRAs found</div>';
+            if (!found.length) listEl.innerHTML = '<div class="lg-pick-empty">No LoRAs found.</div>';
             if (window.lucide) lucide.createIcons();
         };
         const search = modal.querySelector('#lgPickSearch');
@@ -628,6 +706,25 @@
 
     // ---- Clean up model data ----
     const memberNames = () => [...new Set(groups.flatMap(g => g.members))];
+    // A LoRA renamed on the PC (FILE ON THE PC, civitai.js): in its group under the new name.
+    function renameFor(a, b) {
+        if (a === b) return;
+        const swap = l => l.map(n => (n === a ? b : n));
+        groups.forEach(g => {
+            g.members = swap(g.members); g.pinned = swap(g.pinned);
+            if (Object.prototype.hasOwnProperty.call(g.favWas, a)) { g.favWas[b] = g.favWas[a]; delete g.favWas[a]; }
+        });
+        save();
+    }
+    // An update of a LoRA under a new file name (civitai.js): in the old one's group, beside it (pinned if it was).
+    function addBeside(a, b) {
+        const g = groupOf(a);
+        if (!g || a === b || groupOf(b)) return;
+        g.members.splice(g.members.indexOf(a) + 1, 0, b);
+        if (g.pinned.includes(a)) g.pinned.push(b);
+        if (Object.prototype.hasOwnProperty.call(g.favWas, a)) g.favWas[b] = [].concat(g.favWas[a]);
+        save();
+    }
     function clearFor(isGone) {
         groups.forEach(g => {
             g.members = g.members.filter(n => !isGone(n));
@@ -641,11 +738,12 @@
 
     window.LoraGroups = {
         arrange, makeHead, decorateMember, clearOthers, toggleOpen, anyOpen, setAllOpen, newGroup, openSettings,
-        closeSettings, openPicker, closePicker, groupOf, memberNames, clearFor, diceHtml, wireDice, diceOn,
+        closeSettings, openPicker, closePicker, groupOf, memberNames, clearFor, renameFor, addBeside, diceHtml, wireDice, diceOn,
         favCount: () => groups.filter(g => g.fav).length,
+        isFav: id => groups.some(g => g.id === id && g.fav),
         // The groups as saved (random::group::, randomtokens.js).
         list: () => groups.map(g => ({ id: g.id, title: g.title, members: g.members.slice() })),
         // For the checks in this repo's test runs.
-        _reload: () => { groups = readGroups(); groups.forEach(g => { g.pinned = g.pinned || []; g.favWas = g.favWas || {}; }); }
+        _reload: () => { groups = readGroups(); groups.forEach(g => { g.pinned = g.pinned || []; g.favWas = g.favWas || {}; }); lastGSigs = gSigs(); }
     };
 })();

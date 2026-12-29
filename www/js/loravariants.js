@@ -3,6 +3,7 @@
 (function () {
     const STORE_KEY = 'bojroLoraVariants';       // { loraName: [ { id, name, weight, trigger, negative, pinned } ] }
     const LORAS_KEY = 'bojroLoraVariantLoras';   // { loraName: { showAdd } }: LoRAs with variants turned on
+    const MADE_KEY = 'bojroLoraVariantMade';     // { loraName: [set key] }: trigger word sets the browser made variants of
     const DB_NAME = 'bojro_lora_variant_thumbs';
     const DB_STORE = 'thumbs';
     // A picked thumbnail is stored at this size, the LoRA list's thumbnail shape (2:3).
@@ -18,10 +19,25 @@
     };
     let data = readObj(STORE_KEY);
     let loras = readObj(LORAS_KEY);
+    let made = readObj(MADE_KEY);
+    // RECENTLY EDITED (LoRA list): a LoRA whose variants changed (pins don't count), noted at each save.
+    const varSigs = () => Object.fromEntries(Object.keys(data).map(n => [n, JSON.stringify((data[n] || []).map(({ pinned, ...v }) => v))]));
+    let lastVarSigs = varSigs();
+    function noteVariantEdits() {
+        const now = varSigs(), LM = window.LoraManager, LS = window.ListSort;
+        if (LS && LS.edited) new Set(Object.keys(now).concat(Object.keys(lastVarSigs))).forEach(n => {
+            if (now[n] === lastVarSigs[n] || !(n in lastVarSigs) && !(now[n] && now[n] !== '[]')) return;
+            const le = LM && (LM.allLoras || []).find(l => l.name === n);
+            LS.edited('lora', LS.loraKey(le ? LM.resolveTagIdentifier(le) : n));
+        });
+        lastVarSigs = now;
+    }
     function save() {
+        noteVariantEdits();
         try {
             localStorage.setItem(STORE_KEY, JSON.stringify(data));
             localStorage.setItem(LORAS_KEY, JSON.stringify(loras));
+            localStorage.setItem(MADE_KEY, JSON.stringify(made));
         } catch (e) {}
     }
     // Which LoRAs' variants are open in the list. Not saved, so the app starts with them all closed.
@@ -157,7 +173,7 @@
         const el = document.getElementById(`${mode}_prompt`);
         const text = el ? el.value : '';
         if (!new RegExp(`<lora:${LM().escapeRegExp(alias)}:[^>]+>`, 'i').test(text)) return undefined;
-        const record = LM().appliedInsertions[mode] && LM().appliedInsertions[mode][alias];
+        const record = LM().liveRecord ? LM().liveRecord(mode, alias, name) : LM().appliedInsertions[mode] && LM().appliedInsertions[mode][alias];
         if (record && typeof record === 'object' && 'variant' in record) return getVariant(name, record.variant) ? record.variant : null;
         const present = el ? boxTagSet(el) : new Set();
         // Forge Couple on: the trigger tags can be in its region boxes.
@@ -172,14 +188,15 @@
         });
         return best;
     }
+    // Every variant in the prompt, the first added first (Forge Couple: several, in different regions). [] when the LoRA
+    // isn't in the prompt.
     function activeVariants(mode, alias, name) {
         const first = activeVariant(mode, alias, name);
         if (first === undefined) return [];
-        const recorded = LM().partsOf(mode, alias);
-        const ids = recorded.length ? recorded.filter(part => part.box).map(part => part.variant) : [first];
-        return [...new Set(ids.filter(id => getVariant(name, id)))];
+        const more = LM().partsOf(mode, alias).slice(1).map(p => p.variant).filter(id => id && getVariant(name, id));
+        return [first, ...more].filter((id, i, a) => id !== null && a.indexOf(id) === i);
     }
-
+    const partFor = (mode, alias, id) => LM().partsOf(mode, alias).find(p => p.variant === id);
     // The trigger tags of the variant detected in the prompt, for a LoRA added without a record (Analyze, a paste).
     function detectedTags(mode, alias, name) {
         const v = getVariant(name, activeVariant(mode, alias, name));
@@ -318,10 +335,11 @@
     function decorateParent(row, lora, tagId, isActive) {
         const name = lora.name;
         const n = list(name).length;
-        const active = isActive ? activeVariants(currentMode(), tagId, name) : [];
-        const v = getVariant(name, active[0]);
+        const ids = isActive ? activeVariants(currentMode(), tagId, name) : [];
+        const v = ids.length ? getVariant(name, ids[0]) : null;
         const meta = row.querySelector('.lora-item-meta');
-        const label = v ? loraActiveName(v.name) + (active.length > 1 ? ` +${active.length - 1}` : '') : '';
+        // The first variant in; "+1" and so on for more (Forge Couple regions).
+        const label = v ? loraActiveName(v.name) + (ids.length > 1 ? ` +${ids.length - 1}` : '') : '';
         // The dice (random::group::, loragroups.js) on one with two or more variants that's in no group.
         const dice = n >= 2 && window.LoraGroups && LoraGroups.diceHtml && !LoraGroups.groupOf(name);
         if (meta && dice) {
@@ -345,6 +363,8 @@
         }
         row.classList.add('lv-parent');
         row.onclick = () => toggleExpand(name);
+        // Long press: the LoRA (whichever variants) out of the prompt.
+        if (typeof attachLongPress === 'function') attachLongPress(row, () => LM().removeAllOf([name], LM().getDisplayName(lora) || name));
     }
 
     // A variant row (indented under its LoRA), or the dashed ADD VARIANT row.
@@ -363,12 +383,13 @@
         }
         const v = item._variant;
         const alias = LM().resolveTagIdentifier(item);
-        const on = activeVariants(currentMode(), alias, name).includes(v.id);
+        const mode = currentMode(), on = activeVariants(mode, alias, name).includes(v.id);
+        const part = on ? partFor(mode, alias, v.id) : null;
         row.className = `lora-item-row lv-child${on ? ' active' : ''}`;
         row.innerHTML = `
             <img src="${thumbCache[v.id] || parentImg(name) || 'icon.png'}" class="lora-item-thumb" decoding="sync">
             <div class="lora-item-info">
-                <div class="lora-item-name">${loraNameHtml(v.name)}</div>
+                <div class="lora-item-name">${part ? LM().regionDot(mode, LM().boxOf(mode, part)) : ''}${loraNameHtml(v.name)}</div>
                 <div class="lv-sub">${hasWeight(v) ? `Weight: ${weightText(v.weight)}` : ''}</div>
             </div>
             <div class="lora-star-toggle-stack">
@@ -391,42 +412,40 @@
     // closes the LoRA. The list then redraws from the top, as when a LoRA is added or removed.
     async function apply(name, id) {
         if (applying) return;
-        const manager = LM();
         const lora = loraByName(name);
-        const promptEl = document.getElementById(manager.resolvePromptId());
+        const promptEl = document.getElementById(LM().resolvePromptId());
         const v = getVariant(name, id);
-        if (!lora || !v || !promptEl || !window.Neo?.appInjectConfig) return;
+        if (!lora || !v || !promptEl || !(window.Neo && window.Neo.appInjectConfig)) return;
         applying = true;
+        const mode = currentMode();
+        const runSwap = fn => (LM().withCheckpointSwap ? LM().withCheckpointSwap(mode, fn) : fn());
         try {
-            const mode = promptEl.id.replace(/_prompt$/, '');
-            const alias = manager.resolveTagIdentifier(lora);
-            const current = activeVariant(mode, alias, name);
-            const box = manager.triggerBox(promptEl, loraConfigs[name]);
-            const local = window.ForgeCouple?.isOn(mode);
-            if (current !== undefined) {
-                let selected = current;
-                if (local) {
-                    if (!manager.partsOf(mode, alias).length) {
-                        const previous = getVariant(name, current);
-                        const trigger = previous?.trigger || loraConfigs[name]?.trigger || '';
-                        const records = manager.appliedInsertions[mode] ||= {};
-                        records[alias] = { variant: current, box: manager.legacyTriggerBox(mode, trigger), trigger, negative: previous?.negative };
-                        manager.saveInsertions(mode);
+            await runSwap(async () => {
+                // One LoRA of a group at a time (loragroups.js).
+                if (window.LoraGroups && activeVariant(mode, LM().resolveTagIdentifier(lora), name) === undefined) await window.LoraGroups.clearOthers(name);
+                const alias = LM().resolveTagIdentifier(lora);
+                const current = activeVariant(mode, alias, name);
+                // Forge Couple on: a variant going to another box than those in is added beside them; to the same box it
+                // replaces that one; an active one tapped comes out on its own (the LoRA with the last).
+                if (current !== undefined && LM().multiOn(mode)) {
+                    const ids = activeVariants(mode, alias, name);
+                    if (ids.includes(id) && ids.length > 1) { LM().removeVariantPart(mode, alias, name, id); return; }
+                    if (!ids.includes(id) && ids.length) {
+                        const target = LM().targetBox(mode);
+                        const same = ids.find(x => LM().boxOf(mode, partFor(mode, alias, x)) === target);
+                        if (same === undefined) { LM().addVariantPart(mode, alias, name, v, target); return; }
+                        if (ids.length > 1) { LM().removeVariantPart(mode, alias, name, same); LM().addVariantPart(mode, alias, name, v, target); return; }
                     }
-                    const parts = manager.partsOf(mode, alias);
-                    selected = parts.find(part => part.box === box.id)?.variant;
-                    if (selected !== id && window.LoraGroups) await window.LoraGroups.clearOthers(name, promptEl, box.id);
-                    if (manager.replaceRegionVariant(mode, alias, name, v, box)) return;
-                    // A cleared region can leave the shared LoRA tag without a variant part.
-                    const scopedBox = parts.some(part => part.box === box.id) ? box.id : null;
-                    await manager.toggle(alias, name, promptEl.id, scopedBox);
-                } else await manager.toggle(alias, name, promptEl.id);
-                if (selected === id) {
-                    expanded.delete(name);
-                    return;
                 }
-            }
-            await window.Neo.appInjectConfig(alias, name, promptEl, v, local ? box.id : null);
+                if (current !== undefined) {
+                    await LM().toggle(alias, name);
+                    if (current === id) {
+                        expanded.delete(name);
+                        return;
+                    }
+                }
+                await window.Neo.appInjectConfig(alias, name, promptEl, { id: v.id, weight: v.weight, trigger: v.trigger, negative: v.negative });
+            });
         } finally {
             applying = false;
             const box = document.getElementById('loraVerticalList');
@@ -491,6 +510,19 @@
         });
     }
     function closeThumbMenu() { document.getElementById('thumbMenu')?.remove(); }
+    // History's newest image into a window's file box.
+    async function useLastImage(input) {
+        const say = t => { if (typeof Toast !== 'undefined') Toast.show({ text: t, duration: 'short' }); };
+        const url = await lastImageUrl();
+        if (!url) return say('No images in History yet');
+        try {
+            const blob = await (await fetch(url)).blob();
+            const dt = new DataTransfer();
+            dt.items.add(new File([blob], 'last.png', { type: blob.type || 'image/png' }));
+            input.files = dt.files;
+            input.dispatchEvent(new Event('change'));
+        } catch (e) { say('That image could not be read.'); }
+    }
     function thumbMenu(btn, input) {
         closeThumbMenu();
         const say = t => { if (typeof Toast !== 'undefined') Toast.show({ text: t, duration: 'short' }); };
@@ -499,18 +531,7 @@
         m.className = 'modal';
         m.innerHTML = '<div class="thumb-menu-box"><button type="button" class="btn-small" data-k="last"><i data-lucide="history" width="16" height="16"></i>USE LAST IMAGE</button><button type="button" class="btn-small" data-k="file"><i data-lucide="image" width="16" height="16"></i>CHOOSE FILE</button></div>';
         m.querySelector('[data-k="file"]').onclick = () => { closeThumbMenu(); input.click(); };
-        m.querySelector('[data-k="last"]').onclick = async () => {
-            closeThumbMenu();
-            const url = await lastImageUrl();
-            if (!url) return say('No images in History yet');
-            try {
-                const blob = await fetchImageBlob(url);
-                const dt = new DataTransfer();
-                dt.items.add(new File([blob], 'last.png', { type: blob.type || 'image/png' }));
-                input.files = dt.files;
-                input.dispatchEvent(new Event('change'));
-            } catch (e) { say('That image could not be read.'); }
-        };
+        m.querySelector('[data-k="last"]').onclick = () => { closeThumbMenu(); useLastImage(input); };
         document.body.appendChild(m);
         if (window.lucide) lucide.createIcons();
         // Under the thumbnail, its left edge on the thumbnail's; above it if there isn't room below.
@@ -552,6 +573,7 @@
         const modal = document.createElement('div');
         modal.id = 'loraVariantEditor';
         modal.className = 'modal';
+        modal.dataset.lora = name;  // for Prompt Auto-Formatting (ui.js): the LoRA's architecture
         modal.innerHTML = `
             <div class="modal-content pin-scroll" style="max-height: 85vh; overflow-y: auto;">
                 <div class="modal-header">
@@ -569,14 +591,17 @@
                             <span class="lv-thumb-badge"><i data-lucide="image-plus" width="13" height="13"></i></span>
                         </button>
                         <input type="file" id="lvThumbInput" accept="image/*" class="hidden">
-                        <div class="lv-thumb-hint">Tap to choose a thumbnail. Without one, the variant uses the LoRA's.</div>
-                    </div>
-                    <div>
-                        <label style="display:flex; justify-content:space-between;">
-                            <span>Weight</span>
-                            <span id="lvWeightDisplay" class="slider-val"></span>
-                        </label>
-                        <div class="slider-fake-thumb-wrap" style="margin-top:11px;"><input type="range" id="lvWeight" class="orange-slider thumb-only-slider" min="-2" max="2" step="0.05"><div class="slider-fake-thumb" data-for="lvWeight"></div></div>
+                        <div class="lv-side">
+                            <div>
+                                <label style="display:flex; justify-content:space-between;">
+                                    <span>Weight</span>
+                                    <span id="lvWeightDisplay" class="slider-val"></span>
+                                </label>
+                                <div class="slider-fake-thumb-wrap" style="margin-top:11px;"><input type="range" id="lvWeight" class="orange-slider thumb-only-slider" min="-2" max="2" step="0.05"><div class="slider-fake-thumb" data-for="lvWeight"></div></div>
+                            </div>
+                            <div class="lv-thumb-hint">Tap to choose a thumbnail. Without one, the variant uses the LoRA's.</div>
+                            <div class="lv-thumb-btns"><button type="button" class="btn-small" id="lvThumbLast">LAST IMAGE</button><button type="button" class="btn-small" id="lvThumbFile">CHOOSE FILE</button></div>
+                        </div>
                     </div>
                     <div>
                         <label for="lvTrigger">Prompt</label>
@@ -585,6 +610,23 @@
                     <div>
                         <label for="lvNegative">Additional Negative Prompts</label>
                         <textarea id="lvNegative" rows="3" style="margin-top:5px;"></textarea>
+                    </div>
+                    <div id="lvSliderRow" class="hidden">
+                        <div class="row" style="gap:10px; align-items:flex-start;">
+                            <div class="col" style="flex:1; min-width:0; gap:0;">
+                                <label for="lvSliderName">Slider Name</label>
+                                <input type="text" id="lvSliderName" maxlength="20" style="margin-top:5px;" oninput="keepSliderNameFitting(this)">
+                            </div>
+                            <div class="col" style="flex:none; gap:0;">
+                                <label for="lvSliderMin">Weight Range</label>
+                                <div class="row lora-cfg-range" style="margin-top:5px;">
+                                    <input type="number" id="lvSliderMin" step="0.5" aria-label="Lowest weight">
+                                    <span>–</span>
+                                    <input type="number" id="lvSliderMax" step="0.5" aria-label="Highest weight">
+                                </div>
+                            </div>
+                        </div>
+                        <p class="cfg-hint ui-hint lv-thumb-hint" style="margin: 6px 0 0;">Used while it's the only variant of this LoRA in the prompt; with two or more, the LoRA's own. Blank: the LoRA's.</p>
                     </div>
                     <div class="row pin-foot" style="gap:10px; margin-top:4px;">
                         <button type="button" class="btn-small btn-cancel" style="flex:1;" onclick="LoraVariants.closeEditor()">CANCEL</button>
@@ -634,12 +676,27 @@
         triggerEl.value = existing ? existing.trigger || '' : (cfg.trigger || '');
         negEl.value = existing ? existing.negative || '' : '';
         negEl.placeholder = "Added to the parent's negative prompts";
+        // Slider Name: shown when the LoRA has a slider (or Forge Couple gives every LoRA one).
+        const sliderEl = modal.querySelector('#lvSliderName');
+        sliderEl.value = existing && existing.sliderName ? String(existing.sliderName).toUpperCase() : '';
+        sliderEl._fitVal = sliderEl.value;
+        sliderEl.placeholder = (vName || (typeof splitLoraName === 'function' ? splitLoraName(name)[0] : name)).toUpperCase().slice(0, 20);
+        // Weight Range: the variant's own, else blank with the LoRA's shown grey.
+        const lr = typeof loraSliderRange === 'function' ? loraSliderRange(cfg) : [0.5, 1.5];
+        const minEl = modal.querySelector('#lvSliderMin'), maxEl = modal.querySelector('#lvSliderMax');
+        const own = existing && Number.isFinite(parseFloat(existing.sliderMin)) && Number.isFinite(parseFloat(existing.sliderMax));
+        minEl.value = own ? existing.sliderMin : ''; maxEl.value = own ? existing.sliderMax : '';
+        minEl.placeholder = lr[0]; maxEl.placeholder = lr[1];
+        const sliderOn = !!((window.LoraSliders && LoraSliders.hasSlider(name)) || (window.ForgeCouple && ForgeCouple.allSliders && ForgeCouple.allSliders()));
+        modal.querySelector('#lvSliderRow').classList.toggle('hidden', !sliderOn);
         // Rows and Auto-Expand Prompt Boxes as the LoRA's own boxes (cfg.js).
         if (typeof applyPromptBoxHeights === 'function') applyPromptBoxHeights();
         if (existing) loadThumbInto(modal.querySelector('#lvThumbImg'), existing.id);
 
         const thumbInput = modal.querySelector('#lvThumbInput');
         modal.querySelector('#lvThumbPick').onclick = e => thumbMenu(e.currentTarget, thumbInput);
+        modal.querySelector('#lvThumbLast').onclick = () => useLastImage(thumbInput);
+        modal.querySelector('#lvThumbFile').onclick = () => thumbInput.click();
         thumbInput.onchange = async () => {
             const file = thumbInput.files && thumbInput.files[0];
             thumbInput.value = '';
@@ -673,11 +730,18 @@
             entry.weight = Number.isNaN(w) ? null : w;
             entry.trigger = triggerEl.value.trim();
             entry.negative = negEl.value.trim();
+            const sn = sliderEl.value.trim().toUpperCase().slice(0, 20);
+            if (sn) entry.sliderName = sn; else delete entry.sliderName;
+            // Both ends typed (and different): the variant's range; otherwise the LoRA's.
+            const a = parseFloat(minEl.value), b = parseFloat(maxEl.value);
+            if (Number.isFinite(a) && Number.isFinite(b) && a !== b) { entry.sliderMin = Math.min(a, b); entry.sliderMax = Math.max(a, b); }
+            else { delete entry.sliderMin; delete entry.sliderMax; }
             if (!existing) data[name] = list(name).concat(entry);
             save();
             if (pendingThumb) await putThumb(entry.id, pendingThumb);
             closeEditor();
             rerender();
+            if (window.LoraSliders) LoraSliders.refreshAll();
             if (typeof Toast !== 'undefined') Toast.show({ text: 'Saved', duration: 'short' });
         };
         if (window.lucide) lucide.createIcons();
@@ -691,8 +755,55 @@
             delete data[n];
         });
         Object.keys(loras).filter(isGone).forEach(n => delete loras[n]);
+        Object.keys(made).filter(isGone).forEach(n => delete made[n]);
         parentThumbNames().filter(isGone).forEach(n => setParentThumb(n, null));
         save();
+    }
+
+    // A LoRA renamed on the PC (FILE ON THE PC, civitai.js): its variants and thumbnail under the new name.
+    async function renameFor(a, b) {
+        if (a === b) return;
+        if (Object.prototype.hasOwnProperty.call(data, a)) { data[b] = data[a]; delete data[a]; }
+        if (enabledFor(a)) { loras[b] = loras[a]; delete loras[a]; }
+        if (made[a]) { made[b] = made[a]; delete made[a]; }
+        if (expanded.has(a)) { expanded.delete(a); expanded.add(b); }
+        save();
+        const t = await parentThumbLoaded(a);
+        if (t) { await setParentThumb(b, t); await setParentThumb(a, null); }
+    }
+
+    // An update of a LoRA under a new file name (civitai.js): its variants copied (new ids, thumbnails too), unless it has its own.
+    async function copyFor(a, b) {
+        if (a === b) return;
+        if (list(a).length && !list(b).length) {
+            const out = [];
+            for (const v of list(a)) {
+                const id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t = await getThumb(v.id);
+                if (t) await putThumb(id, t);
+                out.push(Object.assign(JSON.parse(JSON.stringify(v)), { id }));
+            }
+            data[b] = out;
+        }
+        if (enabledFor(a) && !enabledFor(b)) loras[b] = Object.assign({}, loras[a]);
+        if (made[a]) made[b] = [...new Set((made[b] || []).concat(made[a]))];
+        save();
+    }
+
+    // Variants for a LoRA's trigger word sets (civitai.js setsOf(): { key, name, trigger }): only sets not made before
+    // for it (renamed, edited or deleted ones stay as they are), Variants turned on for it. Returns how many were added.
+    function addMade(name, sets) {
+        if (!name || !Array.isArray(sets)) return 0;
+        const done = new Set((made[name] || []).concat(list(name).map(v => v.src).filter(Boolean)));
+        const add = sets.filter(x => x && x.key && !done.has(x.key));
+        add.forEach(x => {
+            data[name] = list(name).concat({ id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: String(x.name || '').slice(0, 40), weight: null, trigger: String(x.trigger || ''), negative: '', pinned: false, src: x.key });
+            done.add(x.key);
+        });
+        made[name] = [...done];
+        if (add.length && !enabledFor(name)) loras[name] = { showAdd: true };
+        save();
+        if (add.length) { try { rerender(); } catch (e) {} }
+        return add.length;
     }
 
     // ---- backup / restore (zip, stored without compression) ----
@@ -810,7 +921,7 @@
     }
 
     // Every custom per-LoRA setting: configs, names, ADetailer links, favourites (LoRA and folder) and variants.
-    const BASE_KEYS = ['bojroLoraConfigs', 'bojroLoraUserRenames', 'bojroLoraLinkDisabled', 'bojroFolderFavs', 'bojroLoraGroups', STORE_KEY, LORAS_KEY];
+    const BASE_KEYS = ['bojroLoraConfigs', 'bojroLoraUserRenames', 'bojroLoraLinkDisabled', 'bojroFolderFavs', 'bojroLoraGroups', STORE_KEY, LORAS_KEY, MADE_KEY, 'bojroLoraArchive'];
     const isBackupKey = k => BASE_KEYS.includes(k) || k.startsWith('bojroLoraFavs');
     function backupKeys() {
         const keys = BASE_KEYS.slice();
@@ -952,11 +1063,11 @@
         // The thumbnail store for others (loragroups.js): every thumbnail whose key starts with prefix; url null removes one.
         readThumbs: prefix => allThumbs(IDBKeyRange.bound(prefix, prefix + '\uffff')),
         storeThumb: (key, url) => (url ? putThumb(key, url) : deleteThumb(key)),
-        namesWithVariants, clearFor, backup, preload,
+        namesWithVariants, clearFor, renameFor, copyFor, addMade, backup, preload,
         // For Backup & Restore (backup.js).
         backupFiles, readBackup, restoreBackup, backupKeys, isBackupKey, makeZip, readZip, bytesToB64, writeBig,
         // For the checks in this repo's test runs.
-        _reload: () => { data = readObj(STORE_KEY); loras = readObj(LORAS_KEY); }
+        _reload: () => { data = readObj(STORE_KEY); loras = readObj(LORAS_KEY); made = readObj(MADE_KEY); lastVarSigs = varSigs(); }
     };
     window.LoraVariants = api;
 })();

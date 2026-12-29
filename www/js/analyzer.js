@@ -16,9 +16,10 @@
         'cfg': 'CFG',
         'size': 'Size',
         'seed': 'Seed',
+        'variation seed': 'Variation seed',
         'model': 'Model'
     };
-    const PRIMARY_ORDER = ['Steps', 'Sampler', 'Scheduler', 'CFG', 'Size', 'Seed', 'Model'];
+    const PRIMARY_ORDER = ['Steps', 'Sampler', 'Scheduler', 'CFG', 'Size', 'Seed', 'Variation seed', 'Model'];
 
     // { primary: [{label, value}, ...in PRIMARY_ORDER], more: [...everything else] }
     function groupSettings(paramsLine, seed, skip) {
@@ -78,8 +79,71 @@
         val.textContent = value;
         chip.appendChild(key);
         chip.appendChild(val);
-        chip.addEventListener('click', () => window.copyAnalyzerText(copyText, chip));
+        // A LoRA / Model with the browser on (chip._find): a tap opens its page in the browser (installed or not), a long
+        // press copies (an installed LoRA: its tag with its trigger words, chip._copy).
+        let held = null, wasHeld = false;
+        chip.addEventListener('pointerdown', () => { wasHeld = false; if (chip._find) held = setTimeout(() => { wasHeld = true; if (navigator.vibrate) try { navigator.vibrate(15); } catch (x) {} }, 500); });
+        chip.addEventListener('pointerup', () => { if (wasHeld) window.copyAnalyzerText(chip._copy || copyText, chip); });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => chip.addEventListener(ev, () => clearTimeout(held)));
+        chip.addEventListener('contextmenu', e => { if (chip._find) e.preventDefault(); });
+        chip.addEventListener('click', () => {
+            if (wasHeld) { wasHeld = false; return; }
+            // An installed LoRA: its tag with its trigger words (chip._copy, read when the list answers).
+            if (chip._find) chip._find(); else window.copyAnalyzerText(chip._copy || copyText, chip);
+        });
         return chip;
+    }
+    // ---- installed or not: LoRAs (below) and the checkpoint ----
+    const browserOn = () => { try { return localStorage.getItem('bojroShowCivitai') === 'true' && !!window.CivitaiTab; } catch (e) { return false; } };
+    const FIND_ICON = '<svg class="ana-chip-find" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+    // Marks a chip installed / not installed; with the browser on, installed or not: the search icon and a tap that opens
+    // it in the browser (a long press copies).
+    function markChip(chip, installed, keyText, find) {
+        chip.classList.remove('lora-installed', 'lora-missing');
+        chip.classList.add(installed ? 'lora-installed' : 'lora-missing');
+        if (!installed) chip.querySelector('.ana-chip-key').textContent = keyText;
+        if (!browserOn()) return;
+        chip._find = find;
+        if (!chip.querySelector('.ana-chip-find')) chip.querySelector('.ana-chip-val').insertAdjacentHTML('beforeend', FIND_ICON);
+    }
+    // Forge's checkpoints (cached for a few minutes), or null.
+    let ckptCache = null;
+    async function getCheckpoints() {
+        if (typeof HOST === 'undefined' || !HOST) return null;
+        if (ckptCache && ckptCache.host === HOST && Date.now() - ckptCache.at < 5 * 60 * 1000) return ckptCache.list;
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4000);
+            const res = await fetch(`${HOST}/sdapi/v1/sd-models`, { headers: typeof getHeaders === 'function' ? getHeaders() : {}, signal: controller.signal });
+            clearTimeout(timer);
+            if (!res.ok) return null;
+            const list = await res.json();
+            if (!Array.isArray(list)) return null;
+            ckptCache = { at: Date.now(), host: HOST, list };
+            return list;
+        } catch (e) { return null; }
+    }
+    // The image's checkpoint among Forge's: by its short hash, else by name (no folder, file type or hash, any case).
+    const stemOf = t => String(t || '').replace(/\s*\[[0-9a-f]+\]\s*$/i, '').split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|gguf|pt|pth|bin|sft)$/i, '').trim().toLowerCase();
+    function haveCheckpoint(list, info) {
+        const hash = String(info.modelHash || '').toLowerCase();
+        return list.some(m => (hash && [m.hash, m.sha256, (/\[([0-9a-f]+)\]\s*$/i.exec(m.title || '') || [])[1]].some(h => h && String(h).toLowerCase().startsWith(hash)))
+            || (info.model && [m.model_name, m.title, m.filename].some(n => n && stemOf(n) === stemOf(info.model))));
+    }
+    function markModel(chip, info) {
+        if (!chip || !(info.model || info.modelHash)) return;
+        chip.classList.add('ana-chip-model');
+        const myToken = typeof anaLoadToken !== 'undefined' ? anaLoadToken : null;
+        getCheckpoints().then(list => {
+            if (!list || (myToken !== null && myToken !== anaLoadToken)) return;
+            markChip(chip, haveCheckpoint(list, info), 'Model \u00b7 not installed', () => CivitaiTab.findFor({ kind: 'checkpoint', name: info.model || '', hash: info.modelHash || '' }));
+        });
+    }
+    // "Lora hashes" in the image's settings: name -> hash.
+    function loraHashes(params) {
+        const out = new Map(), m = /Lora hashes:\s*"([^"]*)"/i.exec(String(params || ''));
+        if (m) m[1].split(',').forEach(p => { const i = p.lastIndexOf(':'); if (i > 0) out.set(p.slice(0, i).trim().toLowerCase(), p.slice(i + 1).trim()); });
+        return out;
     }
 
     function renderSettings(info) {
@@ -101,6 +165,7 @@
         box.classList.remove('hidden');
         groups.primary.forEach(g => chips.appendChild(makeChip(g.label, g.value, g.value)));
         groups.more.forEach(g => more.appendChild(makeChip(g.label, g.value, g.value)));
+        markModel([...chips.children, ...more.children].find(c => c.querySelector('.ana-chip-key').textContent === 'Model'), info);
         if (groups.more.length) {
             moreBtn.textContent = `More (${groups.more.length})`;
             moreBtn.classList.remove('hidden');
@@ -120,21 +185,35 @@
     // ---- prompt cards: collapse when long ----
 
     const COLLAPSED_PX = 68; // keep in step with .ana-text.ana-collapsed (style.css)
+    const ANA_OPEN = 'bojroAnaOpen';
 
     // A prompt with LoRA tags orange and wildcard syntax cyan, as in the prompt box (HTML).
-    function colourPrompt(text) {
+    function colourPrompt(text, wild) {
+        // Tags the image's wildcard picks gave: cyan (TRY's way).
+        if (wild && window.WcAdvanced && WcAdvanced.wildHtml) return WcAdvanced.wildHtml(text, wild).html;
         // Color-coded prompts on: brackets, weights and the rest too, as in the prompt boxes.
         if (window.PromptColors && PromptColors.on()) return PromptColors.html(text, false);
         const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
         return esc(text).replace(/&lt;(?:lora|lyco):[^&]*?&gt;|__[^_\s](?:(?!__)[^\n])*?__|\{[^{}\n]*\|[^{}\n]*\}/gi,
             m => `<span class="${m.startsWith('&lt;') ? 'lo' : 'wc'}">${m}</span>`);
     }
+    // The tags the analyzed image's wildcard picks gave (plain tags), as a test; null when its picks aren't known.
+    function picksWild() {
+        const wc = window.anaPicks, E = window.WcEngine;
+        if (!wc || !Array.isArray(wc.picks) || !E) return null;
+        const got = new Set();
+        wc.picks.forEach(p => { if (typeof p.pick === 'string') p.pick.split(/,|\n|\bBREAK\b/).forEach(t => { const k = E.plainTag(t.replace(/<[^<>]*>/g, ' ')); if (k) got.add(k); }); });
+        if (!got.size) return null;
+        // A pick inside a typed tag ("__colour__ dress" gave "red dress"): those words only, the longest such.
+        const words = [...got].sort((x, y) => y.length - x.length);
+        return k => got.has(k) || words.find(w => (' ' + k + ' ').indexOf(' ' + w + ' ') >= 0) || false;
+    }
     // The coloured copy shown in place of the (read-only) box, which keeps the text for copying.
     function paintColour(textareaId) {
         const el = document.getElementById(textareaId);
         let view = el.parentElement.querySelector(':scope > .ana-colour');
         if (!view) { view = document.createElement('div'); view.className = 'ana-colour'; el.after(view); }
-        view.innerHTML = colourPrompt(el.value);
+        view.innerHTML = colourPrompt(el.value, textareaId === 'anaMetaPos' ? picksWild() : null);
         el.style.display = 'none';
         return view;
     }
@@ -145,8 +224,10 @@
         wrap.classList.remove('ana-collapsed');
         const view = paintColour(textareaId);
         if (view.scrollHeight > COLLAPSED_PX + 6) {
-            wrap.classList.add('ana-collapsed');
-            btn.textContent = 'Show more';
+            // Opened last time (Show more): opened again until Show less.
+            const open = localStorage.getItem(ANA_OPEN) === 'true';
+            wrap.classList.toggle('ana-collapsed', !open);
+            btn.textContent = open ? 'Show less' : 'Show more';
             btn.classList.remove('hidden');
         } else {
             btn.classList.add('hidden');
@@ -166,11 +247,17 @@
                 btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'ana-more-btn';
-                btn.onclick = () => { const folding = !t.classList.contains('ana-collapsed'); t.classList.toggle('ana-collapsed', folding); btn.textContent = folding ? 'Show more' : 'Show less'; };
+                btn.onclick = () => {
+                    const folding = !t.classList.contains('ana-collapsed');
+                    try { localStorage.setItem(ANA_OPEN, folding ? 'false' : 'true'); } catch (e) {}
+                    t.classList.toggle('ana-collapsed', folding); btn.textContent = folding ? 'Show more' : 'Show less';
+                };
                 reg.appendChild(btn);
             }
-            t.classList.add('ana-collapsed');
-            btn.textContent = 'Show more';
+            // Opened last time (Show more here or on the prompt): opened again.
+            const open = localStorage.getItem(ANA_OPEN) === 'true';
+            t.classList.toggle('ana-collapsed', !open);
+            btn.textContent = open ? 'Show less' : 'Show more';
         });
     }
     // Re-measures the prompt boxes; they size to 0 when the image is analysed while the tab is hidden.
@@ -188,6 +275,7 @@
         const collapsing = !wrap.classList.contains('ana-collapsed');
         wrap.classList.toggle('ana-collapsed', collapsing);
         btn.textContent = collapsing ? 'Show more' : 'Show less';
+        try { localStorage.setItem(ANA_OPEN, collapsing ? 'false' : 'true'); } catch (e) {}
     };
 
     // ---- LoRAs in the prompt ----
@@ -222,15 +310,28 @@
             });
             clearTimeout(timer);
             if (!res.ok) return null;
-            const names = namesFrom(await res.json());
-            installedCache = { at: Date.now(), host: HOST, names };
+            const list = await res.json();
+            const names = namesFrom(list);
+            installedCache = { at: Date.now(), host: HOST, names, list: Array.isArray(list) ? list : [] };
             return names;
         } catch (e) {
             return null;
         }
     }
 
-    function renderLoras(promptText) {
+    // An installed LoRA's trigger words (its settings, else its .json on the PC), by its tag name.
+    async function triggerOf(lower) {
+        const all = (window.LoraManager && LoraManager.allLoras && LoraManager.allLoras.length ? LoraManager.allLoras : (installedCache && installedCache.list)) || [];
+        const l = all.find(x => String(x.name).toLowerCase() === lower || String(x.alias).toLowerCase() === lower);
+        const name = l ? l.name : Object.keys(typeof loraConfigs !== 'undefined' ? loraConfigs : {}).find(n => n.toLowerCase() === lower);
+        if (!name) return '';
+        try {
+            const c = typeof loadSidecarConfig === 'function' ? await loadSidecarConfig(name, l && l.path) : loraConfigs[name];
+            return String((c && c.trigger) || '').split('\n').map(x => x.trim()).filter(Boolean).join(', ').replace(/,\s*$/, '');
+        } catch (e) { return ''; }
+    }
+
+    function renderLoras(promptText, params) {
         const holder = document.getElementById('anaPromptLoras');
         holder.textContent = '';
         const found = [];
@@ -247,25 +348,32 @@
         const chips = found.map(f => {
             const chip = makeChip('LoRA', f.weight ? `${f.name} \u00b7 ${f.weight}` : f.name, f.tag, 'ana-chip-lora');
             holder.appendChild(chip);
-            return { chip, name: f.name.toLowerCase() };
+            return { chip, name: f.name.toLowerCase(), shown: f.name, tag: f.tag };
         });
+        const hashes = loraHashes(params);
+        // With the browser on: what a tap and a hold do (off: a tap copies, no hint).
+        if (browserOn()) {
+            const hint = document.createElement('div');
+            hint.className = 'ui-hint ana-lora-hint';
+            hint.textContent = 'Tap: browser page \u00b7 Hold: copy';
+            holder.appendChild(hint);
+        }
 
         // Chips show as "not known yet" and are updated when the server answers.
         const myToken = typeof anaLoadToken !== 'undefined' ? anaLoadToken : null;
         getInstalledLoraNames().then(names => {
             if (!names) return;
             if (myToken !== null && myToken !== anaLoadToken) return;
-            chips.forEach(({ chip, name }) => {
-                const installed = names.has(name);
-                chip.classList.add(installed ? 'lora-installed' : 'lora-missing');
-                if (!installed) chip.querySelector('.ana-chip-key').textContent = 'LoRA \u00b7 not installed';
+            chips.forEach(({ chip, name, shown, tag }) => {
+                markChip(chip, names.has(name), 'LoRA \u00b7 not installed', () => CivitaiTab.findFor({ kind: 'lora', name: shown, hash: hashes.get(name) || '' }));
+                if (names.has(name)) triggerOf(name).then(t => { if (t) chip._copy = `${tag}, ${t}`; });
             });
         });
     }
 
     // ---- entry points ----
 
-    // An image made with Forge Couple: its background and regions in boxes of their own, details to open (item 81).
+    // An image made with Forge Couple: its background and regions in boxes of their own, details to open.
     function renderCouple(info) {
         const fc = window.ForgeCouple && ForgeCouple.parseInfo ? ForgeCouple.parseInfo(info) : null;
         const wrap = document.getElementById('anaMetaPosWrap');
@@ -308,7 +416,7 @@
         document.getElementById('anaMetaPos').value = info.pos || '(empty)';
         setUpCollapsible('anaMetaPos');
         info.__fc = !!renderCouple(info);
-        renderLoras(info.pos);
+        renderLoras(info.pos, info.params);
 
         const negBox = document.getElementById('anaMetaNegBox');
         if (info.neg) {
@@ -503,13 +611,16 @@
         }).observe(view, { attributes: true, attributeFilter: ['class'] });
     })();
 
-    // Shown or hidden depending on whether the image is on screen (also fires when it is removed).
+    // Shown once the SEND TO buttons (the last of the image's controls) are off the top; hidden again as they come back
+    // (also fires when the image is removed and they're hidden).
     (function observeImage() {
-        const gallery = document.getElementById('anaGallery');
+        const gallery = document.getElementById('anaSendBlock');
         if (!gallery || typeof IntersectionObserver === 'undefined') return;
         new IntersectionObserver((entries) => {
             const entry = entries[entries.length - 1];
-            imageScrolledOff = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+            // Above the band the bar takes (not below the screen): its bottom at or above the band's edge. Hidden: never.
+            const r = entry.boundingClientRect, edge = entry.rootBounds ? entry.rootBounds.top : STICKY_BAR_PX;
+            imageScrolledOff = !entry.isIntersecting && r.height > 0 && r.bottom <= edge + 1;
             applyStickyVisibility();
         }, { rootMargin: `-${STICKY_BAR_PX}px 0px 0px 0px`, threshold: 0 }).observe(gallery);
     })();

@@ -28,9 +28,15 @@
         try { data = await r.json(); } catch (e) {}
         if (target !== host()) throw new Error('Forge address changed.');
         if (r.status === 401) ForgeAuth.update(null);
-        if (!r.ok) { const e = new Error((data && (data.error || data.detail)) || `the bridge answered ${r.status}`); e.status = r.status; throw e; }
+        if (!r.ok) {
+            const e = new Error((data && (data.error || data.detail)) || `the bridge answered ${r.status}`); e.status = r.status;
+            // Refused for a permission the PC changed: what it allows now is read again.
+            if (refused(r.status, e.message)) setTimeout(() => probe(true), 0);
+            throw e;
+        }
         return data;
     }
+    const refused = (status, msg) => status === 403 || /Resolver Bridge tab/i.test(msg || '');
 
     // ---- what the bridge says (null: not read yet, or no bridge 1.4.0) ----
     let sys = null, checkedAt = 0, checking = false, busy = '';
@@ -40,9 +46,11 @@
     let why = 'loading';
     async function load(check, ms) {
         let s;
-        try { s = await call('system' + (check ? '?check=1' : ''), null, check ? 300000 : ms || 8000); }
+        try { s = await call('system?rivals=1' + (check ? '&check=1' : ''), null, check ? 300000 : ms || 8000); }
         catch (e) { missAt = Date.now(); why = e.status === 404 ? 'absent' : 'offline'; throw e; }
         sys = s; loadedAt = Date.now(); why = '';
+        // What the PC allows now (our bridge 1.8 says it in each read).
+        if (s && s.capabilities) ForgeAuth.setCaps(s.capabilities);
         if (!s.allowed) s.restartable = false;
         noteOff(s);
         if (check) { checkedAt = Date.now(); put(CHECKED, String(checkedAt)); }
@@ -59,6 +67,10 @@
         const xs = (s && s.extensions) || [];
         if (!xs.some(e => 'loaded' in e)) return;  // an older bridge: not known
         const next = new Set(xs.filter(e => e.installed && e.loaded === false).map(e => e.key));
+        // Two ADetailers (bridge 1.6.7): ADetailer is off only when neither is running.
+        if (xs.some(e => e.key === 'adetailerultimate' && e.installed && e.loaded !== false)) next.delete('adetailer');
+        else if (next.has('adetailerultimate') && !xs.some(e => e.key === 'adetailer' && e.installed)) next.add('adetailer');
+        next.delete('adetailerultimate');
         if ([...next].sort().join() === [...offNow].sort().join()) return;
         offNow = next;
         put(OFF_KEY, JSON.stringify([...next]));
@@ -87,8 +99,12 @@
         if (target !== host() || seq !== probeId) return;
         ForgeAuth.update(i);
         present = ForgeAuth.ready();
-        ver = String(i?.apiVersion || i?.version || '');
-        oldVer = i && !i.tokenRequired ? ver : '';
+        // The bridge's feature level gates the features that need it (a bridge without one has the base features).
+        ver = String((i && i.featureLevel) || '');
+        put('bojroBridgeVer', ver);
+        if (present) ForgeAuth.previewKey?.();
+        noteRunning(present ? i : null);
+        oldVer = i && !i.tokenRequired ? String(i.version || '') : '';
         if (!present) {
             sys = null;
             offNow.clear();
@@ -96,8 +112,16 @@
             paintOff();
         }
         paintCfg();
+        if (present && window.CivitaiTab && CivitaiTab.checkGone) setTimeout(() => { try { CivitaiTab.checkGone(); } catch (e) {} }, 4000);
         if (present && !checking) {
             try { await load(false); } catch (e) { sys = null; }
+            paintCfg();
+        }
+        // Updates looked for quietly at most every 12 hours (the dot on FORGE & EXTENSIONS), when the PC allows it.
+        if (present && sys?.allowed && Date.now() - (Number(get(CHECKED)) || 0) > 12 * 3600000 && !checking) {
+            checking = true;
+            try { await load(true); } catch (e) {}
+            checking = false;
             paintCfg();
         }
     }
@@ -108,6 +132,171 @@
         document.querySelector('#cfgForgeSys .fx-cfg-restart')?.classList.toggle('hidden', !ForgeAuth.allowed('restart') || !sys?.restartable);
         const u = get(UPD) || '';
         document.querySelector('#cfgForgeSys .fx-cfg-ext')?.classList.toggle('fx-dot', !!u && u !== (get(SEEN_UPD) || ''));
+        paintSettings();
+    }
+
+    // ---- Forge settings that need a restart or a UI reload (bridge 1.6.6: what Forge runs with, /reload-ui) ----
+    // Saved values come from Forge's options (bojroForgeResStep, ui.js; bojroForgeAdTabs here), what it runs with from
+    // the bridge's info (bojroForgeResStepRun, bojroForgeAdTabsRun; empty when ADetailer isn't loaded).
+    const RUN_STEP = 'bojroForgeResStepRun', RUN_TABS = 'bojroForgeAdTabsRun', SAVED_TABS = 'bojroForgeAdTabs';
+    // The bridge's feature level; one without it has the base features (1.6.6).
+    const level = () => ver || (present ? '1.6.6' : '');
+    const settable = () => !!present && atLeast(level(), '1.6.6');
+    let adClassesRequest = 0;
+    function noteRunning(i) {
+        const request = ++adClassesRequest;
+        if (i && (i.adKind === 'ultimate' || i.adKind === 'neo') && typeof setAdetailerKind === 'function'
+            && (localStorage.getItem('bojroAdHost') !== HOST || adetailerKind() !== i.adKind)) {
+            setAdetailerKind(HOST, i.adKind);
+        }
+        const known = !!i && 'resStep' in i;
+        put(RUN_STEP, known && i.resStep ? String(i.resStep) : '');
+        put(RUN_TABS, known && i.adTabs != null ? String(i.adTabs) : '');
+        // Bridge 1.6.7: Max Tabs as saved in Forge (its options list leaves extension settings out).
+        bridgeSaved = !!i && i.adTabsSaved != null;
+        if (bridgeSaved) put(SAVED_TABS, String(i.adTabsSaved));
+        // Bridge 1.6.7: which ADetailer Forge loaded, told with its saved value: remembered as that one's, once Forge
+        // runs with it (between a switch and the restart, the old one is still loaded with the new one's number).
+        if (bridgeSaved && (i.adKind === 'ultimate' || i.adKind === 'neo') && i.adTabs === i.adTabsSaved) rememberAdTabs(i.adKind);
+        // Bridge 1.8: ControlNet's units, as Forge's UI was built and as saved (none while ControlNet isn't loaded).
+        put('bojroCnUnitsRun', i && i.cnUnits ? String(i.cnUnits) : '');
+        put('bojroCnUnitsSaved', i && i.cnUnitsSaved ? String(i.cnUnitsSaved) : '');
+        if (window.paintCnUnits) paintCnUnits();
+        put('bojroBridgeAdGroup', i && i.adGroup ? 'true' : '');
+        put('bojroBridgeAdWorldExclude', i && i.adWorldExclude ? 'true' : '');
+        if (i && i.adKind === 'ultimate') call('ad-classes', null, 30000).then(r => {
+            if (request !== adClassesRequest || !ForgeAuth.ready()) return;
+            put('bojroAdModelClasses', r && r.models ? JSON.stringify(r.models) : '');
+            if (window.paintAdGroupAll) paintAdGroupAll();
+        }).catch(() => {});
+        else put('bojroAdModelClasses', '');
+        if (window.paintAdGroupAll) paintAdGroupAll();
+        if (window.hrSizeHint) ['xl', 'flux', 'qwen', 'anima', 'krea'].forEach(m => window.hrSizeHint(m));
+        if (window.paintAdPassChips) paintAdPassChips();
+    }
+    let wroteTabs = null, bridgeSaved = false;
+    function noteOptions(o) {
+        if (!o || typeof o !== 'object') return;
+        if ('ad_max_models' in o) put(SAVED_TABS, String(o.ad_max_models));
+        else if (wroteTabs == null && !bridgeSaved) put(SAVED_TABS, '');
+        paintSettings();
+    }
+    function pend(id, text, btn, fn) {
+        const el = $(id);
+        if (!el) return;
+        el.classList.toggle('hidden', !text);
+        if (!text) return;
+        el.querySelector('span').textContent = text;
+        const b = el.querySelector('button');
+        b.textContent = btn; b.onclick = fn;
+    }
+    function showValue(id, v) {
+        const sel = $(id);
+        if (!sel || !v || ![...sel.options].some(o => o.value === v)) return;
+        sel.value = v;
+        if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(id);
+    }
+    function paintSettings() {
+        const ok = settable();
+        const step = get('bojroForgeResStep') || '', runStep = get(RUN_STEP) || '';
+        $('cfgResStepRow')?.classList.toggle('hidden', !(ok && step));
+        showValue('cfgResStep', step);
+        pend('cfgResStepPend', ok && step && runStep && step !== runStep ? `Forge uses ${runStep} until it restarts.` : '', 'RESTART', () => restart());
+        const runTabs = get(RUN_TABS) || '', tabs = get(SAVED_TABS) || runTabs;
+        const ad = !!(window.ShowFor && ShowFor.any('adetailer')) && !extOff('adetailer');
+        const adOk = ok && ad && !!tabs;
+        $('cfgAdTabsRow')?.classList.toggle('hidden', !adOk);
+        if (window.fitAdTabsMenu) fitAdTabsMenu(tabs);  // the menu holds Forge's value (1-15 with ADetailer Ultimate)
+        showValue('cfgAdTabs', tabs);
+        pend('cfgAdTabsPend', adOk && tabs && runTabs && tabs !== runTabs ? `Forge uses ${runTabs} until its UI reloads.` : '', 'RELOAD UI', () => reloadUi());
+        // ControlNet units (bridge 1.8 says them).
+        const runCn = get('bojroCnUnitsRun') || '', cn = get('bojroCnUnitsSaved') || runCn;
+        const cnOk = ok && !!cn && !!(window.ShowFor && ShowFor.any('controlnet'));
+        $('cfgCnUnitsRow')?.classList.toggle('hidden', !cnOk);
+        showValue('cfgCnUnits', cn);
+        pend('cfgCnUnitsPend', cnOk && runCn && cn !== runCn ? `Forge uses ${runCn} until its UI reloads.` : '', 'RELOAD UI', () => reloadUi(false, 'cn'));
+    }
+    // ControlNet units 1-5: saved in Forge, used after its UI reloads.
+    async function setCnUnits(sel) {
+        const v = Number(sel.value), old = get('bojroCnUnitsSaved') || get('bojroCnUnitsRun');
+        try {
+            await setOption('control_net_unit_count', v);
+            put('bojroCnUnitsSaved', String(v));
+        } catch (e) { showValue('cfgCnUnits', old || '3'); toast(`Couldn't change ControlNet units: ${e.message}`, true); return; }
+        paintSettings();
+        if (String(v) === (get('bojroCnUnitsRun') || '')) return;
+        reloadUi(false, 'cn');
+    }
+    async function setOption(key, value) {
+        const h = typeof getHeaders === 'function' ? getHeaders() : {};
+        const r = await fetch(`${host()}/sdapi/v1/options`, { method: 'POST', headers: { ...h, 'Content-Type': 'application/json' }, body: JSON.stringify({ [key]: value }) });
+        if (!r.ok) throw new Error(`Forge answered ${r.status}`);
+        const o = await (await fetch(`${host()}/sdapi/v1/options`, { headers: h })).json();
+        if (o && key in o) {
+            if (Number(o[key]) !== value) throw new Error("Forge didn't keep it");
+            return o;
+        }
+        // Not in Forge's options list (an extension's setting, as ADetailer's Max Tabs): the bridge reads what Forge saved.
+        if (key === 'control_net_unit_count') {
+            let i = null;
+            try { i = await call('info', null, 5000); } catch (e) { }
+            if (i && i.cnUnitsSaved != null && Number(i.cnUnitsSaved) !== value) throw new Error("Forge didn't keep it");
+            if (i) noteRunning(i);
+        }
+        if (key === 'ad_max_models') {
+            let i = null;
+            try { i = await call('info', null, 5000); } catch (e) { }
+            if (i && i.adTabsSaved != null && Number(i.adTabsSaved) !== value) throw new Error("Forge didn't keep it");
+            if (i) noteRunning(i);
+        }
+        return o;
+    }
+    async function setResStep(sel) {
+        const v = Number(sel.value), old = get('bojroForgeResStep');
+        try { const o = await setOption('res_step', v); if (window.noteForgeResStep) window.noteForgeResStep(o.res_step); }
+        catch (e) { showValue('cfgResStep', old || '64'); toast(`Couldn't change the Resolution step: ${e.message}`, true); return; }
+        paintSettings();
+        if (String(v) === (get(RUN_STEP) || '')) return;
+        const yes = await window.appConfirm(`Forge uses ${v} after it restarts. Cancels any current generations.${await dlNote()} May take a minute or two.`,
+            { title: 'Restart Forge now?', okText: 'RESTART', cancelText: 'LATER' });
+        if (yes) restart(true);
+    }
+    // Max tabs per ADetailer (one Forge setting for both): remembered for the one running, set back on a switch.
+    const TABS_BY = 'bojroAdTabsByKind';
+    const tabsBy = () => { try { return JSON.parse(get(TABS_BY)) || {}; } catch (e) { return {}; } };
+    const kindOfKey = key => (key === 'adetailerultimate' ? 'ultimate' : 'neo');
+    const tabsFor = (kind, cur) => { const t = tabsBy()[kind] || (kind === 'neo' ? Math.min(cur || 8, 8) : cur); return kind === 'neo' ? Math.min(t, 8) : t; };
+    async function putAdTabs(want) {
+        const cur = Number(get(SAVED_TABS)) || 0;
+        if (!want || want === cur || !settable()) return;
+        try { await setOption('ad_max_models', want); put(SAVED_TABS, String(want)); wroteTabs = want; paintSettings(); }
+        catch (e) { if (typeof dlog === 'function') dlog(`ADetailer max tabs not set to ${want}: ${e.message}`); }
+    }
+    // Discovery remembers supported values locally. Only explicit changes write to Forge.
+    async function rememberAdTabs(kind) {
+        const v = Number(get(SAVED_TABS)) || 0;
+        if (!v || !kind) return;
+        if (kind === 'neo' && v > 8) return;
+        const t = tabsBy(); t[kind] = v; put(TABS_BY, JSON.stringify(t));
+    }
+    // A switch (install or turn on, the other turned off): Forge gets the new one's number before the restart.
+    const adTabsForSwitch = key => putAdTabs(tabsFor(kindOfKey(key), Number(get(SAVED_TABS)) || 0));
+    const setAdTabs = sel => setAdTabsTo(Number(sel.value));
+    // asked: already agreed to the reload (the extra passes question).
+    async function setAdTabsTo(v, asked) {
+        const old = get(SAVED_TABS) || get(RUN_TABS);
+        try { await setOption('ad_max_models', v); put(SAVED_TABS, String(v)); wroteTabs = v; if (window.adetailerKind) rememberAdTabs(adetailerKind()); }
+        catch (e) { showValue('cfgAdTabs', old || ''); toast(`Couldn't change ADetailer max tabs: ${e.message}`, true); return; }
+        paintSettings();
+        if (String(v) === (get(RUN_TABS) || '')) return;
+        reloadUi(asked);
+    }
+    // The tabs Forge runs with (bridge 1.6.6), or null when not known.
+    const runningAdTabs = () => { const r = get(RUN_TABS) || get(SAVED_TABS); return settable() && r ? Number(r) : null; };
+    async function reloadUi(asked, what) {
+        const why = what === 'cn' ? "ControlNet's units change" : "ADetailer's tabs change";
+        if (!asked && !(await window.appConfirm(`${why} after Forge's UI reloads. Cancels any current generations.`, { title: 'Reload Forge UI now?', okText: 'RELOAD', cancelText: 'LATER' }))) return;
+        return restart(true, true);
     }
     // Asked again each time the app connects (also after a restart), and paused downloads picked up (civitai.js).
     const connect0 = window.connect;
@@ -127,23 +316,29 @@
     // ---- restart: the bridge answers, Forge goes, the app waits until it's back and connects again ----
     const HOLD = 'Restarting Forge...';
     let restarting = false;
-    async function restart(asked) {
+    // An ADetailer switch's max tabs still being set (adTabsForSwitch) is waited for before Forge restarts.
+    let tabsWait = null;
+    async function restart(asked, ui) {
         if (!ForgeAuth.allowed('restart')) return toast('Enable system actions in the Resolver Bridge tab in Forge on the PC.', true);
         if (restarting) return;  // a second tap while it restarts does nothing
+        if (tabsWait) { const w = tabsWait; tabsWait = null; await w; }
         if (!asked && !(await window.appConfirm(`Cancels any current generations.${await dlNote()} May take a minute or two.`, { title: 'Restart Forge?', okText: 'RESTART' }))) return;
         if (restarting) return;
         restarting = true;
-        try { await call('restart', {}); }
-        catch (e) { restarting = false; toast(`Couldn't restart Forge: ${e.message}`, true); return; }
-        if (typeof Toast !== 'undefined' && Toast) Toast.show({ text: HOLD, duration: 'hold' });
+        const hold = ui ? 'Reloading Forge UI...' : HOLD;
+        try { await call(ui ? 'reload-ui' : 'restart', {}); }
+        catch (e) { restarting = false; toast(`Couldn't ${ui ? "reload Forge's UI" : 'restart Forge'}: ${e.message}`, true); return; }
+        if (typeof Toast !== 'undefined' && Toast) Toast.show({ text: hold, duration: 'hold' });
         await sleep(RESTART_WAIT);
+        // A UI reload is quick to start: first until Forge has gone (a few seconds at most), so it isn't taken as back.
+        if (ui) { const g0 = Date.now(); while (Date.now() - g0 < 10000) { try { await call('info', null, 2000); } catch (e) { break; } await sleep(500); } }
         const t0 = Date.now();
         let back = false;
         while (Date.now() - t0 < RESTART_MAX) {
             try { await call('info', null, 4000); back = true; break; } catch (e) {}
             await sleep(RESTART_POLL);
         }
-        if (typeof Toast !== 'undefined' && Toast) Toast.dismiss(HOLD);
+        if (typeof Toast !== 'undefined' && Toast) Toast.dismiss(hold);
         restarting = false;
         if (!back) { toast("Forge isn't back yet. Check it on the PC.", true); return false; }
         toast('Forge is back');
@@ -168,12 +363,14 @@
 
     // The window keeps what it showed (UPDATING... included) until the restart question is answered, then is redrawn.
     let hold = false;
-    async function promptRestart() {
+    // known: what needs the restart, when the app knows it (an ADetailer switch): asked at once, Forge's list read behind it.
+    async function promptRestart(known) {
         hold = true;
         // Downloads asked for alongside Forge's list (not after it).
         const note = dlNote();
-        try { await load(false); } catch (e) {}
-        const p = (sys && sys.pending) || [];
+        const loading = load(false).catch(() => {});
+        if (known) loading.then(() => { if (!hold && open()) paint(); }); else await loading;
+        const p = known || (sys && sys.pending) || [];
         const done = () => { hold = false; busy = ''; if (open()) paint(); };
         if (!p.length) return done();
         const list = p.length === 1 ? p[0] : `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}`;
@@ -197,6 +394,8 @@
         m.classList.remove('hidden');
         shown.clear();
         put(SEEN_UPD, get(UPD) || ''); paintCfg();
+        // Nothing read yet (or another Forge since): "Reading Forge...", not the last Forge's list.
+        if (!sys) paint();
         await probe(true);
         if (!present) { paint(); return; }
         paint();
@@ -265,12 +464,13 @@
         const b = sys.bridge || {};
         const exts = (b.key ? [b] : []).concat(sys.extensions || []);
         if (!b.key) out.push({ id: 'bridge', group: 'EXTENSIONS THE APP USES', name: 'Resolver Bridge', use: 'Browser, restarts and updates', status: b.version, cls: 'fx-ok', notes: '', upd: false, act: null });
-        const manage = allowed && atLeast(ver || b.version, '1.5.7');
+        const manage = allowed && atLeast(level() || b.version, '1.5.7');
         exts.forEach((e, k) => {
             const it = { id: e.key, name: e.name, use: e.use };
             extOf[e.key] = e;
             if (manage && e.installed && e.key !== 'bridge') it.ctl = { on: e.enabled !== false };
             if (k === 0 && b.key) it.group = 'EXTENSIONS THE APP USES';
+            if (e.key === 'adetailer' && exts.some(x => x.key === RIVAL.adetailer)) it.pre = '<div class="fx-use fx-hint fx-pair-hint">Only one ADetailer can be on. Turning one on turns the other off.</div>';
             // The bridge (1.5.6 and later) also says which version its new changes bring.
             const ver = e.version ? `${e.version}${e.latest && e.count ? ` → ${e.latest}` : ''} · ` : '';
             if (e.key === 'bridge' && e.manualUpdate) {
@@ -278,7 +478,7 @@
             } else if (!e.installed) Object.assign(it, { status: 'NOT INSTALLED', cls: 'fx-new', act: allowed ? ['INSTALL', () => doInstall(e)] : null });
             else {
                 const n = e.count || 0, off = e.enabled === false && e.loaded === undefined ? ' · TURNED OFF IN FORGE' : '';
-                const nc = n ? `${n} NEW CHANGE${n === 1 ? '' : 'S'}` : '';
+                const nc = n ? `${n} NEW ${e.zip ? 'RELEASE' : 'CHANGE'}${n === 1 ? '' : 'S'}` : '';  // zip: bridge 1.8.1 from its release ZIP
                 // 1.5.7 says what Forge started with (loaded) as well as its list now (enabled): a change waits for a restart.
                 const sw = e.loaded === undefined ? null : e.enabled === false ? (e.loaded ? ['OFF AFTER A RESTART', 'fx-upd'] : [`OFF IN FORGE${n ? ' · ' + nc : ''}`, n ? 'fx-upd' : 'fx-off'])
                     : !e.loaded ? ['ON AFTER A RESTART', 'fx-upd'] : null;
@@ -310,7 +510,7 @@
             if (!sys.allowed) ban.push('<div class="fx-ban">Read only. Open the Resolver Bridge tab in Forge on the PC to enable updates and restarts.</div>');
             const cp = sys.bridge && sys.bridge.copies;
             if (cp && cp.length) {
-                if (sys.allowed && atLeast(ver || sys.bridge.version, '1.5.7')) cp.forEach(f => ban.push(`<div class="fx-ban fx-ban-warn fx-pend"><span>Another copy of Resolver Bridge is in Forge's extensions folder (${esc(f)}).</span><button type="button" class="btn-small fx-rm" data-fx="rmcopy" data-id="${esc(f)}"${busy ? ' disabled' : ''}>${busy === 'copy:' + f ? 'REMOVING...' : 'REMOVE'}</button></div>`));
+                if (sys.allowed && atLeast(level() || sys.bridge.version, '1.5.7')) cp.forEach(f => ban.push(`<div class="fx-ban fx-ban-warn fx-pend"><span>Another copy of Resolver Bridge is in Forge's extensions folder (${esc(f)}).</span><button type="button" class="btn-small fx-rm" data-fx="rmcopy" data-id="${esc(f)}"${busy ? ' disabled' : ''}>${busy === 'copy:' + f ? 'REMOVING...' : 'REMOVE'}</button></div>`));
                 else ban.push(`<div class="fx-ban fx-ban-warn">Another copy of Resolver Bridge is in Forge's extensions folder (${esc(cp.join(', '))}). Delete it on the PC and restart Forge, so only one is loaded.</div>`);
             }
             if (sys.allowed && !sys.restartable) ban.push(`<div class="fx-ban">Forge wasn't started from webui.bat, so restart it on the PC.</div>`);
@@ -339,7 +539,7 @@
             const back = x.back ? `<div class="row fx-btns"><button type="button" class="btn-small fx-b-news" data-fx="back" data-id="${x.id}"${busy ? ' disabled' : ''}>${busy === 'forge-back' ? 'GOING BACK...' : `BACK TO ${esc(x.back)}`}</button></div>` : '';
             const ctl = x.ctl ? `<div class="fx-ctl"><input type="checkbox" class="bojro-switch" data-fx="onoff" data-id="${x.id}" aria-label="On in Forge"${x.ctl.on ? ' checked' : ''}${busy ? ' disabled' : ''}>`
                 + `<button type="button" class="btn-small fx-bin" data-fx="bin" data-id="${x.id}" aria-label="Uninstall"${busy ? ' disabled' : ''}>${BIN}</button></div>` : '';
-            return `${x.group ? `<div class="fx-group">${x.group}</div>` : ''}<div class="fx-row${ctl ? ' fx-has-ctl' : ''}" data-row="${x.id}">${ctl}
+            return `${x.group ? `<div class="fx-group">${x.group}</div>` : ''}${x.pre || ''}<div class="fx-row${ctl ? ' fx-has-ctl' : ''}" data-row="${x.id}">${ctl}
                 <div class="fx-name">${esc(x.name)}</div><div class="fx-use fx-hint">${esc(x.use)}</div>
                 <div class="fx-st ${st[1]}">${esc(st[0])}</div>${btns ? `<div class="row fx-btns">${btns}</div>` : ''}${back}
                 ${isOpen ? `<div class="fx-notes">${x.notes}</div>` : ''}</div>`;
@@ -387,7 +587,24 @@
         catch (e) { err.forge = e.message; busy = ''; paint(); return; }
         await promptRestart();
     }
-    const doInstall = e => one(e.key, () => call('system/install', { key: e.key }));
+    // Extensions that can't be on together (both ADetailers): installing or turning on one turns the other off.
+    const RIVAL = { adetailer: 'adetailerultimate', adetailerultimate: 'adetailer' };
+    const rivalOn = e => { const r = RIVAL[e.key] && extOf[RIVAL[e.key]]; return r && r.installed && r.enabled !== false ? r : null; };
+    async function doInstall(e) {
+        const r = rivalOn(e);
+        if (r && !(await window.appConfirm(`${r.name} will be turned off, as only one ADetailer can be on. Both take effect after a restart.`,
+            { title: `Install ${e.name}?`, okText: 'INSTALL', cancelText: 'CANCEL' }))) return;
+        if (r) return switchTo(e, r, () => call('system/install', { key: e.key, alone: true }), [e.name, `${r.name} off`]);
+        return one(e.key, () => call('system/install', { key: e.key }));
+    }
+    // An ADetailer switch: the restart question at once (unless it's back to what Forge started with), the max tabs set
+    // for the new one meanwhile.
+    async function switchTo(e, r, fn, what) {
+        if (!(await run(e.key, fn))) { try { await load(false); } catch (x) {} paint(); return; }
+        tabsWait = adTabsForSwitch(e.key).catch(() => {});
+        if (e.loaded === true && r.loaded === false) { tabsWait = null; busy = ''; try { await load(false); } catch (x) {} paint(); return; }
+        await promptRestart(what);
+    }
     // ---- on / off, uninstall, another copy of the bridge (bridge 1.5.7) ----
     const extOf = {};
     const BIN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
@@ -401,7 +618,13 @@
         if (key === 'tagcomplete') { try { indexedDB.deleteDatabase('bojroTagComplete'); } catch (e) {} }
     }
     // A switch: Forge's list changes at once, the extension after a restart (turned back before then: nothing to do).
-    const setOn = (e, on) => { const was = e.enabled; e.enabled = on; return one(e.key, () => call('system/enable', { key: e.key, on }).catch(x => { e.enabled = was; throw x; })); };
+    const setOn = (e, on) => {
+        const was = e.enabled, r = on ? rivalOn(e) : null;
+        e.enabled = on; if (r) r.enabled = false;
+        const send = body => () => call('system/enable', body).catch(x => { e.enabled = was; if (r) r.enabled = true; throw x; });
+        if (r) return switchTo(e, r, send({ key: e.key, on, alone: true }), [`${e.name} on`, `${r.name} off`]);
+        return one(e.key, send({ key: e.key, on }));
+    };
     async function uninstall(e) {
         if (busy) return;
         const perm = ForgeAuth.allowed('permanentDelete') && get('bojroCivDelPerm') === 'true';
@@ -459,12 +682,13 @@
     // ---- a delete refused as "in use" (civitai.js): RESTART FORGE when the bridge can ----
     async function inUse(msg) {
         let s = null;
-        try { s = await call('system', null, 5000); } catch (e) {}
+        try { s = await call('system?rivals=1', null, 5000); } catch (e) {}
         if (!s || !s.allowed || !s.restartable) { toast(msg, true); return; }
         if (await window.appConfirm(msg, { title: "Couldn't delete it", okText: 'RESTART FORGE', cancelText: 'CLOSE' })) restart(true);
     }
 
     function init() {
+        paintSettings();
         $('fxList')?.addEventListener('click', onTap);
         $('fxBan')?.addEventListener('click', onTap);
         watchCfg();
@@ -474,7 +698,7 @@
     // Resolver Bridge can restart Forge (27, engine.js).
     const can = () => ForgeAuth.allowed('restart') && !!sys?.restartable;
     // Bridge features by version (1.6.0: styles upload, deleting originals).
-    const has = v => ForgeAuth.ready() && atLeast(ver, v);
-    window.ForgeSys = { probe, restart, can, has, call, extOff, show, close, check, updateAll, askExt, inUse, goBack, paintCfg, _reloadAt: () => { loadedAt = 0; }, _forget: () => { sys = null; probing = 0; present = false; offNow.clear(); paintCfg(); paintOff(); }, _setOff: keys => { offNow = new Set(keys); put(OFF_KEY, JSON.stringify(keys)); paintOff(); }, _setVer: v => { ver = v; },
+    const has = v => ForgeAuth.ready() && atLeast(level(), v);
+    window.ForgeSys = { setCnUnits, rememberAdTabs, probe, restart, reloadUi, setResStep, setAdTabs, setAdTabsTo, runningAdTabs, noteOptions, paintSettings, can, has, call, extOff, show, close, check, updateAll, askExt, inUse, goBack, paintCfg, _reloadAt: () => { loadedAt = 0; }, refused, _forget: () => { sys = null; why = 'loading'; probing = 0; present = false; offNow.clear(); ['bojroCnUnitsRun', 'bojroCnUnitsSaved', 'bojroBridgeAdGroup', 'bojroBridgeAdWorldExclude', 'bojroAdModelClasses', 'bojroForgeResStepRun', 'bojroForgeAdTabsRun', 'bojroForgeAdTabs'].forEach(k => put(k, '')); paintCfg(); paintOff(); if (window.paintCnUnits) paintCnUnits(); if (window.paintAdetailerKind) paintAdetailerKind(); if (window.paintAdGroupAll) paintAdGroupAll(); }, _setOff: keys => { offNow = new Set(keys); put(OFF_KEY, JSON.stringify(keys)); paintOff(); }, _setVer: v => { ver = v; },
         _state: () => ({ sys, busy, checking, err }), _timing: (w, p, m, wm) => { RESTART_WAIT = w; RESTART_POLL = p; RESTART_MAX = m; if (wm) WATCH_MS = wm; }, _reset: () => { probing = 0; checkedAt = 0; present = ForgeAuth.ready(); } };
 })();

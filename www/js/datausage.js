@@ -47,9 +47,13 @@
     }
 
     const origFetch = window.fetch.bind(window);
+    // The app's own files (Capacitor serves them from https://localhost): not network data.
+    // Jobs talk to Forge only: other sites (browsing Civitai during a job) aren't the job's.
+    const forge = url => { try { return typeof HOST === 'undefined' || !HOST || new URL(url, location.href).origin === new URL(HOST, location.href).origin; } catch (e) { return true; } };
+    const local = url => { try { const u = new URL(url, location.href); return u.hostname === 'localhost' && !u.port && u.origin === location.origin; } catch (e) { return false; } };
     window.fetch = async function (input, init) {
         const url = typeof input === 'string' ? input : (input && input.url) || '';
-        const s = /^https?:/i.test(url) ? sessionFor(url) : null;
+        const s = /^https?:/i.test(url) && !local(url) && !(init && init.noUsage) && forge(url) ? sessionFor(url) : null;
         if (!s) return origFetch(input, init);
         s.sent += bodySize(init && init.body);
         schedulePill();
@@ -80,6 +84,8 @@
         if (!enabled()) return null;
         const s = { kind, label, mode: opts.mode || null, sent: 0, recv: 0, images: 0, steps: 0, live: false, firstImage: null, t: Date.now(), net: null };
         connectionType().then(n => { s.net = n; });
+        // A new job: the pill counts from zero (ended ones no longer added).
+        if (!Object.keys(active).length) ending.clear();
         active[kind] = s;
         schedulePill();
         return s;
@@ -134,6 +140,7 @@
     async function end(s, status) {
         if (!s) return;
         if (active[s.kind] === s) delete active[s.kind];
+        ending.add(s);
         schedulePill(true);
         // Tracking switched off mid-job (which clears the history): don't record it.
         if (!enabled()) return;
@@ -161,6 +168,8 @@
         if (ended) setTimeout(updatePill, 350);
     }
     let lastTotals = { sent: 0, recv: 0 };
+    // Ended jobs, still counted in the pill until it fades (their last bytes can arrive after they end).
+    const ending = new Set();
     function updatePill() {
         const pill = document.getElementById('dataUsagePill');
         if (!pill) return;
@@ -169,13 +178,14 @@
             pill.classList.remove('visible');
             return;
         }
+        const counted = sessions.concat([...ending].filter(s => !sessions.includes(s)));
+        if (counted.length) lastTotals = counted.reduce((a, s) => ({ sent: a.sent + s.sent, recv: a.recv + s.recv }), { sent: 0, recv: 0 });
         if (sessions.length) {
-            lastTotals = sessions.reduce((a, s) => ({ sent: a.sent + s.sent, recv: a.recv + s.recv }), { sent: 0, recv: 0 });
             clearTimeout(pillHideTimer);
             pillHideTimer = null;
             pill.classList.add('visible');
         } else if (!pillHideTimer && pill.classList.contains('visible')) {
-            pillHideTimer = setTimeout(() => { pill.classList.remove('visible'); pillHideTimer = null; }, 4000);
+            pillHideTimer = setTimeout(() => { pill.classList.remove('visible'); pillHideTimer = null; ending.clear(); }, 4000);
         }
         pill.textContent = `↑ ${formatBytes(lastTotals.sent)}  ↓ ${formatBytes(lastTotals.recv)}`;
     }
@@ -188,7 +198,7 @@
         document.getElementById('dataUsageClearBtn')?.classList.toggle('hidden', !list.length);
         listEl.innerHTML = '';
         if (!list.length) {
-            listEl.innerHTML = '<div class="empty-note" style="padding:20px 0;">No jobs recorded yet</div>';
+            listEl.innerHTML = '<div class="empty-note" style="padding:20px 0;">No jobs recorded yet.</div>';
             if (sumEl) sumEl.textContent = '';
             return;
         }

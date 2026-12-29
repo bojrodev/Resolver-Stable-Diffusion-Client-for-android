@@ -32,17 +32,18 @@ window.updateDenoiseStepHint = function() {
 // The main tabs' 1MP/2MP aspect ratio presets (index.html resGrid), stored in landscape form; portraitLabel is the same ratio the other way round. Sides are multiples of 16, identical to those grids.
 const EDITOR_RATIO_PRESETS_1MP = [
     { w: 1024, h: 1024, landscapeLabel: '1:1', portraitLabel: '1:1' },
-    { w: 1248, h: 832, landscapeLabel: '3:2', portraitLabel: '2:3' },
-    { w: 1152, h: 864, landscapeLabel: '4:3', portraitLabel: '3:4' },
-    { w: 1280, h: 720, landscapeLabel: '16:9', portraitLabel: '9:16' }
+    { w: 1216, h: 832, landscapeLabel: '3:2', portraitLabel: '2:3' },
+    { w: 1152, h: 896, landscapeLabel: '4:3', portraitLabel: '3:4' },
+    { w: 1344, h: 768, landscapeLabel: '16:9', portraitLabel: '9:16' }
 ];
 const EDITOR_RATIO_PRESETS_2MP = [
-    { w: 1440, h: 1440, landscapeLabel: '1:1', portraitLabel: '1:1' },
-    { w: 1776, h: 1184, landscapeLabel: '3:2', portraitLabel: '2:3' },
+    { w: 1408, h: 1408, landscapeLabel: '1:1', portraitLabel: '1:1' },
+    { w: 1728, h: 1152, landscapeLabel: '3:2', portraitLabel: '2:3' },
     { w: 1536, h: 1152, landscapeLabel: '4:3', portraitLabel: '3:4' },
     { w: 2048, h: 1152, landscapeLabel: '16:9', portraitLabel: '9:16' }
 ];
 
+const PHONE_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>';
 // 'landscape' or 'portrait': which form the preset buttons show. Set from the image's orientation, toggleable with the swap button.
 let editorPresetOrientation = 'landscape';
 
@@ -60,8 +61,15 @@ function renderEditorRatioPresets() {
         const style = isActive ? ' style="border-color: var(--accent-primary); color: var(--accent-primary);"' : '';
         return `<button class="btn-small"${style} onclick="setEditorRatio(${w},${h})">${label}</button>`;
     }).join('');
-    c1.innerHTML = build(EDITOR_RATIO_PRESETS_1MP);
-    c2.innerHTML = build(EDITOR_RATIO_PRESETS_2MP);
+    // The phone (wallpaper) chip at the end of each row, turned with the others.
+    const wp = area => {
+        if (typeof computeWallpaperRes !== 'function') return '';
+        const r = computeWallpaperRes(area), w = isPortrait ? r.w : r.h, h = isPortrait ? r.h : r.w;
+        const on = w === editorTargetW && h === editorTargetH;
+        return `<button class="btn-small editor-wp${isPortrait ? '' : ' land'}"${on ? ' style="border-color: var(--accent-primary); color: var(--accent-primary);"' : ''} onclick="setEditorRatio(${w},${h})" aria-label="Phone screen">${PHONE_SVG}</button>`;
+    };
+    c1.innerHTML = build(EDITOR_RATIO_PRESETS_1MP) + wp();
+    c2.innerHTML = build(EDITOR_RATIO_PRESETS_2MP) + wp(1.06 * 1440 * 1440);
 }
 
 // Flips the preset button orientation and the active crop (via setEditorRatio()), swapping editorTargetW/H. Mirrors flipRes().
@@ -786,7 +794,7 @@ window.applyEditorChanges = async function() {
     // As clearInpaintImage(): any uploaded ControlNet image was for the previous image.
     if (typeof clearControlNetImage === 'function') {
         ['inp', 'img2img'].forEach(mode => {
-            for (let u = 0; u <= 2; u++) clearControlNetImage(mode, u);
+            for (let u = 0; u < (window.CN_MAX || 3); u++) clearControlNetImage(mode, u);
         });
     }
 
@@ -862,31 +870,30 @@ function updateCanvasTouchBehavior() {
 // The reset-zoom button is visible only once zoomed in.
 function updatePaintResetZoomButtonVisibility() {
     const btn = document.getElementById('paintResetZoomBtn');
-    if (btn) btn.classList.toggle('hidden', paintZoomScale <= PAINT_MIN_ZOOM);
+    if (btn) btn.classList.toggle('hidden', paintZoomScale <= PAINT_MIN_ZOOM && !paintTranslateX && !paintTranslateY);
 }
 
 // Keeps pinch-zoomed panning from showing empty space (like the crop editor's confine clamp). Padding is cached (getComputedStyle() is expensive); sizes are read fresh.
-let _paintWrapperPaddingCache = null;
 function clampPaintTransform() {
     paintZoomScale = Math.min(PAINT_MAX_ZOOM, Math.max(PAINT_MIN_ZOOM, paintZoomScale));
     if (!mainCanvas || !mainCanvas.parentElement || !mainCanvas.width || !mainCanvas.height) return;
 
-    const wrapper = mainCanvas.parentElement;
-    if (!_paintWrapperPaddingCache) {
-        const wrapperStyle = getComputedStyle(wrapper);
-        // Only X padding is used: viewportH is derived from viewportW's aspect ratio.
-        _paintWrapperPaddingCache = parseFloat(wrapperStyle.paddingLeft) + parseFloat(wrapperStyle.paddingRight);
-    }
-    const paddingX = _paintWrapperPaddingCache;
-
-    const viewportW = wrapper.clientWidth - paddingX;
-    const viewportH = viewportW * (mainCanvas.height / mainCanvas.width);
+    // The canvas's laid-out size (offsetWidth / offsetHeight ignore the transform).
+    const viewportW = mainCanvas.offsetWidth;
+    const viewportH = mainCanvas.offsetHeight;
+    if (!viewportW || !viewportH) return;
 
     const scaledW = viewportW * paintZoomScale;
     const scaledH = viewportH * paintZoomScale;
 
-    const maxX = Math.max(0, (scaledW - viewportW) / 2);
-    const maxY = Math.max(0, (scaledH - viewportH) / 2);
+    let maxX = Math.max(0, (scaledW - viewportW) / 2);
+    let maxY = Math.max(0, (scaledH - viewportH) / 2);
+    // Full screen: free to move until 80px of the image is left on screen.
+    const stage = window.InpFullscreen && InpFullscreen.isOpen() ? document.getElementById('inpFsStage') : null;
+    if (stage) {
+        maxX = Math.max(maxX, (scaledW + stage.clientWidth) / 2 - 80);
+        maxY = Math.max(maxY, (scaledH + stage.clientHeight) / 2 - 80);
+    }
 
     paintTranslateX = Math.min(maxX, Math.max(-maxX, paintTranslateX));
     paintTranslateY = Math.min(maxY, Math.max(-maxY, paintTranslateY));
@@ -896,7 +903,23 @@ function clampPaintTransform() {
 function applyPaintTransform() {
     if (!mainCanvas) return;
     mainCanvas.style.transform = `translate(${paintTranslateX}px, ${paintTranslateY}px) scale(${paintZoomScale})`;
+    // Its own layer while not zoomed, so scrolling the page moves the drawn picture rather than drawing it again; zoomed,
+    // none (a layer keeps the size it was drawn at, so the picture would blur).
+    mainCanvas.style.willChange = paintZoomScale === 1 ? 'transform' : 'auto';
     updatePaintResetZoomButtonVisibility();
+}
+
+// After a pinch: back inside the pan limit, eased.
+let _paintSettleTimer = null;
+function settlePaintTransform() {
+    if (!mainCanvas) return;
+    const x = paintTranslateX, y = paintTranslateY;
+    clampPaintTransform();
+    if (x === paintTranslateX && y === paintTranslateY) return;
+    mainCanvas.style.transition = 'transform 0.15s ease-out';
+    applyPaintTransform();
+    clearTimeout(_paintSettleTimer);
+    _paintSettleTimer = setTimeout(() => { if (mainCanvas) mainCanvas.style.transition = ''; }, 170);
 }
 
 window.resetPaintZoom = function() {
@@ -977,7 +1000,7 @@ function initMainCanvas() {
             paintTranslateX = midX - paintZoomScale * paintPinchAnchor.x;
             paintTranslateY = midY - paintZoomScale * paintPinchAnchor.y;
 
-            clampPaintTransform();
+            // Not limited while pinching (that pulled the image away from the fingers); settlePaintTransform() at the end.
             applyPaintTransform();
         } else if (e.touches.length === 1) {
             if (pendingPaintTimer) {
@@ -1002,6 +1025,7 @@ function initMainCanvas() {
     mainCanvas.addEventListener('touchend', (e) => {
         if (currentInpaintTopMode === 'img2img' && !(typeof isComfyMaskingMode !== 'undefined' && isComfyMaskingMode)) return;
         if (e.cancelable) e.preventDefault();
+        if (e.touches.length < 2 && paintPinchStartDist > 0) settlePaintTransform();
         if (e.touches.length < 2) paintPinchStartDist = 0;
         if (e.touches.length === 0) {
             // A pending paint never confirmed by a move or the delay is a quick tap: commit via startPaint()+stopPaint() with no painting() call in between.
@@ -1027,6 +1051,7 @@ function initMainCanvas() {
             pendingPaintTimer = null;
             pendingPaintTouch = null;
         }
+        if (paintPinchStartDist > 0) settlePaintTransform();
         paintPinchStartDist = 0;
         stopPaint();
     }, {
@@ -1055,6 +1080,7 @@ function isKeyboardUp() {
 // FIX: Set image as background instead of drawing it (allows real erasing)
 // Clears the loaded Inpaint image and returns to the upload screen (without NEW IMAGE's file picker on top).
 window.clearInpaintImage = function() {
+    if (window.InpFullscreen) InpFullscreen.close();
     // If the X button was clicked during ComfyUI masking, exit Comfy mode cleanly
     if (typeof isComfyMaskingMode !== 'undefined' && isComfyMaskingMode && typeof cancelComfyMasking === 'function') {
         cancelComfyMasking(true); // true = stay on INP tab and show the Upload Image box
@@ -1073,6 +1099,7 @@ window.clearInpaintImage = function() {
 
     if (mainCtx && mainCanvas) mainCtx.clearRect(0, 0, mainCanvas.width, mainCanvas.height);
     if (mainCanvas) mainCanvas.style.backgroundImage = 'none';
+    paintBackgroundUrl(null);
     historyStates.forEach(revokeHistoryState);
     historyStates = [];
 
@@ -1082,7 +1109,7 @@ window.clearInpaintImage = function() {
     // A ControlNet image is tied to this source image; inp and img2img are cleared together (they share the canvas). Reuses clearControlNetImage() (network.js).
     if (typeof clearControlNetImage === 'function') {
         ['inp', 'img2img'].forEach(mode => {
-            for (let u = 0; u <= 2; u++) clearControlNetImage(mode, u);
+            for (let u = 0; u < (window.CN_MAX || 3); u++) clearControlNetImage(mode, u);
         });
     }
 
@@ -1109,6 +1136,22 @@ function revokeHistoryState(state) {
 // Serialises saveHistory() pushes so overlapping saves commit in call order (toBlob() snapshots pixels synchronously but encodings may finish out of order).
 let historySaveQueue = Promise.resolve();
 
+// The picture behind the paint canvas as a blob URL (one copy of the bytes) instead of the ~3 MB data URL in its style.
+let paintBgUrl = null, paintBgSrc = null;
+function paintBackgroundUrl(src) {
+    if (paintBgUrl && src === paintBgSrc) return paintBgUrl;
+    if (paintBgUrl) { try { URL.revokeObjectURL(paintBgUrl); } catch (e) {} paintBgUrl = null; }
+    paintBgSrc = src;
+    if (!src || !/^data:/.test(src)) return src;
+    try {
+        const i = src.indexOf(','), mime = src.slice(5, i).split(';')[0] || 'image/png', bin = atob(src.slice(i + 1));
+        const bytes = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+        paintBgUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        return paintBgUrl;
+    } catch (e) { return src; }
+}
+
 function resetInpaintCanvas() {
     if (!sourceImageB64) return;
 
@@ -1121,7 +1164,7 @@ function resetInpaintCanvas() {
     // 1. Set CSS Background
     mainCanvas.width = editorTargetW;
     mainCanvas.height = editorTargetH;
-    mainCanvas.style.backgroundImage = `url(${sourceImageB64})`;
+    mainCanvas.style.backgroundImage = `url(${paintBackgroundUrl(sourceImageB64)})`;
     mainCanvas.style.backgroundSize = "100% 100%";
     // Sized alongside mainCanvas (see painting()).
     strokeLayerCanvas.width = editorTargetW;
@@ -1144,6 +1187,7 @@ function resetInpaintCanvas() {
 function startPaint(e) {
     if (currentInpaintTopMode === 'img2img' && !(typeof isComfyMaskingMode !== 'undefined' && isComfyMaskingMode)) return; // no mask painting in img2img mode
     isDrawing = true;
+    document.getElementById('paintBox')?.classList.add('painting');
     // Cached once for the whole stroke (see globals.js).
     currentStrokeBrushSize = document.getElementById('brushSize').value;
     const rect = mainCanvas.getBoundingClientRect();
@@ -1228,6 +1272,7 @@ function painting(e) {
 }
 
 function stopPaint() {
+    document.getElementById('paintBox')?.classList.remove('painting');
     if (isDrawing) {
         isDrawing = false;
         mainCtx.closePath();
@@ -1296,6 +1341,10 @@ window.setBrushMode = function(mode) {
     // Scoped by ID (the old broad selector also cleared mode-fill/mode-mask when DRAW/ERASE was tapped).
     document.getElementById('tool-draw').classList.toggle('active', mode === 'draw');
     document.getElementById('tool-erase').classList.toggle('active', mode === 'erase');
+    document.getElementById('fbbTool')?.classList.toggle('erase', mode === 'erase');
+    const sizeLab = document.getElementById('brushSizeLab'); if (sizeLab) sizeLab.textContent = mode === 'erase' ? 'Eraser Size' : 'Brush Size';
+    document.getElementById('brushSizeFloat')?.setAttribute('aria-label', mode === 'erase' ? 'Eraser size' : 'Brush size');
+    if (window.InpFullscreen) InpFullscreen.sync();
 }
 window.setInpaintMode = function(mode) {
     currentInpaintMode = mode;
@@ -1460,7 +1509,7 @@ window.setInpaintTopMode = function(mode) {
 }
 
 // The real <input> is inert (pointer-events:none, .thumb-only-slider); a .slider-fake-thumb is the only draggable element. The input's value/min/max/step stay the source of truth: the thumb is positioned from them and writes back via a real 'input' event.
-const THUMB_ONLY_SLIDER_IDS = ['inp_mask_blur', 'inp_padding', 'denoisingStrength', 'brushSize', 'brushSizeFloat', 'cfgWeight'];
+const THUMB_ONLY_SLIDER_IDS = ['inp_mask_blur', 'inp_padding', 'denoisingStrength', 'brushSize', 'brushSizeFloat', 'brushSizeFs', 'cfgWeight'];
 
 function syncThumbOnlySliderPosition(sliderId) {
     const input = document.getElementById(sliderId);
@@ -1533,6 +1582,7 @@ function initThumbOnlySlider(sliderId) {
         if (!thumb.classList.contains('dragging')) return;
         thumb.classList.remove('dragging');
         try { thumb.releasePointerCapture(e.pointerId); } catch (err) {}
+        input.dispatchEvent(new Event('change', { bubbles: true }));
     };
     thumb.addEventListener('pointerup', endDrag);
     thumb.addEventListener('pointercancel', endDrag);
@@ -1581,7 +1631,7 @@ window.addEventListener('resize', () => THUMB_ONLY_SLIDER_IDS.forEach(syncThumbO
     // is hidden meanwhile (its space kept), so it doesn't show moving in the gap under a floating dock.
     function update() {
         const on = localStorage.getItem('bojroFloatingBrushSize') !== 'false';
-        if (!on || main.offsetParent === null) { hide(); return; }
+        if (!on || main.offsetParent === null || document.body.classList.contains('inp-fs-open')) { hide(); return; }
         const r = mainThumb.getBoundingClientRect();
         const limit = dockTop();
         const c = mainCanvas ? mainCanvas.getBoundingClientRect() : null;
@@ -1589,6 +1639,7 @@ window.addEventListener('resize', () => THUMB_ONLY_SLIDER_IDS.forEach(syncThumbO
         const track = main.getBoundingClientRect();
         if (!(r.width > 0 && canvasOnScreen && Math.min(track.top, r.top) >= limit && !isKeyboardUp())) { hide(); return; }
         bar.classList.remove('hidden');
+        document.getElementById('paintBox')?.classList.add('fbb-on');
         mainWrap.style.visibility = 'hidden';
         bar.style.bottom = `${window.innerHeight - limit + GAP}px`;
         // Toasts sit just above the dock, so lift them over the bar while it shows.
@@ -1600,6 +1651,7 @@ window.addEventListener('resize', () => THUMB_ONLY_SLIDER_IDS.forEach(syncThumbO
     function hide() {
         if (bar.classList.contains('hidden')) return;
         bar.classList.add('hidden');
+        document.getElementById('paintBox')?.classList.remove('fbb-on');
         mainWrap.style.visibility = '';
         const toasts = toastBox();
         if (toasts) toasts.style.bottom = toastBottom;
@@ -1628,7 +1680,8 @@ window.addEventListener('resize', () => THUMB_ONLY_SLIDER_IDS.forEach(syncThumbO
         const c = mainCanvas.getBoundingClientRect();
         if (!c.width) return;
         const d = size * c.width / mainCanvas.width;
-        const bottomLimit = bar.classList.contains('hidden') ? dockTop() : bar.getBoundingClientRect().top;
+        const fsBar = document.body.classList.contains('inp-fs-open') ? document.querySelector('.inp-fs-bar') : null;
+        const bottomLimit = fsBar ? fsBar.getBoundingClientRect().top : bar.classList.contains('hidden') ? dockTop() : bar.getBoundingClientRect().top;
         const top = Math.max(c.top, 0), bottom = Math.min(c.bottom, bottomLimit);
         const left = Math.max(c.left, 0), right = Math.min(c.right, window.innerWidth);
         const cx = right > left ? (left + right) / 2 : window.innerWidth / 2;
@@ -1644,6 +1697,7 @@ window.addEventListener('resize', () => THUMB_ONLY_SLIDER_IDS.forEach(syncThumbO
 
     main.addEventListener('input', () => {
         if (float.value !== main.value) { float.value = main.value; syncThumbOnlySliderPosition('brushSizeFloat'); }
+        if (window.InpFullscreen) InpFullscreen.sync();
         showPreview(parseFloat(main.value));
     });
     float.addEventListener('input', () => {
@@ -1758,10 +1812,11 @@ window.clearMask = function() {
     const GEN_ORDER = ['xl', 'anima', 'qwen', 'flux', 'krea'];
     const MIN_DX = 60;
     const HOLD_MS = 300;
-    const IGNORED = 'input[type="range"],.slider-fake-thumb-wrap,[class*="slider"],.modal,#inpTopModeSwitcher,#modeSwitcher,#floatingBrushBar';
+    // A slider's ball (its track does nothing), or a plain range input (its track moves it).
+    const IGNORED = 'input[type="range"]:not(.thumb-only-slider),.slider-fake-thumb,.modal,#inpTopModeSwitcher,#modeSwitcher,#floatingBrushBar';
     let g = null;
 
-    // Sliders, tab headers, the painting canvas and scrollable areas keep their touches.
+    // Slider balls, tab headers, the painting canvas and scrollable areas keep their touches.
     function ignoresSwipe(el, view) {
         if (view.id === 'view-inp' && typeof isComfyMaskingMode !== 'undefined' && isComfyMaskingMode) return true;
         // A window that swipes (Magic Prompt): only another window over it stops it.
@@ -1843,9 +1898,11 @@ window.clearMask = function() {
             if (e.touches.length !== 1 || ignoresSwipe(el, view)) return;
             g = { x0: e.touches[0].clientX, y0: e.touches[0].clientY, sy: window.scrollY, t: Date.now(), locked: false, field: el.closest('input,textarea,select,[contenteditable]') };
             if (!g.field) return;
-            // A field not being typed in is read-only during the touch, so a drag can't focus it or move its caret.
             const f = g.field;
-            if (f.matches(TEXT_FIELD) && !f.readOnly && !(document.activeElement === f && isKeyboardUp())) {
+            // The box being edited keeps its touches (selection, caret): no swipe from it.
+            if (document.activeElement === f && f.matches(TEXT_FIELD)) { g = null; return; }
+            // A field not being typed in is read-only during the touch, so a drag can't focus it or move its caret.
+            if (f.matches(TEXT_FIELD) && !f.readOnly) {
                 if (document.activeElement === f) f.blur();
                 f.dataset.touchLock = '1';
                 f.readOnly = true;
@@ -1912,4 +1969,95 @@ window.clearMask = function() {
     document.addEventListener('touchmove', e => { if (around) around.move(e); }, { passive: true });
     document.addEventListener('touchend', e => { if (around) { const h = around; around = null; h.end(e); } }, { passive: false });
     document.addEventListener('touchcancel', () => { if (around) { around = null; g = null; } }, { passive: true });
+})();
+
+
+// Inpaint full screen: the image box (#paintBox) moves into #inpFsStage while open, so painting, pinch zoom, undo and
+// the mask are the same ones as on the tab. Brush size and Draw / Erase follow the tab's.
+window.InpFullscreen = (function () {
+    let home = null, next = null, canvasWidth = '';
+    const fs = () => document.getElementById('inpFs');
+    const box = () => document.getElementById('paintBox');
+    const isOpen = () => !!fs() && !fs().classList.contains('hidden');
+    function fit() {
+        if (!isOpen() || !mainCanvas || !mainCanvas.width) return;
+        const st = document.getElementById('inpFsStage');
+        const k = Math.min(st.clientWidth / mainCanvas.width, st.clientHeight / mainCanvas.height);
+        mainCanvas.style.width = `${Math.floor(mainCanvas.width * k)}px`;
+        clampPaintTransform();
+        applyPaintTransform();
+    }
+    function sync() {
+        const main = document.getElementById('brushSize'), s = document.getElementById('brushSizeFs');
+        if (main && s && s.value !== main.value) s.value = main.value;
+        const v = document.getElementById('inpFsSizeVal'); if (v && main) v.textContent = main.value;
+        document.getElementById('inpFsTool')?.classList.toggle('erase', currentBrushMode === 'erase');
+        const lab = document.getElementById('inpFsSizeLab'); if (lab) lab.textContent = currentBrushMode === 'erase' ? 'Eraser size' : 'Brush size';
+        if (isOpen()) syncThumbOnlySliderPosition('brushSizeFs');
+    }
+    function open() {
+        const b = box();
+        if (!b || isOpen() || !mainCanvas) return;
+        blurActiveTextField();
+        home = b.parentElement; next = b.nextSibling;
+        canvasWidth = mainCanvas.style.width;
+        fs().classList.remove('hidden');
+        document.body.classList.add('inp-fs-open');
+        document.getElementById('inpFsStage').appendChild(b);
+        resetPaintZoom();
+        fit();
+        sync();
+        if (window.lucide) lucide.createIcons();
+        if (window.updateFloatingBrushBar) updateFloatingBrushBar();
+    }
+    function close() {
+        if (!isOpen()) return;
+        const b = box();
+        if (b && home) home.insertBefore(b, next && next.parentElement === home ? next : null);
+        fs().classList.add('hidden');
+        document.body.classList.remove('inp-fs-open');
+        if (mainCanvas) mainCanvas.style.width = canvasWidth || '100%';
+        resetPaintZoom();
+        THUMB_ONLY_SLIDER_IDS.forEach(syncThumbOnlySliderPosition);
+        if (window.updateFloatingBrushBar) updateFloatingBrushBar();
+    }
+    const s = document.getElementById('brushSizeFs');
+    if (s) s.addEventListener('input', () => {
+        const main = document.getElementById('brushSize');
+        if (!main || main.value === s.value) return;
+        main.value = s.value;
+        syncThumbOnlySliderPosition('brushSize');
+        main.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    window.addEventListener('resize', () => requestAnimationFrame(fit));
+    return { open, close, isOpen, sync, fit };
+})();
+
+// Inpaint: the image's top buttons follow the top of the screen while the image's top is scrolled off.
+(function () {
+    const box = document.getElementById('paintBox');
+    if (!box) return;
+    const tl = box.querySelector('.paint-tl'), fs = document.getElementById('paintFsWrap');
+    if (!tl || !fs) return;
+    let queued = false, last = 10;
+    function place() {
+        queued = false;
+        let top = 10;
+        if (!document.body.classList.contains('inp-fs-open') && box.offsetParent !== null) {
+            const b = box.getBoundingClientRect();
+            const screenTop = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
+            if (b.top < screenTop) top = Math.min(screenTop - b.top + 10, Math.max(10, b.height - 110));
+        }
+        top = Math.round(top);
+        if (top === last) return;
+        last = top;
+        tl.style.top = top + 'px';
+        fs.style.top = top + 'px';
+    }
+    const schedule = () => { if (!queued) { queued = true; requestAnimationFrame(place); } };
+    window.addEventListener('scroll', schedule, { passive: true, capture: true });
+    window.addEventListener('resize', schedule);
+    const mo = new MutationObserver(schedule);
+    ['view-inp', 'canvasWrapper'].forEach(id => { const el = document.getElementById(id); if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'style'] }); });
+    mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 })();

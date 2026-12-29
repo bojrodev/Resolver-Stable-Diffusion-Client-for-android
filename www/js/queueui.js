@@ -1,4 +1,4 @@
-// Queue tab (item 79): compact cards (mode, model, settings chips; NEXT on the first waiting one; the running one's
+// Queue tab: compact cards (mode, model, settings chips; NEXT on the first waiting one; the running one's
 // image count and a progress line along its bottom; finished ones with a thumbnail that shows its images), a details window on tap (the
 // prompt and negative, or Forge Couple's background and regions, each with copy; settings; REMOVE / CLOSE), the last
 // tapped card kept outlined, and the waiting ones put in order by holding and dragging.
@@ -38,7 +38,7 @@
 
     function card(j, type, i) {
         const running = type === 'ongoing' && i === 0 && typeof isQueueRunning !== 'undefined' && isQueueRunning;
-        const status = running ? `<span class="qc-status">${run.images > 1 ? `IMAGE ${Math.max(1, run.image)} OF ${run.images}` : 'RUNNING'}</span>`
+        const status = running ? `<span class="qc-status">${run.text || 'RUNNING'}</span>`
             : type === 'completed' ? `<span class="qc-status done">DONE ${esc(timeOf(j.finishedAt))}</span>` : '';
         const side = type === 'completed' || running ? '' : `<button type="button" class="qc-btn qc-x" data-act="remove" aria-label="Remove">${icon('x')}</button>`;
         const thumb = type === 'completed' ? `<div class="qc-thumb" data-act="images"${j.thumb ? ` style="background-image:url('${j.thumb}')"` : ''}></div>` : '';
@@ -55,7 +55,7 @@
         if (type === 'completed') Experiments.render();
         const box = $('list-' + type);
         if (!box) return;
-        if (!data.length) box.innerHTML = '<div class="empty-note" style="padding:10px;">Empty</div>';
+        if (!data.length) box.innerHTML = '<div class="empty-note" style="padding:10px;">Empty.</div>';
         else box.innerHTML = data.map((j, i) => card(j, type, i)).join('');
         box.querySelectorAll('.qc').forEach(el => wire(el));
         const n = $(`qCount-${type}`);
@@ -240,19 +240,29 @@
     document.addEventListener('touchcancel', () => { if (drag) end(true); });
 
     // ---- the running job's progress (engine.js: its steps done and total, with ADetailer's, and which batch) ----
-    function jobStart() { run = { frac: 0, image: 0, images: 0 }; }
-    function progress(done, total, batch, job) {
+    function jobStart() { run = { frac: 0, image: 0, images: 0, text: '' }; }
+    // Which images: batch size 1, one at a time; larger batches are made together ("IMAGES 1-4 OF 8", or "4 IMAGES" with
+    // one batch), then ADetailer goes through them one by one (adOn: its place in the batch, from 0).
+    function countText(per, batch, images, adOn) {
+        if (images <= 1) return '';
+        if (per <= 1) return `IMAGE ${Math.max(1, batch)} OF ${images}`;
+        const first = (Math.max(1, batch) - 1) * per;
+        if (typeof adOn === 'number') return `IMAGE ${Math.min(images, first + adOn + 1)} OF ${images}`;
+        return images > per ? `IMAGES ${first + 1}\u2013${Math.min(images, first + per)} OF ${images}` : `${images} IMAGES`;
+    }
+    function progress(done, total, batch, job, adOn) {
         if (!job) return;
         const per = (job.payload && job.payload.batch_size) || 1;
         run.frac = Math.min(1, Math.max(0, done) / Math.max(1, total));
         run.images = imagesOf(job);
         run.image = (batch - 1) * per + 1;
+        run.text = countText(per, batch, run.images, adOn);
         const c = document.querySelector('#list-ongoing .qc[data-i="0"]');
         if (!c) return;
         const bar = c.querySelector('.qc-prog');
         if (bar) bar.style.width = `${Math.round(run.frac * 1000) / 10}%`;
         const s = c.querySelector('.qc-status');
-        if (s && run.images > 1) s.textContent = `IMAGE ${Math.max(1, run.image)} OF ${run.images}`;
+        if (s && run.text) s.textContent = run.text;
     }
     // A job's image arriving: its History id is kept (once saved) for the thumbnail's viewer; the first, small, is the thumbnail.
     // The batch grid (made last) is kept apart, shown first and made the thumbnail.
@@ -348,5 +358,5 @@
         window.openFullscreen(items, 0);
     }
 
-    window.QueueUI = { renderList, open, close, jobStart, progress, thumb, images, followThumbs, dragging: () => !!drag, cancelDrag: () => end(true), _drag: { start, move, end } };
+    window.QueueUI = { renderList, open, close, jobStart, progress, _countText: countText, thumb, images, followThumbs, dragging: () => !!drag, cancelDrag: () => end(true), _drag: { start, move, end } };
 })();

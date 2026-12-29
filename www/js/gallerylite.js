@@ -90,6 +90,8 @@
         const out = { id: rec.id, key: rec.data ? imageDataKey(rec.data) : '', thumbnail: rec.thumbnail || null, date: rec.date, jpg: imageMimeFromBase64(rec.data || '') === 'image/jpeg', fmt: { 'image/jpeg': 'jpg', 'image/webp': 'webp' }[imageMimeFromBase64(rec.data || '')] || 'png', search: await searchTextsOf(rec.data || '') };
         if (!out.thumbnail && rec.data && typeof generateThumbnail === 'function') out.thumbnail = await generateThumbnail(rec.data);
         ['ts', 'badges', 'upscale'].forEach(k => { if (rec[k] !== undefined) out[k] = rec[k]; });
+        // Same seed, same picks (wildcards.js): its seed and wildcards.
+        if (rec.wc && rec.wc.seedSig) out.sp = rec.wc.seedSig;
         return out;
     }
     // A record just saved (saveImageToDB(), utils.js).
@@ -124,6 +126,7 @@
                     if (video) ComfyVideo.forget(video);
                     s.delete(id); full.delete(id); have.delete(id);
                 });
+                if (window.BeforeStore) BeforeStore.drop(gone);
             }
             const missing = keys.filter(k => !have.has(k));
             for (let i = 0; i < missing.length; i++) {

@@ -69,13 +69,13 @@ Tap any screenshot to open it at full size.
 - **[Forge Neo][forge]** — Keep separate checkpoints, prompts and settings for SDXL, Anima, Qwen/Z-Image, Flux and Krea.
 - **[ComfyUI][comfy]** — Import standard workflow JSON or API exports, edit node inputs and save a copy with **Save As**.
 - **[ComfyUI video][video]** — Upload a clip from Android, preview it before generating, then watch the result on loop or save it from fullscreen.
-- **[Prompt tools][prompts]** — Mix LoRAs, styles and wildcards, or expand an idea with [Magic Prompt][magic].
+- **[Prompt tools][prompts]** — Adjust tag weights, lock wildcard picks, or expand an idea with [Magic Prompt][magic].
 - **[Queue and compare][queue]** — Try up to 12 combinations of settings side by side with the same seed.
 - **[Background mode][background]** — Lock your phone and check progress from Android notifications.
-- **[Image editing][edit]** — Use inpainting to fix a detail, redraw with img2img or upscale a favorite result.
+- **[Image editing][edit]** — Paint a mask in fullscreen, redraw with img2img or upscale a favorite result.
 - **[History][history]** — Replay videos, search images by prompt, checkpoint or date, and reuse generation settings.
 - **[Analyze][analyze]** — Read generation settings from an image and tap **Use In** to try them yourself.
-- **[Extensions][extensions]** — Choose which model tabs show ControlNet, ADetailer and Forge Couple.
+- **[Extensions][extensions]** — Use ControlNet, Forge Couple and ADetailer-Neo or Ultimate with compatible Forge setups.
 
 **[Bojro PromptMaster v3][promptmaster]** is my optional 8B model for Magic Prompt. Run it locally in LM Studio or Ollama to turn a short idea into SDXL or Pony tags, or descriptive prompts for Flux, Krea and Z-Image.
 

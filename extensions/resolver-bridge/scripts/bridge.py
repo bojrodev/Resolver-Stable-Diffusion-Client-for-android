@@ -2,18 +2,40 @@
 # tiled-upscaler progress at GET /forge-neo-progress-bridge/status (the old address, so every Resolver version finds
 # it). The rest of the bridge is rb_models.py, rb_system.py and rb_files.py beside it.
 #
-# print(), not logging: Forge Neo's logging setup swallowed this extension's logger output.
+# print() (through _log, clear of the progress bar), not logging: Forge Neo's logging setup swallowed this extension's logger output.
 
 import sys
 import threading
 import time
 import traceback
 
+
+def _log(*a, **k):
+    """print(), clear of Forge's progress bars: tqdm.write takes the bar off its line, prints, then puts it back, so the
+    message doesn't land over the bar (Ollie 2026-12-20)."""
+    msg = k.get("sep", " ").join(str(x) for x in a)
+    # A finished bar can leave the cursor at the start of its line (tqdm only moves bars still running): that line is
+    # cleared first, on a console only.
+    try:
+        import shutil
+        import sys
+        fp = k.get("file") or sys.stdout
+        if fp.isatty():
+            msg = "\r" + " " * max(0, shutil.get_terminal_size((80, 20)).columns - 1) + "\r" + msg
+    except Exception:
+        pass
+    try:
+        from tqdm import tqdm
+        tqdm.write(msg, file=k.get("file"), end=k.get("end", "\n"))
+    except Exception:
+        print(msg, file=k.get("file"), end=k.get("end", "\n"))
+
+
 try:
     from modules import script_callbacks
 except Exception:
-    print("[resolver-bridge] FAILED to import modules.script_callbacks:")
-    print(traceback.format_exc())
+    _log("[resolver-bridge] FAILED to import modules.script_callbacks:")
+    _log(traceback.format_exc())
     raise
 
 _state_lock = threading.Lock()
@@ -24,6 +46,11 @@ _state = {
         "detector": None,
         "unit_index": None,
         "batch_index": None,
+        "seq": 0,
+        "classes": None,
+        "order": None,
+        "box": None,
+        "counts": None,
     },
     "upscale": {"active": False, "current": None, "total": None, "desc": None},
 }
@@ -86,7 +113,7 @@ def _set_issue(key, msg):
         was_set = _issues.get(key) is not None
         _issues[key] = msg
     if not was_set:
-        print(f"[resolver-bridge] WARNING: {msg}")
+        _log(f"[resolver-bridge] WARNING: {msg}")
 
 
 def _clear_issue(key, ok_msg=None):
@@ -94,10 +121,12 @@ def _clear_issue(key, ok_msg=None):
         was_set = _issues.get(key) is not None
         _issues[key] = None
     if was_set and ok_msg:
-        print(f"[resolver-bridge] {ok_msg}")
+        _log(f"[resolver-bridge] {ok_msg}")
 
 
-def _set_adetailer(count, detector, unit_index, batch_index):
+# seq: one more for every detection, so a pass that detects several times (ADetailer Ultimate's one class at a time)
+# reports each run. classes: the class name of each box found (ADetailer Ultimate), or None.
+def _set_adetailer(count, detector, unit_index, batch_index, classes=None):
     with _state_lock:
         _state["adetailer"] = {
             "active": True,
@@ -105,7 +134,29 @@ def _set_adetailer(count, detector, unit_index, batch_index):
             "detector": detector,
             "unit_index": unit_index,
             "batch_index": batch_index,
+            "seq": (_state["adetailer"].get("seq") or 0) + 1,
+            "classes": classes,
+            "order": None,
+            "box": None,
+            "counts": None,
         }
+
+
+# ADetailer Ultimate: the classes of the areas it will redraw, in the order it redraws them (after its filters and
+# sort; a merged area has every class in it), and which of them is being redrawn now (0 = the first).
+# counts: per area, how many of each class it holds (a merged area: all of them, after ADetailer's filters), or None.
+def _set_adetailer_order(order, counts=None):
+    with _state_lock:
+        _state["adetailer"]["order"] = order
+        _state["adetailer"]["counts"] = counts
+        _state["adetailer"]["box"] = None
+
+
+def _next_adetailer_box():
+    with _state_lock:
+        a = _state["adetailer"]
+        if a.get("active"):
+            a["box"] = (a["box"] + 1) if isinstance(a.get("box"), int) else 0
 
 
 def _clear_adetailer():
@@ -116,6 +167,11 @@ def _clear_adetailer():
             "detector": None,
             "unit_index": None,
             "batch_index": None,
+            "seq": _state["adetailer"].get("seq") or 0,
+            "classes": None,
+            "order": None,
+            "box": None,
+            "counts": None,
         }
 
 
@@ -142,7 +198,8 @@ def _is_adetailer_module(mod):
     if not f:
         return False
     norm = f.replace("\\", "/")
-    return norm.endswith("/scripts/adetailer.py") and "adetailer" in norm.lower()
+    # ADetailer-Neo's scripts/adetailer.py, or ADetailer Ultimate's scripts/!adetailer.py (Ollie 2026-12-20).
+    return norm.endswith(("/scripts/adetailer.py", "/scripts/!adetailer.py"))
 
 
 def _iter_candidate_modules():
@@ -188,18 +245,21 @@ def _wrap_predict(orig_fn, detector_label):
     def wrapped(*args, **kwargs):
         pred = orig_fn(*args, **kwargs)
         try:
+            names = getattr(pred, "class_names", None)
+            names = [str(n) for n in names] if isinstance(names, (list, tuple)) and len(names) == len(pred.bboxes) else None
             _set_adetailer(
                 len(pred.bboxes),
                 detector_label,
                 _get_current_unit_index(),
                 _get_current_batch_index(),
+                names or None,
             )
         except Exception:
-            print(
+            _log(
                 f"[resolver-bridge] WARNING: couldn't read .bboxes off "
                 f"{detector_label}'s return value:"
             )
-            print(traceback.format_exc())
+            _log(traceback.format_exc())
         return pred
 
     return wrapped
@@ -252,6 +312,10 @@ def _ensure_adetailer_patched():
             predict_ok = True
 
     script_class = _find_adetailer_script_class(mod)
+    # Optional (the area being redrawn; the redraw size kept within the picture): not needed for the rest, so not in
+    # the check below.
+    _ensure_adetailer_box_patched(mod, script_class)
+    _ensure_adetailer_fit_patched(script_class)
 
     reset_ok = _ensure_adetailer_reset_patched(script_class)
     unit_index_ok = _ensure_adetailer_unit_index_patched(script_class)
@@ -261,6 +325,167 @@ def _ensure_adetailer_patched():
     if _adetailer_fully_patched:
         _adetailer_looked = 0.0
     return _adetailer_fully_patched
+
+
+def _ensure_adetailer_box_patched(mod, script_class):
+    """process_images (one call per area redrawn) and pred_preprocessing (the areas, in order). Best effort."""
+    try:
+        if not getattr(mod, "_resolver_bridge_box_patched", False) and callable(getattr(mod, "process_images", None)):
+            orig_pi = mod.process_images
+
+            def patched_process_images(*args, **kwargs):
+                try:
+                    _next_adetailer_box()
+                except Exception:
+                    pass
+                return orig_pi(*args, **kwargs)
+
+            mod.process_images = patched_process_images
+            mod._resolver_bridge_box_patched = True
+        if script_class is not None and not getattr(script_class, "_resolver_bridge_order_patched", False):
+            orig_pp = getattr(script_class, "pred_preprocessing", None)
+            orig_sort = getattr(script_class, "sort_bboxes", None)
+            if callable(orig_sort):
+                # Called after ADetailer's filters and before the masks are merged: the classes that go on.
+                def patched_sort_bboxes(self, pred, *args, **kwargs):
+                    out = orig_sort(self, pred, *args, **kwargs)
+                    try:
+                        self._resolver_kept = list(getattr(out, "class_names", None) or [])
+                    except Exception:
+                        pass
+                    return out
+
+                script_class.sort_bboxes = patched_sort_bboxes
+            if callable(orig_pp):
+                def patched_pred_preprocessing(self, p, pred, *args, **kwargs):
+                    try:
+                        self._resolver_kept = None
+                    except Exception:
+                        pass
+                    masks = orig_pp(self, p, pred, *args, **kwargs)
+                    try:
+                        order = _area_classes(pred, masks)
+                        _set_adetailer_order(order, _area_counts(order, getattr(self, "_resolver_kept", None)))
+                    except Exception:
+                        pass
+                    return masks
+
+                script_class.pred_preprocessing = patched_pred_preprocessing
+                script_class._resolver_bridge_order_patched = True
+    except Exception:
+        _log("[resolver-bridge] WARNING: couldn't hook ADetailer's areas:")
+        _log(traceback.format_exc())
+
+
+def _area_classes(pred, masks):
+    """Per area to redraw, its classes (a merged area: all of them), or None when not every area has one."""
+    n = len(masks or [])
+    names = list(getattr(pred, "class_names", None) or [])
+    groups = getattr(pred, "group_classes", None)
+    if not n:
+        return None
+    out = []
+    for j in range(n):
+        g = groups[j] if isinstance(groups, (list, tuple)) and j < len(groups) and groups[j] else None
+        if g and len(g) > 1:
+            out.append([str(x) for x in g])
+        elif j < len(names) and names[j]:
+            out.append([str(names[j])])
+        elif g:
+            out.append([str(x) for x in g])
+        else:
+            return None
+    return out
+
+
+def _area_counts(order, kept):
+    """Per area {class: n}: one each when every kept box is its own area; all of them when they became one area."""
+    if not order or not kept or not all(kept):
+        return None
+    if len(order) == len(kept):
+        return [{str(c): 1} for c in kept] if all(len(a) == 1 and a[0] == str(c) for a, c in zip(order, kept)) else None
+    if len(order) == 1:
+        counts = {}
+        for c in kept:
+            counts[str(c)] = counts.get(str(c), 0) + 1
+        return [counts]
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Redraw size kept within the picture (Ollie 2026-12-20)
+#
+# With Inpaint only masked, Forge cuts out the area (its mask plus Padding, inside the picture) and widens it to the
+# redraw size's shape (expand_crop_region). When that would need more than the picture's width or height (an area as
+# wide or tall as the picture: a world model's large classes, merged areas), Forge fills the rest by stretching the
+# edge pixels ("resize and fill"), which the model then sees. The redraw size is reshaped to what fits, same pixels,
+# so nothing needs filling. A width / height set by hand is left alone.
+# ---------------------------------------------------------------------------
+
+def _fit_size(w, h, region, image):
+    """(w, h) reshaped so region can be widened to it inside image, keeping w * h; None when it already can."""
+    x1, y1, x2, y2 = region
+    W, H = image
+    rw, rh = max(1, x2 - x1), max(1, y2 - y1)
+    want = w / h
+    if rw / rh > want:
+        if rw / want <= H:
+            return None
+        ratio = rw / H
+    else:
+        if rh * want <= W:
+            return None
+        ratio = W / rh
+    area = w * h
+    nw = (area * ratio) ** 0.5
+    nh = area / nw
+    nw, nh = max(64, int(round(nw / 8)) * 8), max(64, int(round(nh / 8)) * 8)
+    return (nw, nh) if (nw, nh) != (w, h) else None
+
+
+def _ensure_adetailer_fit_patched(script_class):
+    try:
+        if script_class is None or getattr(script_class, "_resolver_bridge_fit_patched", False):
+            return
+        orig = getattr(script_class, "fix_p2", None)
+        if not callable(orig):
+            return
+
+        def patched_fix_p2(self, p, p2, pp, args, pred, j, *rest, **kw):
+            base = getattr(p2, "_resolver_bridge_base_size", None)
+            if base is not None:
+                p2.width, p2.height = base
+            else:
+                try:
+                    p2._resolver_bridge_base_size = (int(p2.width), int(p2.height))
+                except Exception:
+                    pass
+            out = orig(self, p, p2, pp, args, pred, j, *rest, **kw)
+            try:
+                if getattr(args, "ad_inpaint_only_masked", False) and not getattr(args, "ad_use_inpaint_width_height", False):
+                    image = pp.image.size
+                    mask = getattr(p2, "image_mask", None)
+                    box = mask.getbbox() if mask is not None else None
+                    if not box:
+                        box = pred.bboxes[j]
+                    # Padding, and the Mask blur Forge spreads the mask by before it cuts the area out.
+                    pad = int(getattr(args, "ad_inpaint_only_masked_padding", 0) or 0) + 3 * int(getattr(args, "ad_mask_blur", 0) or 0)
+                    region = (max(0, box[0] - pad), max(0, box[1] - pad), min(image[0], box[2] + pad), min(image[1], box[3] + pad))
+                    fit = _fit_size(int(p2.width), int(p2.height), region, image)
+                    if fit:
+                        _log(f"[resolver-bridge] ADetailer: redraw size {p2.width}x{p2.height} -> {fit[0]}x{fit[1]}, "
+                             "so the area isn't stretched at the picture's edge")
+                        p2.width, p2.height = fit
+            except Exception:
+                _log("[resolver-bridge] WARNING: couldn't check ADetailer's redraw size:")
+                _log(traceback.format_exc())
+            return out
+
+        script_class.fix_p2 = patched_fix_p2
+        script_class._resolver_bridge_fit_patched = True
+    except Exception:
+        _log("[resolver-bridge] WARNING: couldn't hook ADetailer's redraw size:")
+        _log(traceback.format_exc())
 
 
 def _ensure_adetailer_reset_patched(script_class):
@@ -510,16 +735,16 @@ def bridge_api(_demo, app):
         async def _status():
             return _status_payload()
 
-        print("[resolver-bridge] route registered: /forge-neo-progress-bridge/status")
+        _log("[resolver-bridge] route registered: /forge-neo-progress-bridge/status")
     except Exception:
-        print("[resolver-bridge] bridge_api() raised an exception:")
-        print(traceback.format_exc())
+        _log("[resolver-bridge] bridge_api() raised an exception:")
+        _log(traceback.format_exc())
         raise
 
 
 try:
     script_callbacks.on_app_started(bridge_api)
 except Exception:
-    print("[resolver-bridge] FAILED to register on_app_started callback:")
-    print(traceback.format_exc())
+    _log("[resolver-bridge] FAILED to register on_app_started callback:")
+    _log(traceback.format_exc())
     raise

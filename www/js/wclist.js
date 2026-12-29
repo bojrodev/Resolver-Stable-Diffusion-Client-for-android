@@ -36,20 +36,56 @@
     // ---- an option line, apart and back together ----
     const parse = line => { const o = E().parseOption(line); return { text: o.text, w: o.weight, cond: o.cond, tags: o.tags }; };
     const build = o => (o.w !== 1 ? `${o.w}::` : '') + (o.cond ? `?${o.cond}:: ` : '') + o.text + (o.tags.length ? ` ## ${o.tags.join(', ')}` : '');
-    // "?season=winter & !wet::" as terms (a pick has / no pick has / name is / name isn't); null when it uses | or brackets.
-    function terms(cond) {
-        if (!cond) return [];
-        if (/[|()]/.test(cond)) return null;
-        return cond.split(/\s*[&,]\s*/).filter(Boolean).map(t => {
-            let m = /^([^!=]+?)\s*!=\s*(.+)$/.exec(t);
-            if (m) return { kind: 'ne', name: m[1].trim(), value: m[2].trim() };
-            m = /^([^=]+?)\s*=\s*(.+)$/.exec(t);
-            if (m) return { kind: 'eq', name: m[1].trim(), value: m[2].trim() };
-            return t.startsWith('!') ? { kind: 'not', name: t.slice(1).trim() } : { kind: 'has', name: t.trim() };
-        });
+    // One part of a condition: a pick has / no pick has / name is / name isn't. null for anything else.
+    function term(t) {
+        if (!t || /[&,|()]/.test(t)) return null;
+        let m = /^([^!=]+?)\s*!=\s*(.+)$/.exec(t);
+        if (m) return { kind: 'ne', name: m[1].trim(), value: m[2].trim() };
+        m = /^([^=]+?)\s*=\s*(.+)$/.exec(t);
+        if (m) return { kind: 'eq', name: m[1].trim(), value: m[2].trim() };
+        return t.startsWith('!') ? { kind: 'not', name: t.slice(1).trim() } : { kind: 'has', name: t.trim() };
     }
-    const fromTerms = ts => ts.filter(t => t.name && (t.kind === 'has' || t.kind === 'not' || t.value))
-        .map(t => (t.kind === 'has' ? t.name : t.kind === 'not' ? `!${t.name}` : `${t.name}${t.kind === 'eq' ? '=' : '!='}${t.value}`)).join(' & ');
+    // s split at these characters outside brackets (null when the brackets don't pair up).
+    function topSplit(s, seps) {
+        const out = [];
+        let d = 0, at = 0;
+        for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (c === '(') d++;
+            else if (c === ')') { if (--d < 0) return null; }
+            else if (!d && seps.includes(c)) { out.push(s.slice(at, i)); at = i + 1; }
+        }
+        if (d) return null;
+        out.push(s.slice(at));
+        return out.map(x => x.trim());
+    }
+    // "(...)" with nothing outside its own brackets.
+    const wrapped = p => p.startsWith('(') && p.endsWith(')') && topSplit(p.slice(1, -1), '') !== null && topSplit(p.slice(0, -1), '') === null;
+    // "?!shot & (!solo | solo focus)::" as rows that all must hold, each one or more parts of which any one does. null
+    // when it can't be shown so ("(a & b) | c", "!(a | b)", "a | b & c"): typed as text then.
+    function rows(cond) {
+        if (!cond) return [];
+        const ands = topSplit(cond, '&,');
+        if (!ands) return null;
+        const parts = ands.filter(Boolean), out = [];
+        for (const p of parts) {
+            const w = wrapped(p);
+            if (!w && parts.length > 1 && topSplit(p, '|').length > 1) return null;
+            const alts = topSplit(w ? p.slice(1, -1).trim() : p, '|');
+            if (!alts) return null;
+            const ts = alts.map(term);
+            if (ts.some(t => !t)) return null;
+            out.push(ts);
+        }
+        return out;
+    }
+    // Plain rows only (no OR): the old shape.
+    const terms = cond => { const r = rows(cond); return r && r.every(a => a.length === 1) ? r.map(a => a[0]) : null; };
+    const termText = t => (t.kind === 'has' ? t.name : t.kind === 'not' ? `!${t.name}` : `${t.name}${t.kind === 'eq' ? '=' : '!='}${t.value}`);
+    const fromRows = rs => {
+        const ok = rs.map(a => a.filter(t => t.name && (t.kind === 'has' || t.kind === 'not' || t.value)).map(termText)).filter(a => a.length);
+        return ok.map(a => (a.length > 1 && ok.length > 1 ? `(${a.join(' | ')})` : a.join(' | '))).join(' & ');
+    };
     const KINDS = { has: 'a pick has', not: 'no pick has', eq: 'is', ne: "isn't" };
     const NEXT = { has: 'not', not: 'eq', eq: 'ne', ne: 'has' };
     // How a condition reads on a card.
@@ -94,13 +130,14 @@
         $('wcListCount').textContent = String(ls.filter(l => l.trim() && !l.trim().startsWith('#')).length);
         // Opening another card keeps what was changed on the open one.
         $('wcListRows').querySelectorAll('[data-open]').forEach(r => {
-            // A blue __wildcard__: that wildcard (item 40); a long press: the option's text copied (item 20).
+            // A blue __wildcard__: that wildcard; a long press: the option's text copied.
             let held = 0, fired = false, at = null;
             r.addEventListener('pointerdown', e => {
                 fired = false; at = [e.clientX, e.clientY];
-                held = setTimeout(() => { held = 0; fired = true; const t = parse(lines()[+r.dataset.open].trim()).text; if (window.copyAnalyzerText) copyAnalyzerText(t); }, 500);
+                held = setTimeout(() => { held = 0; fired = true; if (navigator.vibrate) try { navigator.vibrate(15); } catch (x) {} }, 500);
             });
             r.addEventListener('pointermove', e => { if (held && at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) { clearTimeout(held); held = 0; } });
+            r.addEventListener('pointerup', () => { if (fired && !held) { const t = parse(lines()[+r.dataset.open].trim()).text; if (window.copyAnalyzerText) copyAnalyzerText(t); } });
             ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => r.addEventListener(t, () => { if (held) { clearTimeout(held); held = 0; } }));
             r.oncontextmenu = e => e.preventDefault();
             r.onclick = e => {
@@ -134,9 +171,13 @@
         const steps = (STEPS.includes(d.w) ? STEPS : STEPS.concat(d.w).sort((a, b) => a - b)).map(w => `<button type="button" data-w="${w}" class="${w === d.w ? 'on' : ''}">${times(w)}</button>`).join('');
         const cond = d.raw !== null
             ? `<div class="row wx-cond-row"><input type="text" id="wxCondRaw" value="${esc(d.raw)}" autocomplete="off" spellcheck="false" style="margin:0; flex:1; min-width:0;">${BIN}</div>`
-            : d.terms.map((t, k) => `<div class="wx-cond" data-k="${k}">${t.kind === 'eq' || t.kind === 'ne'
-                ? `<input type="text" class="wx-in" data-f="name" value="${esc(t.name)}" placeholder="name"><button type="button" class="wx-sel" data-kind="${k}">${KINDS[t.kind]}</button><input type="text" class="wx-in" data-f="value" value="${esc(t.value || '')}" placeholder="value">`
-                : `<button type="button" class="wx-sel" data-kind="${k}">${KINDS[t.kind]}</button><input type="text" class="wx-in" data-f="name" value="${esc(t.name)}" placeholder="label">`}<button type="button" class="wc-x" data-del="${k}" aria-label="Remove">×</button></div>`).join('')
+            : (d.rows.length ? '<p class="wc-hint ui-hint wx-cond-hint">Every row must hold. OR adds another way for that row to hold.</p>' : '')
+                + d.rows.map((alts, k) => {
+                    const one = (t, j) => `<div class="wx-cond" data-k="${k}" data-j="${j}">${t.kind === 'eq' || t.kind === 'ne'
+                        ? `<input type="text" class="wx-in" data-f="name" value="${esc(t.name)}" placeholder="name"><button type="button" class="wx-sel" data-kind="${k}.${j}">${KINDS[t.kind]}</button><input type="text" class="wx-in" data-f="value" value="${esc(t.value || '')}" placeholder="value">`
+                        : `<button type="button" class="wx-sel" data-kind="${k}.${j}">${KINDS[t.kind]}</button><input type="text" class="wx-in" data-f="name" value="${esc(t.name)}" placeholder="label">`}${alts.length > 1 ? '' : `<button type="button" class="wx-or" data-or="${k}">OR</button>`}<button type="button" class="wc-x" data-del="${k}.${j}" aria-label="Remove">×</button></div>`;
+                    return alts.length > 1 ? `<div class="wx-grp">${alts.map(one).join('<div class="wx-or-sep">OR</div>')}<button type="button" class="folder-chip wc-chip wx-add-or" data-or="${k}">+ OR</button></div>` : one(alts[0], 0);
+                }).join('')
                 + '<div class="row wx-cond-row"><button type="button" class="folder-chip wc-chip" id="wxAddCond">+ CONDITION</button>' + BIN + '</div>';
         const labels = d.tags.map(t => `<button type="button" class="wx-pill wx-pill-x" data-tag="${esc(t)}">${esc(t)} ×</button>`).join('');
         const all = lines().filter(l => l.trim() && !l.trim().startsWith('#')).length, at = lines().slice(0, i + 1).filter(l => l.trim() && !l.trim().startsWith('#')).length;
@@ -151,8 +192,8 @@
     }
     // An option opened: its parts, with the condition as terms (or as typed when it uses | or brackets).
     function toDraft(line) {
-        const o = parse(line), ts = terms(o.cond);
-        return { text: o.text, w: o.w, tags: o.tags.slice(), terms: ts || [], raw: ts === null ? o.cond : null };
+        const o = parse(line), rs = rows(o.cond);
+        return { text: o.text, w: o.w, tags: o.tags.slice(), rows: rs || [], raw: rs === null ? o.cond : null, was: rs ? [o.cond, JSON.stringify(rs)] : null };
     }
     // The open card's fields back into draft (before repainting it).
     function readDraft() {
@@ -160,7 +201,7 @@
         if ($('wxText')) d.text = $('wxText').value.trim();
         if ($('wxCondRaw')) d.raw = $('wxCondRaw').value;
         document.querySelectorAll('#wcListRows .wx-cond').forEach(r => {
-            const t = d.terms[+r.dataset.k];
+            const t = (d.rows[+r.dataset.k] || [])[+r.dataset.j];
             if (!t) return;
             t.name = (r.querySelector('[data-f=name]')?.value || '').trim();
             const v = r.querySelector('[data-f=value]');
@@ -170,10 +211,21 @@
     }
     function wireEditor() {
         const again = fn => () => { readDraft(); fn(); paint(); };
-        document.querySelectorAll('#wcListRows [data-kind]').forEach(b => { b.onclick = again(() => { const t = draft.terms[+b.dataset.kind]; t.kind = NEXT[t.kind]; }); });
-        document.querySelectorAll('#wcListRows [data-del]').forEach(b => { b.onclick = again(() => draft.terms.splice(+b.dataset.del, 1)); });
+        const at = v => v.split('.').map(Number);
+        document.querySelectorAll('#wcListRows [data-kind]').forEach(b => { b.onclick = again(() => { const [k, j] = at(b.dataset.kind), t = draft.rows[k][j]; t.kind = NEXT[t.kind]; }); });
+        // ×: that part goes; a row left with none goes too.
+        document.querySelectorAll('#wcListRows [data-del]').forEach(b => { b.onclick = again(() => { const [k, j] = at(b.dataset.del); draft.rows[k].splice(j, 1); if (!draft.rows[k].length) draft.rows.splice(k, 1); }); });
+        // OR / + OR: another way for that row to hold, its label box ready to type in.
+        document.querySelectorAll('#wcListRows [data-or]').forEach(b => {
+            b.onclick = () => {
+                const k = +b.dataset.or;
+                readDraft(); draft.rows[k].push({ kind: 'has', name: '', value: '' }); paint();
+                const ins = document.querySelectorAll(`#wcListRows .wx-cond[data-k="${k}"] [data-f=name]`);
+                if (ins.length) ins[ins.length - 1].focus();
+            };
+        });
         if ($('wxAddCond')) $('wxAddCond').onclick = () => {
-            readDraft(); draft.terms.push({ kind: 'has', name: '', value: '' }); paint();
+            readDraft(); draft.rows.push([{ kind: 'has', name: '', value: '' }]); paint();
             const ins = document.querySelectorAll('#wcListRows .wx-cond [data-f=name]');
             if (ins.length) ins[ins.length - 1].focus();
         };
@@ -210,14 +262,14 @@
     function done() {
         const d = readDraft(), ls = lines();
         d.text = tidy(d.text);
-        const cond = d.raw !== null ? (d.raw.trim() || null) : (fromTerms(d.terms) || null);
+        const cond = d.raw !== null ? (d.raw.trim() || null) : (d.was && JSON.stringify(d.rows) === d.was[1] ? d.was[0] : fromRows(d.rows) || null);
         if (!d.text) ls.splice(openAt, 1);
         else ls[openAt] = build({ text: d.text, w: d.w, cond, tags: d.tags });
         reset();
         write(ls);
         paint();
     }
-    // CANCEL (item 30): the open option as it was (a new empty one goes).
+    // CANCEL: the open option as it was (a new empty one goes).
     function cancel() {
         if (openAt < 0) return;
         const ls = lines();
@@ -228,7 +280,7 @@
         const ls = lines();
         while (ls.length && !ls[ls.length - 1].trim()) ls.pop();
         ls.push('');
-        openAt = ls.length - 1; draft = { text: '', w: 1, tags: [], terms: [], raw: null }; picking = false;
+        openAt = ls.length - 1; draft = { text: '', w: 1, tags: [], rows: [], raw: null }; picking = false;
         box().value = ls.join('\n');
         paint();
         $('wxText')?.focus();
@@ -265,5 +317,7 @@
 
     // TEXT view: leaving the options box tidies each option.
     document.addEventListener('focusout', e => { if (e.target && e.target.id === 'wcEditorText') tidyAll(); });
-    window.WcList = { paint, setView, addOption, cancel, done: () => { if (openAt >= 0) done(); }, editing: () => openAt >= 0, example: () => { example(true); }, tryIt, reset, parse, build, terms, tidy, tidyLine, tidyAll };
+    // From elsewhere (Used by, colors, added tags): what's typed in the open card is kept, not repainted away.
+    const paintKeep = () => { if (openAt >= 0 && draft && $('wxText')) readDraft(); paint(); };
+    window.WcList = { paint: paintKeep, setView, addOption, cancel, done: () => { if (openAt >= 0) done(); }, editing: () => openAt >= 0, example: () => { example(true); }, tryIt, reset, parse, build, terms, rows, fromRows, tidy, tidyLine, tidyAll };
 })();

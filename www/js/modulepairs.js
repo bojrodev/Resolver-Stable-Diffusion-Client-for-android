@@ -132,13 +132,16 @@ window.applyCheckpointDefaults = function(mode, checkpointTitle) {
 
 // Set while an img2img preset is applied, which shows its own toast.
 let checkpointSelectionQuiet = false;
+// Set while Analyze's USE IN selects the image's checkpoint: the LoRAs in the prompt keep their hands off (the image
+// was made with their overrides already, and its own settings follow).
+let checkpointSkipLoraOverrides = false;
 
 // A checkpoint chosen on a tab: modules, then defaults, with one toast. In Inpaint/img2img a non-SDXL checkpoint with no preferred modules adds a second toast.
 window.applyCheckpointSelection = function(mode, checkpointTitle) {
     const modulesChanged = window.applyModulePairing(mode, checkpointTitle);
     const defaultsChanged = window.applyCheckpointDefaults(mode, checkpointTitle);
     // Overrides of LoRAs already in the prompt win over the checkpoint's defaults.
-    if (defaultsChanged && typeof applyPromptLoraOverrides === 'function') applyPromptLoraOverrides(mode === 'img2img' ? 'inp' : mode);
+    if (defaultsChanged && !checkpointSkipLoraOverrides && typeof applyPromptLoraOverrides === 'function') applyPromptLoraOverrides(mode === 'img2img' ? 'inp' : mode);
     if ((!modulesChanged && !defaultsChanged) || checkpointSelectionQuiet) return;
     if (Toast) Toast.show({ text: 'Checkpoint defaults applied', duration: 'short' });
     const cfg = getCheckpointConfig(checkpointTitle);

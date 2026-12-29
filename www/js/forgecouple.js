@@ -7,8 +7,9 @@
     const COLOURS = ['#4dd0e1', '#f06292', '#aed581', '#ffb74d', '#b39ddb'];
     const MAX = 5, SNAP = 0.05, MIN_SIZE = 0.1;
     const $ = id => document.getElementById(id);
-    const shownIn = m => MODES.includes(m) && (window.ShowFor ? window.ShowFor.on('forgecouple', m) : localStorage.getItem(SHOW_KEY) === 'true');
-    const shown = m => m ? shownIn(m) : MODES.some(shownIn);
+    // Shown on a tab as Config > Extensions > Show Forge Couple says for it (showfor.js); shown() for either.
+    const shownIn = m => (window.ShowFor ? ShowFor.on('forgecouple', m) : localStorage.getItem(SHOW_KEY) === 'true');
+    const shown = () => MODES.some(shownIn);
     let state = {};
     try { state = JSON.parse(localStorage.getItem(STATE_KEY)) || {}; } catch (e) {}
     const selected = { xl: 0, anima: 0 };
@@ -24,7 +25,7 @@
         return s;
     }
     const save = () => { try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch (e) {} };
-    const active = m => shownIn(m) && st(m).on;
+    const active = m => MODES.includes(m) && shownIn(m) && st(m).on;
     const r2 = v => Math.round(v * 100) / 100;
     const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
     const snap = v => r2(Math.round(v / SNAP) * SNAP);
@@ -59,7 +60,7 @@
     function renderRegions(m) {
         const s = st(m), box = $(`fc-${m}-regions`);
         if (!box) return;
-        const nm = names(s), rows = localStorage.getItem('bojroTallPrompt') === 'true' ? 4 : 2;
+        const nm = names(s), rows = window.regionBoxRows ? regionBoxRows() : (localStorage.getItem('bojroTallPrompt') === 'true' ? 4 : 2);
         box.innerHTML = '';
         s.regions.forEach((r, i) => {
             if (i) box.insertAdjacentHTML('beforeend', `<button type="button" class="fc-swap" aria-label="Swap ${nm[i - 1]} and ${nm[i]}" onclick="ForgeCouple.swap('${m}', ${i})"><i data-lucide="arrow-up-down" width="16" height="16"></i></button>`);
@@ -237,24 +238,33 @@
         if (act && typeof refitPromptBoxes === 'function') refitPromptBoxes();
         if (window.LoraSliders) LoraSliders.refreshAll();
     }
-    function render(m) { renderRegions(m); renderCard(m); paint(m); }
+    function render(m) { renderRegions(m); renderCard(m); paint(m); if (window.FormatBar && FormatBar.regionBars) FormatBar.regionBars(); }
     // Whether the box's last line (or scrolled text) would run under its BACKGROUND tag, measured with a copy of the box.
     function needsRow(box) {
         const tag = document.getElementById(`fc-${box.id.replace(/_prompt$/, '')}-bgtag`);
         if (!tag || tag.classList.contains('hidden')) return false;
         if (box.scrollHeight > box.clientHeight + 1) return true;
         const cs = getComputedStyle(box), cp = document.createElement('div');
-        ['font', 'letterSpacing', 'wordSpacing', 'textIndent', 'lineHeight', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-         'tabSize', 'wordBreak', 'overflowWrap', 'textTransform'].forEach(k => { cp.style[k] = cs[k]; });
+        ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontStretch', 'fontVariant', 'fontKerning', 'fontFeatureSettings',
+         'fontVariationSettings', 'fontOpticalSizing', 'textRendering', 'textSizeAdjust', 'webkitTextSizeAdjust', 'letterSpacing', 'wordSpacing',
+         'textIndent', 'lineHeight', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'tabSize', 'wordBreak', 'overflowWrap',
+         'lineBreak', 'hyphens', 'textTransform', 'direction'].forEach(k => { if (cs[k] !== undefined && cs[k] !== '') cp.style[k] = cs[k]; });
+        // The box's exact width inside its border (clientWidth is rounded, and a line can just fit the box).
+        const inner = box.getBoundingClientRect().width - (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0);
         Object.assign(cp.style, { position: 'absolute', visibility: 'hidden', left: '-9999px', top: '0', boxSizing: 'border-box', border: '0',
-            width: `${box.clientWidth}px`, whiteSpace: 'pre-wrap' });
-        cp.textContent = box.value;
-        const end = document.createElement('span'); end.textContent = '\u200b'; cp.appendChild(end);
-        document.body.appendChild(cp);
-        const x = end.offsetLeft, bottom = end.offsetTop + end.offsetHeight;
-        cp.remove();
+            width: `${inner}px`, whiteSpace: 'pre-wrap' });
         const b = box.getBoundingClientRect(), t = tag.getBoundingClientRect();
-        return bottom > t.top - b.top - box.clientTop && x > t.left - b.left - box.clientLeft - 6;
+        // Where the text ends, and where its last character is (trailing spaces can wrap to a line of their own).
+        const under = text => {
+            cp.textContent = text;
+            const end = document.createElement('span'); end.textContent = '\u200b'; cp.appendChild(end);
+            const x = end.offsetLeft, bottom = end.offsetTop + end.offsetHeight;
+            return bottom > t.top - b.top - box.clientTop && x > t.left - b.left - box.clientLeft - 6;
+        };
+        (box.parentElement || document.body).appendChild(cp);
+        const hit = under(box.value) || under(box.value.replace(/\s+$/, ''));
+        cp.remove();
+        return hit;
     }
 
     // True when every point of the image lies in at least one region.
@@ -477,6 +487,26 @@
         regionBoxes: m => active(m) ? st(m).regions.map((_, i) => $(`${m}_fc${i}`)).filter(Boolean) : [],
         setBox(el, text) { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); },
         addTo: (el, text) => { appendTagsToBox(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); },
+        // With Forge Couple on: the region boxes, and their text (a line each), as the prompt's other part (SAAC, the
+        // LoRA list's "in the prompt"). Off: none.
+        regionBoxes: m => (active(m) ? st(m).regions.map((r, i) => $(`${m}_fc${i}`)).filter(Boolean) : []),
+        regionText: m => (active(m) ? st(m).regions.map(r => r.t || '').join('\n') : ''),
+        // A box's new text, saved as typing would (region boxes keep their state from their input event).
+        setBox(el, text) { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); },
+        // A LoRA's <lora:...> tag typed in a region box, taken out (LoraManager.toggle(), lora.js).
+        removeLora(m, alias) {
+            if (!MODES.includes(m)) return;
+            const re = new RegExp(`<lora:${String(alias).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:[^>]+>`, 'gi');
+            st(m).regions.forEach((r, i) => {
+                if (!re.test(r.t || '')) return;
+                re.lastIndex = 0;
+                const t = (r.t || '').replace(re, '').replace(/,(\s*,)+/g, ',').replace(/^[\s,]+/, '').replace(/[\s,]+$/, '');
+                r.t = t ? withTrailingComma(t) : '';
+                const e = $(`${m}_fc${i}`);
+                if (e) e.value = r.t;
+            });
+            save();
+        },
         // A LoRA removed (LoraManager.toggle(), lora.js): its trigger words leave the region boxes too.
         removeTags(m, normSet) {
             if (!MODES.includes(m) || !normSet || !normSet.size) return;
@@ -508,18 +538,17 @@
         add: m => edit(m, s => { if (s.regions.length < MAX) s.regions.push(s.edited ? { t: '', box: [0.25, 0.75, 0.25, 0.75] } : { t: '' }); }),
         // The bin beside a region's name empties its box; the X at the end removes the region.
         clear: (m, i) => { st(m).regions[i].t = ''; save(); const e = $(`${m}_fc${i}`); if (e) e.value = ''; },
-        remove: (m, i) => edit(m, s => {
-            if (s.regions.length <= 2) return;
-            const map = j => j === i ? null : j > i ? j - 1 : j;
-            window.LoraManager?.remapRegionBoxes(m, map);
-            if (lastBox[m] !== null) lastBox[m] = map(lastBox[m]);
-            s.regions.splice(i, 1);
-        }),
+        remove: (m, i) => {
+            if (st(m).regions.length <= 2) return;
+            // The LoRAs whose words were in a later region now name the one before it (lora.js).
+            if (window.LoraManager && LoraManager.remapRegionBoxes) LoraManager.remapRegionBoxes(m, j => (j === i ? null : j > i ? j - 1 : j));
+            edit(m, s => { s.regions.splice(i, 1); });
+        },
         // Swaps two neighbouring regions' prompts; where the regions are stays.
         swap: (m, i) => {
-            const map = j => j === i ? i - 1 : j === i - 1 ? i : j;
-            window.LoraManager?.remapRegionBoxes(m, map);
             edit(m, s => { const a = s.regions[i - 1], b = s.regions[i]; [a.t, b.t] = [b.t, a.t]; });
+            // The LoRAs whose words moved name their new box (lora.js), so their dots and removal follow.
+            if (window.LoraManager && LoraManager.remapRegionBoxes) LoraManager.remapRegionBoxes(m, j => (j === i ? i - 1 : j === i - 1 ? i : j));
             // A pulse on the button and both boxes shows what moved.
             [$(`${m}_fc${i - 1}`), $(`${m}_fc${i}`), document.querySelectorAll(`#fc-${m}-regions .fc-swap`)[i - 1]].forEach(el => {
                 if (!el) return;

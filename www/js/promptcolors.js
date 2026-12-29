@@ -14,8 +14,8 @@
     const esc = c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c);
 
     // The classes of each character, then runs of the same classes as spans.
-    function paint(t, perLine) {
-        const { cls, warnAt } = classes(t, perLine), n = t.length;
+    function paint(t, perLine, extra) {
+        const { cls, warnAt } = classes(t, perLine, extra), n = t.length;
         let h = '', cur = '', buf = '';
         const flush = () => { if (buf) h += cur ? `<span class="${cur}">${buf}</span>` : buf; buf = ''; };
         for (let i = 0; i <= n; i++) {
@@ -30,10 +30,10 @@
     }
     // Each character's classes (cls[i], space-separated) and where [tag:0.5]'s wavy line starts (warnAt[i] & 1) and
     // ends (& 2).
-    function classes(t, perLine) {
+    // extra: the tag check's marks [start, end, 'unk' | 'alt'] (tagcheck.js), added over the rest.
+    function classes(t, perLine, extra) {
         const n = t.length, cls = new Array(n).fill(''), taken = new Uint8Array(n);
         const mark = (a, b, c) => { for (let i = a; i < b; i++) { cls[i] = c; taken[i] = 1; } };
-        const add = (a, b, c) => { for (let i = a; i < b; i++) cls[i] = cls[i] ? cls[i] + ' ' + c : c; };
         let m;
         if (perLine) {
             // A wildcard's own lines: "# comment", "#! rule", "## labels"; and on an option line "3::", "?cond::", "## labels".
@@ -71,8 +71,30 @@
         while ((m = re.exec(t))) if (!taken[m.index]) mark(m.index, m.index + m[0].length, 'pc-wc');
         re = /\b(?:BREAK|AND)\b/g;
         while ((m = re.exec(t))) if (!taken[m.index]) mark(m.index, m.index + m[0].length, 'pc-brk');
+        // random:: / order:: / style:: tokens (a "(word)" or " - part" in them included).
+        re = /(?:^|(?<=[\s,(\[{|]))(?:(?:random|order)::(?:group::)?|style::)[^,\n<>{}|]*/gi;
+        while ((m = re.exec(t))) { const e = m.index + m[0].replace(/\s+$/, '').length; if (!taken[m.index]) mark(m.index, e, 'pc-kw'); }
+        // ${name}, ${name=value}, ${name=!value}: $ { } in the variable color, the name dimmed, = / =! a keyword; the
+        // value is colored as any other text.
+        for (let i = t.indexOf('${'); i >= 0; i = t.indexOf('${', i + 2)) {
+            if (taken[i]) continue;
+            let d = 0, e = -1;
+            for (let j = i + 1; j < n; j++) {
+                const c = t[j];
+                if (c === '\n') break;
+                if (c === '{') d++;
+                else if (c === '}' && --d === 0) { e = j; break; }
+            }
+            if (e < 0) continue;
+            const nm = /^[^{}=\s|$]+(?: +[^{}=\s|$]+)*/.exec(t.slice(i + 2, e));
+            if (!nm) continue;
+            const ne = i + 2 + nm[0].length;
+            if (ne !== e && t[ne] !== '=') continue;
+            mark(i, i + 2, 'pc-var'); mark(i + 2, ne, 'pc-varn'); mark(e, e + 1, 'pc-var');
+            if (t[ne] === '=') mark(ne, ne + (t[ne + 1] === '!' ? 2 : 1), 'pc-kw');
+        }
         // Brackets: one stack for all three kinds; \( \) are text.
-        const pair = { ')': '(', ']': '[', '}': '{' }, stack = [], pairs = [];
+        const pair = { ')': '(', ']': '[', '}': '{' }, stack = [], pairs = [], inChoice = new Uint8Array(n);
         for (let i = 0; i < n; i++) {
             if (taken[i]) continue;
             const c = t[i];
@@ -86,9 +108,21 @@
             } else mark(i, i + 1, 'pc-bad');
         }
         stack.forEach(([, j]) => mark(j, j + 1, 'pc-bad'));
+        const ownPipe = (a, b) => {
+            let d = 0;
+            for (let i = a + 1; i < b; i++) {
+                const c = t[i];
+                if (t[i - 1] === '\\') continue;
+                if (c === '(' || c === '[' || c === '{') d++;
+                else if (c === ')' || c === ']' || c === '}') d--;
+                else if (c === '|' && d === 0 && !taken[i]) return true;
+            }
+            return false;
+        };
         pairs.forEach(([a, b, d]) => {
-            // {a|b}: a choice, all in the wildcard color.
-            if (t[a] === '{' && t.slice(a + 1, b).includes('|')) { mark(a, a + 1, 'pc-wcb'); mark(b, b + 1, 'pc-wcb'); add(a + 1, b, 'pc-wcin'); return; }
+            // {a|b}: a choice (a | of its own, not only inside a nested group): its braces and | in the choice color,
+            // the options as written.
+            if (t[a] === '{' && ownPipe(a, b)) { mark(a, a + 1, 'pc-wcb'); mark(b, b + 1, 'pc-wcb'); inChoice.fill(1, a + 1, b); return; }
             const c = 'pc-d' + (d % 3);
             mark(a, a + 1, c); mark(b, b + 1, c);
         });
@@ -110,15 +144,16 @@
             if (last > a) mark(last, last + 1, 'pc-wt');
         });
         re = /\|/g;
-        // A pipe inside a choice takes the choice's color (pc-wcin, set above).
-        while ((m = re.exec(t))) if (!taken[m.index]) mark(m.index, m.index + 1, /\bpc-wcin\b/.test(cls[m.index]) ? 'pc-pipe pc-wcin' : 'pc-pipe');
+        // A pipe inside a choice takes the choice's colour (inChoice, set above).
+        while ((m = re.exec(t))) if (!taken[m.index]) mark(m.index, m.index + 1, inChoice[m.index] ? 'pc-wcb' : 'pc-pipe');
         re = /,/g;
         while ((m = re.exec(t))) if (!taken[m.index]) mark(m.index, m.index + 1, 'pc-cm');
         // [tag:0.5]: one tag and a number in square brackets. Its wavy line goes on one span around the colored parts, so
         // it doesn't break where they meet.
         re = /\[[^\[\]:|\n]+:\s*\d*\.?\d+\s*\]/g;
         const warnAt = new Uint8Array(n + 1);
-        while ((m = re.exec(t))) { warnAt[m.index] = 1; warnAt[m.index + m[0].length] |= 2; }
+        while ((m = re.exec(t))) { warnAt[m.index] |= 1; warnAt[m.index + m[0].length] |= 2; }
+        if (extra) extra.forEach(([a, b, k]) => { for (let i = a; i < b && i < n; i++) cls[i] = (cls[i] ? cls[i] + ' ' : '') + 'pc-' + k; });
         return { cls, warnAt };
     }
 
@@ -130,7 +165,7 @@
     const HL_RULES = [
         ['pc-d0', 'var(--pc-d0)'], ['pc-d1', 'var(--pc-d1)'], ['pc-d2', 'var(--pc-d2)'], ['pc-bad', 'var(--pc-badfg)', 'var(--pc-bad)'],
         ['pc-wt', 'var(--pc-wt)'], ['pc-lo', 'var(--pc-lo)'], ['pc-wc', 'var(--pc-wc)'], ['pc-pipe', 'var(--pc-wc)'],
-        ['pc-wcb', 'var(--pc-ch)'], ['pc-wcin', 'var(--pc-ch)'], ['pc-kw', 'var(--pc-kw)'], ['pc-cm', 'var(--text-muted)'],
+        ['pc-wcb', 'var(--pc-ch)'], ['pc-wcin', 'var(--pc-ch)'], ['pc-var', 'var(--pc-var)'], ['pc-varn', 'var(--pc-varn)'], ['pc-kw', 'var(--pc-kw)'], ['pc-cm', 'var(--text-muted)'],
         ['pc-lab', 'var(--pc-lab)'], ['pc-cond', 'var(--text-main)'], ['pc-rule', 'var(--text-main)'], ['pc-brk', 'var(--text-main)', 'var(--pc-brk)']];
     const hlStyle = new Map(), hlByKey = new Map();
     let hlSheet = null;
@@ -140,6 +175,9 @@
         let color = '', bg = '';
         HL_RULES.forEach(([k, fg, b]) => { if (has.has(k)) { color = fg; if (b) bg = b; } });
         if (has.has('pc-wc') && has.has('pc-wcin')) color = 'var(--pc-wc)';
+        // The tag check's colors win, the same inside {a|b} as anywhere.
+        if (has.has('pc-alt')) color = 'var(--pc-alt)';
+        if (has.has('pc-unk')) color = 'var(--pc-unk)';
         const st = { color, bg };
         hlStyle.set(c, st);
         return st;
@@ -160,16 +198,148 @@
     function hlClear(ta) {
         (ta._pcRanges || []).forEach(([h, r]) => h.delete(r));
         ta._pcRanges = [];
+        (ta._pcLineR || []).forEach(l => l && l.forEach(([h, r]) => h.delete(r)));
+        ta._pcLineR = null;
+        ta._pcText = null;
+        ta._pcLines = null;
+        if (ta._pcIO) { ta._pcIO.disconnect(); ta._pcIO = null; }
+    }
+    // Long wildcard text (TEXT view of a wildcard with hundreds of options): coloured line by line. The layer is one
+    // block per line, so a key lays out only the line it changed; a line's runs [start, end, color, bg] are worked
+    // out once per text and its ranges are its own. No [tag:0.5] waves in this mode.
+    const BIG = 4000, lineCache = new Map();
+    function lineLooks(line, ta) {
+        const tc = ta && tcOn(ta);
+        const key = tc ? `${ta._pcTc || ''}\u0001${line}` : line;
+        let r = lineCache.get(key);
+        if (r) return r;
+        const { cls } = classes(line, true, tc ? TagCheck.marks(line, null, ta) : null);
+        r = [];
+        let start = 0, cur = null;
+        for (let i = 0; i <= line.length; i++) {
+            const st = i < line.length ? hlStyleOf(cls[i]) : null;
+            if (!cur || !st || st.color !== cur.color || st.bg !== cur.bg) {
+                if (cur && i > start && (cur.color || cur.bg)) r.push([start, i, cur.color, cur.bg]);
+                start = i; cur = st;
+            }
+        }
+        if (lineCache.size > 20000) lineCache.clear();
+        lineCache.set(key, r);
+        return r;
+    }
+    function lineRanges(node, off, line, ta) {
+        if (!node) return [];
+        return lineLooks(line, ta).map(([a, b, color, bg]) => {
+            const r = new Range(), h = hlFor(color, bg);
+            r.setStart(node, off + a);
+            r.setEnd(node, off + b);
+            h.add(r);
+            return [h, r];
+        });
+    }
+    const linesBefore = (x, i) => { let n = 0; for (let k = x.indexOf('\n'); k !== -1 && k < i; k = x.indexOf('\n', k + 1)) n++; return n; };
+    // One line's block (an empty line keeps a line's height, CSS .pc-ln:empty).
+    function lineDiv(line) {
+        const d = document.createElement('div');
+        d.className = 'pc-ln';
+        if (line) d.appendChild(document.createTextNode(line));
+        return d;
+    }
+    // Only the lines on or near the screen hold colour ranges (the browser re-checks every range on each key; with
+    // hundreds of lines that was most of the time a key took). A line coming near the screen is coloured as it does,
+    // one leaving it lets its ranges go (watched against what clips them, clipOf(), with 600px either side). Ranges are made once a block is in the layer (inserting a node collapses ranges
+    // already in it).
+    function lineOn(ta, d) {
+        const L = Array.prototype.indexOf.call(d.parentElement.children, d);
+        if (L < 0 || ta._pcLineR[L]) return;
+        ta._pcLineR[L] = lineRanges(d.firstChild, 0, d.firstChild ? d.firstChild.data : '', ta);
+    }
+    function lineOff(ta, d) {
+        const L = Array.prototype.indexOf.call(d.parentElement.children, d);
+        if (L < 0 || !ta._pcLineR[L]) return;
+        ta._pcLineR[L].forEach(([h, r]) => h.delete(r));
+        ta._pcLineR[L] = null;
+    }
+    // What clips the lines: the layer when the box scrolls its own text, else the window or box that scrolls it (a
+    // grown box in a scrolling window), else the screen.
+    function clipOf(ta) {
+        if (ta.scrollHeight > ta.clientHeight + 1) return ta._pcView;
+        for (let e = ta.parentElement; e && e !== document.body; e = e.parentElement) {
+            const oy = getComputedStyle(e).overflowY;
+            if ((oy === 'auto' || oy === 'scroll' || oy === 'hidden') && e.scrollHeight > e.clientHeight + 1) return e;
+        }
+        return null;
+    }
+    function lineWatch(ta) {
+        if (!ta._pcIO) ta._pcIO = new IntersectionObserver(es => es.forEach(e => {
+            const d = e.target;
+            if (!d.parentElement || !ta._pcLineR) return;
+            d._near = e.isIntersecting;
+            if (e.isIntersecting) lineOn(ta, d); else lineOff(ta, d);
+        }), { root: clipOf(ta), rootMargin: '600px 0px' });
+        return ta._pcIO;
+    }
+    function hlLines(ta, v, t, tkChanged) {
+        const o = ta._pcText;
+        if (tkChanged || o == null || !ta._pcLineR || ta._pcLines !== v || v.childElementCount !== ta._pcLineR.length) {
+            hlClear(ta);
+            v.textContent = '';
+            ta._pcWaves = [];
+            ta._pcWaveKey = null;
+            const f = document.createDocumentFragment(), ls = t.split('\n');
+            ls.forEach(l => f.appendChild(lineDiv(l)));
+            v.appendChild(f);
+            ta._pcLineR = ls.map(() => null);
+            const io = lineWatch(ta);
+            [...v.children].forEach(d => io.observe(d));
+            ta._pcLines = v;
+            ta._pcText = t;
+            ta._pcNear = false;   // colored on screen at once (nearNow, from draw)
+            return;
+        }
+        const max = Math.min(o.length, t.length);
+        let p = 0, s = 0;
+        while (p < max && o.charCodeAt(p) === t.charCodeAt(p)) p++;
+        while (s < max - p && o.charCodeAt(o.length - 1 - s) === t.charCodeAt(t.length - 1 - s)) s++;
+        const oa = linesBefore(o, p), ob = linesBefore(o, o.length - s), nb = linesBefore(t, t.length - s);
+        for (let L = oa; L <= ob; L++) (ta._pcLineR[L] || []).forEach(([h, r]) => h.delete(r));
+        // The lines oa..nb of the new text in place of oa..ob of the old: the same line count (a key in a line) changes
+        // the blocks' text; otherwise those blocks are replaced. The lines typed in are near the screen: coloured now.
+        let off = t.lastIndexOf('\n', p - 1) + 1;
+        const fresh = [], kids = v.children, same = nb - oa === ob - oa, io = lineWatch(ta);
+        for (let L = oa; L <= nb; L++) {
+            let e = t.indexOf('\n', off);
+            if (e < 0) e = t.length;
+            const line = t.slice(off, e);
+            if (same) {
+                const d = kids[L];
+                if (d.firstChild) d.firstChild.data = line; else if (line) d.appendChild(document.createTextNode(line));
+                if (!line && d.firstChild) d.firstChild.remove();
+                fresh.push(d._near === false ? null : lineRanges(d.firstChild, 0, line, ta));
+            } else fresh.push([lineDiv(line), line]);
+            off = e + 1;
+        }
+        if (!same) {
+            const at = kids[ob + 1] || null;
+            for (let L = ob; L >= oa; L--) { io.unobserve(kids[L]); kids[L].remove(); }
+            const f = document.createDocumentFragment();
+            fresh.forEach(([d]) => f.appendChild(d));
+            v.insertBefore(f, at);
+            fresh.forEach(([d, line], i) => { fresh[i] = lineRanges(d.firstChild, 0, line, ta); io.observe(d); });
+        }
+        ta._pcLineR.splice(oa, ob - oa + 1, ...fresh);
+        ta._pcText = t;
     }
     // The layer's text, and its colors as ranges of it (none while it's faded).
     // The [tag:0.5] waves as stretches of the text (drawn by hlWaves() once the layer is placed).
-    function hlLay(ta, v, t, muted) {
+    function hlLay(ta, v, t, muted, tkChanged) {
+        if (!muted && t.length > BIG && WC_TEXT.has(ta.id)) return hlLines(ta, v, t, tkChanged);
         hlClear(ta);
         v.textContent = t + '\n';
         ta._pcWaves = [];
         ta._pcWaveKey = null;
         if (muted || !t) return;
-        const { cls, warnAt } = classes(t, WC_TEXT.has(ta.id)), node = v.firstChild, n = t.length;
+        const { cls, warnAt } = classes(t, WC_TEXT.has(ta.id), tcMarks(ta, t)), node = v.firstChild, n = t.length;
         let start = 0, cur = null, waveAt = -1;
         const close = i => {
             if (cur && i > start && (cur.color || cur.bg)) {
@@ -258,21 +428,29 @@
             const boxWidth = s => { valueDesc.set.call(box, s); return box.scrollWidth; };
             const boxGrowth = boxWidth(UNIT.repeat(6)) - boxWidth(UNIT);
             box.remove();
+            // Measured on a hidden copy of the layer (the layer itself left alone: changing it drew it again, blank for a frame).
+            const m = v.cloneNode(false);
+            m.removeAttribute('id');
+            m.setAttribute('aria-hidden', 'true');
+            // From the box's own size every time (the layer's fitted size would measure as right and give the box's size back).
+            Object.assign(m.style, { visibility: 'hidden', pointerEvents: 'none', display: 'block', left: '0', top: '0', fontSize: cs.fontSize });
+            v.parentElement.appendChild(m);
             const span = document.createElement('span');
             span.style.whiteSpace = 'pre';
-            v.appendChild(span);
+            m.appendChild(span);
             const layerGrowth = () => { span.textContent = UNIT.repeat(6); const a = span.getBoundingClientRect().width; span.textContent = UNIT; return a - span.getBoundingClientRect().width; };
             let ratio = boxGrowth > 0 ? layerGrowth() / boxGrowth : 1;
             const first = ratio;
             // Corrected, then measured again (an enlargement isn't always in proportion to the size asked for).
             for (let i = 0; i < 3 && boxGrowth > 0 && Math.abs(ratio - 1) > 0.004; i++) {
-                const now = parseFloat(v.style.fontSize || cs.fontSize);
-                v.style.fontSize = (now / ratio).toFixed(3) + 'px';
+                const now = parseFloat(m.style.fontSize || cs.fontSize);
+                m.style.fontSize = (now / ratio).toFixed(3) + 'px';
                 ratio = layerGrowth() / boxGrowth;
             }
-            span.remove();
+            const got = m.style.fontSize;
+            m.remove();
             if (Math.abs(first - 1) > 0.004) {
-                size = v.style.fontSize;
+                size = got;
                 if (window.dbg) window.dbg(`prompt colors: the layer drew text x${first.toFixed(3)} the box's width (${cs.fontSize} ${cs.fontFamily.split(',')[0]}); set to ${size}, now x${ratio.toFixed(3)}`);
             }
         } catch (e) {
@@ -299,11 +477,14 @@
             if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
             parent.appendChild(v);
             if (ro) ro.observe(parent);
+            // Moving the layer collapses the Ranges in it: coloured again.
+            if (HL && ta._pcLast != null) { hlClear(ta); hlLay(ta, v, ta._pcLast, ta._pcMuted); }
         }
         v.style.display = '';
         const cs = getComputedStyle(ta);
         COPY.forEach(k => { v.style[k] = cs[k]; });
-        v.style.fontSize = fittedSize(ta, v, cs);
+        const fs = fittedSize(ta, v, cs);
+        if (v.style.fontSize !== fs) v.style.fontSize = fs;
         v.style.left = ta.offsetLeft + 'px';
         v.style.top = ta.offsetTop + 'px';
         // The box's exact size (offsetWidth rounds it, and a fifth of a pixel less room wraps a line sooner than the box
@@ -323,19 +504,51 @@
         v.scrollTop = ta.scrollTop;
         if (HL) hlWaves(ta, v);
     }
+    // The lines on (or near) the screen colored as soon as the layer is laid out, not when the observer first reports
+    // them (a frame or two later: a big wildcard opened with white text, then colored). Once per new layer; a hidden
+    // one waits for the draw that shows it (the resize observer's, before that frame is drawn).
+    function nearNow(ta, v) {
+        if (ta._pcNear !== false || !ta._pcLineR || !v.offsetParent) return;
+        ta._pcNear = true;
+        const c = clipOf(ta), R = c ? c.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        for (const d of v.children) {
+            const r = d.getBoundingClientRect();
+            if (r.bottom < R.top - 600) continue;
+            if (r.top > R.bottom + 600) break;
+            d._near = true; lineOn(ta, d);
+        }
+    }
+    // Tag check (tagcheck.js): marks leave out only the tag being typed (typed into since the cursor moved to it); the
+    // key changes when that tag, the settings, the tag file or the box's saved default change.
+    const tcOn = ta => !!(window.TagCheck && TagCheck.forBox(ta));
+    function tcSeg(ta) {
+        if (document.activeElement !== ta) return 'x';
+        const c = ta.selectionStart, seg = TagCheck._segments(valueDesc.get.call(ta)).find(([a, b]) => c >= a && c <= b);
+        return seg ? seg[0] : 'o';
+    }
+    const tcCaret = ta => (ta._tcEdit && document.activeElement === ta ? ta.selectionStart : null);
+    function tcMarks(ta, t) { return tcOn(ta) ? TagCheck.marks(t, tcCaret(ta), ta) : null; }
+    function tcKey(ta, t) {
+        if (!tcOn(ta)) return '';
+        return (TagCheck.ready() ? 'r' : 'n') + TagCheck.stamp() + (tcCaret(ta) == null ? 'x' : tcSeg(ta)) + '\u0000' + TagCheck.defaultText(ta);
+    }
     function draw(ta) {
         const v = ta._pcView;
         if (!v) return;
         if (!ta.isConnected) { if (HL) hlClear(ta); boxes.delete(ta); return; }
         const t = valueDesc.get.call(ta);
         const muted = ta.classList.contains('neg-prompt-inert') || ta.disabled;
-        if (t !== ta._pcLast || (HL && muted !== ta._pcMuted)) {
+        const tk = tcKey(ta, t);
+        const tkChanged = tk !== ta._pcTc;
+        if (t !== ta._pcLast || tkChanged || (HL && muted !== ta._pcMuted)) {
             ta._pcLast = t;
+            ta._pcTc = tk;
             ta._pcMuted = muted;
-            if (HL) hlLay(ta, v, t, muted);
-            else v.innerHTML = paint(t, WC_TEXT.has(ta.id));
+            if (HL) hlLay(ta, v, t, muted, tkChanged);
+            else v.innerHTML = paint(t, WC_TEXT.has(ta.id), tcMarks(ta, t));
         }
         place(ta);
+        if (HL) nearNow(ta, v);
     }
     const queue = new Set();
     let raf = 0;
@@ -361,12 +574,15 @@
         }
         // Typing redraws the colored text at once, in the same frame as the caret moves; on the next frame it would
         // trail the caret on every key. (The box is already fitted by then: auto-grow's listener runs first, cfg.js.)
-        ta._pcIn = () => { queue.delete(ta); draw(ta); };
+        ta._pcIn = () => { if (tcOn(ta)) { ta._tcEdit = true; ta._tcSeg = tcSeg(ta); } queue.delete(ta); draw(ta); };
         ta._pcFocus = () => { fitted.clear(); queue.delete(ta); draw(ta); };
         ta._pcScroll = () => { v.scrollTop = ta.scrollTop; };
         ta.addEventListener('input', ta._pcIn);
         ta.addEventListener('scroll', ta._pcScroll, { passive: true });
         ta.addEventListener('focus', ta._pcFocus);
+        // The tag check marks the tag just left once the cursor moves on or the box loses focus.
+        ta._pcBlur = () => { ta._tcEdit = false; if (tcOn(ta)) soon(ta); };
+        ta.addEventListener('blur', ta._pcBlur);
         if (ro) { ro.observe(ta); ro.observe(parent); }
         if (mo) mo.observe(ta, { attributes: true, attributeFilter: ['class', 'disabled', 'style'] });
         boxes.add(ta);
@@ -380,7 +596,8 @@
         ta.removeEventListener('input', ta._pcIn);
         ta.removeEventListener('scroll', ta._pcScroll);
         ta.removeEventListener('focus', ta._pcFocus);
-        if (ta._pcParentPos) { ta.parentElement.style.position = ''; delete ta._pcParentPos; }
+        ta.removeEventListener('blur', ta._pcBlur);
+        if (ta._pcParentPos) { if (ta.parentElement) ta.parentElement.style.position = ''; delete ta._pcParentPos; }
         if (HL) hlClear(ta);
         delete ta._pcLast;
         delete ta._pcMuted;
@@ -423,13 +640,28 @@
         m.classList.add('hidden');
         if (typeof unlockBodyScroll === 'function') unlockBodyScroll();
     };
+    // The tag check: the cursor moving to another tag in a box redraws it (draw() skips when nothing changed).
+    document.addEventListener('selectionchange', () => {
+        const a = document.activeElement;
+        if (!a || !a._pcView || !tcOn(a)) return;
+        const s = tcSeg(a);
+        if (s !== a._tcSeg) { a._tcSeg = s; a._tcEdit = false; }
+        soon(a);
+    });
     window.PromptColors = { paint, html, on, apply, refresh: () => boxes.forEach(soon) };
     function start() {
         const sw = document.getElementById('cfgPromptColorsSwitch');
         if (sw) sw.checked = on();
         // A box's class or style changing (faded, shown) without a resize.
         mo = new MutationObserver(ms => ms.forEach(mu => { if (mu.target._pcView) soon(mu.target); }));
-        if (window.ResizeObserver) ro = new ResizeObserver(entries => entries.forEach(en => { const t = en.target; if (t.tagName === 'TEXTAREA') soon(t); else t.querySelectorAll(':scope > textarea.pc-on').forEach(soon); }));
+        // Placed in the same frame: a resize observer runs after layout and before the frame is drawn, so waiting for the
+        // next frame showed one frame with the layer where it was.
+        if (window.ResizeObserver) ro = new ResizeObserver(entries => entries.forEach(en => { const t = en.target; if (t.tagName === 'TEXTAREA') draw(t); else t.querySelectorAll(':scope > textarea.pc-on').forEach(draw); }));
+        // A tab or a generation mode shown: its boxes placed before the frame is drawn (they're only placed while shown).
+        const placeShown = () => boxes.forEach(ta => { if (ta.offsetParent) draw(ta); });
+        const hook = fn => { const f = window[fn]; if (typeof f !== 'function' || f._pcHook) return; const g = function () { const r = f.apply(this, arguments); placeShown(); return r; }; g._pcHook = true; window[fn] = g; };
+        ['setMode', 'switchTab', 'setInpaintTopMode'].forEach(hook);
+        window.addEventListener('load', () => ['setMode', 'switchTab', 'setInpaintTopMode'].forEach(hook));
         apply();
         // Boxes made later (LoRA and style editors, Forge Couple regions, More Settings).
         new MutationObserver(ms => { if (!on()) return; ms.forEach(mu => mu.addedNodes.forEach(nd => { if (nd.nodeType === 1) scan(nd); })); }).observe(document.body, { childList: true, subtree: true });

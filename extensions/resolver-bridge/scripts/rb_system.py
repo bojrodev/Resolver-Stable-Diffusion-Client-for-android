@@ -36,12 +36,35 @@ import traceback
 
 import rb_security as security
 
+def _log(*a, **k):
+    """print(), clear of Forge's progress bars: tqdm.write takes the bar off its line, prints, then puts it back, so the
+    message doesn't land over the bar (Ollie 2026-12-20)."""
+    msg = k.get("sep", " ").join(str(x) for x in a)
+    # A finished bar can leave the cursor at the start of its line (tqdm only moves bars still running): that line is
+    # cleared first, on a console only.
+    try:
+        import shutil
+        import sys
+        fp = k.get("file") or sys.stdout
+        if fp.isatty():
+            msg = "\r" + " " * max(0, shutil.get_terminal_size((80, 20)).columns - 1) + "\r" + msg
+    except Exception:
+        pass
+    try:
+        from tqdm import tqdm
+        tqdm.write(msg, file=k.get("file"), end=k.get("end", "\n"))
+    except Exception:
+        print(msg, file=k.get("file"), end=k.get("end", "\n"))
+
+
 TAG = "[resolver-bridge]"
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(os.path.dirname(HERE), "state.json")
 # The extensions Resolver uses: key, name, repo, what the app uses it for.
 EXTS = (
     ("adetailer", "ADetailer-Neo", "https://github.com/Haoming02/ADetailer-Neo", "ADetailer passes"),
+    # Another ADetailer (Ollie 2026-12-20): only one of the two may be on, as both add an ADetailer panel and script.
+    ("adetailerultimate", "ADetailer Ultimate", "https://github.com/xXIlRizzoXx/adetailer-ultimate", "ADetailer passes"),
     ("forgecouple", "sd-forge-couple", "https://github.com/Haoming02/sd-forge-couple", "Forge Couple"),
     ("tagcomplete", "Tag Autocomplete Neo", "https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo", "Tag autocomplete"),
 )
@@ -127,7 +150,7 @@ def _recycle_dir(p, permanent=False):
         if not os.path.exists(p):
             return
     except Exception as e:
-        print(f"{TAG} Send2Trash couldn't recycle {os.path.basename(p)}: {e}")
+        _log(f"{TAG} Send2Trash couldn't recycle {os.path.basename(p)}: {e}")
     if os.name == "nt":
         env = dict(os.environ, RB_RECYCLE=p)
         cmd = ("Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory("
@@ -239,7 +262,7 @@ def _fetch_releases(repo):
         _releases[repo] = [r for r in GET_JSON(f"https://api.github.com/repos/{repo}/releases?per_page=40")
                            if not r.get("draft") and not r.get("prerelease")]
     except Exception as e:
-        print(f"{TAG} couldn't read {repo}'s releases: {e}")
+        _log(f"{TAG} couldn't read {repo}'s releases: {e}")
         raise
 
 
@@ -296,7 +319,7 @@ def _save_state(d):
         elif os.path.exists(STATE):
             os.remove(STATE)
     except Exception as e:
-        print(f"{TAG} couldn't save state.json: {e}")
+        _log(f"{TAG} couldn't save state.json: {e}")
 
 
 def _origin(p):
@@ -393,27 +416,34 @@ def bridge_status(check=False):
     return out
 
 
-def _status(check):
+# Shown only to an app that knows only one ADetailer may be on (it asks with rivals=1: Resolver 8.0 and later), or
+# when it's installed already; Resolver's dev branch and older apps would offer it beside ADetailer-Neo.
+ASK_FOR = {"adetailerultimate"}
+
+
+def _status(check, rivals=True):
     # Forge, the bridge and each extension at once (a check asks GitHub for each).
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=5) as ex:
         b = ex.submit(bridge_status, check)
         f = ex.submit(forge_status, check)
         es = [ex.submit(ext_status, *e, check=check) for e in EXTS]
-        return {"restartable": bool(RESTARTABLE()), "allowed": bool(ALLOWED()), "public": bool(PUBLIC()), "bridge": b.result(),
-                "forge": f.result(), "extensions": [x.result() for x in es], "pending": list(_pending), "checked": _checked["at"]}
+        xs = [x.result() for x in es]
+        xs = [x for x in xs if rivals or x.get("key") not in ASK_FOR or x.get("installed")]
+        return {"restartable": bool(RESTARTABLE()), "allowed": bool(ALLOWED()), "public": bool(PUBLIC()), "capabilities": security.capabilities(), "bridge": b.result(),
+                "forge": f.result(), "extensions": xs, "pending": list(_pending), "checked": _checked["at"]}
 
 
-def status(check=False):
+def status(check=False, rivals=True):
     """Reading what's on the PC needs no lock (so the app's quick looks aren't held up by a check or an update); asking
     GitHub (git fetch) waits for any update running, and updates wait for it."""
     if not check:
-        return _status(False)
+        return _status(False, rivals)
     with _lock:
         if time.time() - _checked["at"] < 30:
-            return _status(False)
+            return _status(False, rivals)
         _checked["at"] = time.time()
-        return _status(True)
+        return _status(True, rivals)
 
 # ---------------------------------------------------------------------------
 # Updates
@@ -455,8 +485,12 @@ def update_forge(tag, back=False):
         # The release it was on, so it can go back (once); going back forgets it.
         _save_state({} if back else ({"forge_prev": was, "forge_to": tag} if was else {}))
         _note(f"Forge Neo {tag}")
-        print(f"{TAG} Forge Neo updated to {tag} (restart to use it)")
+        _log(f"{TAG} Forge Neo updated to {tag} (restart to use it)")
         return {"version": tag}
+
+
+# Extensions that can't be on together: turning one on (or installing it) with alone=True turns the other off.
+RIVALS = {"adetailer": "adetailerultimate", "adetailerultimate": "adetailer"}
 
 
 def _ext(key):
@@ -488,8 +522,21 @@ def update_bridge():
             raise BadRequest("Update Resolver Bridge on the PC using the latest ZIP from the Resolver repository.")
         _safe_update(p, BRIDGE[2])
         _note(BRIDGE[1])
-        print(f"{TAG} Resolver Bridge updated (restart to use it)")
+        _log(f"{TAG} Resolver Bridge updated (restart to use it)")
         return {"date": _try(p, "log", "-1", "--format=%cI")}
+
+
+
+def _rm(path):
+    def unlock(fn, p, _):
+        os.chmod(p, 0o700)  # git's read-only pack files on Windows
+        fn(p)
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, onerror=unlock)
+    elif os.path.lexists(path):
+        os.chmod(path, 0o700)
+        os.remove(path)
+
 
 
 def update_extension(key):
@@ -504,11 +551,11 @@ def update_extension(key):
         p = os.path.join(EXT_DIR(), f)
         _safe_update(p, url)  # as Forge's own Extensions tab updates
         _note(name)
-        print(f"{TAG} {name} updated (restart to use it)")
+        _log(f"{TAG} {name} updated (restart to use it)")
         return {"date": _try(p, "log", "-1", "--format=%cI")}
 
 
-def install_extension(key):
+def install_extension(key, alone=False):
     _need_allowed()
     k, name, url, use = _ext(key)
     with _lock:
@@ -526,7 +573,9 @@ def install_extension(key):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         _note(name)
-        print(f"{TAG} {name} installed (restart to use it)")
+        _log(f"{TAG} {name} installed (restart to use it)")
+        if alone:
+            _rival_off(key)
         return {"folder": folder}
 
 
@@ -536,23 +585,43 @@ def _unnote(*whats):
             _pending.remove(w)
 
 
-def enable_extension(key, on):
+def _set_on(key, on):
+    """enable_extension's work, with the lock already held."""
+    k, name, url, use = _ext(key)
+    f = _installed(url)
+    if not f:
+        raise BadRequest(f"{name} isn't installed.")
+    _loaded_off()
+    off = [x for x in DISABLED() if x != f] + ([] if on else [f])
+    SET_DISABLED(off)
+    _unnote(f"{name} on", f"{name} off")
+    if (f in _loaded_off()) == bool(on):
+        _note(f"{name} {'on' if on else 'off'}")
+    _log(f"{TAG} {name} turned {'on' if on else 'off'} (restart to use it)")
+
+
+def _rival_off(key):
+    """The extension that can't be on with key, turned off if it's installed and on (lock held)."""
+    r = RIVALS.get(key)
+    if not r:
+        return None
+    rk, rname, rurl, ruse = _ext(r)
+    f = _installed(rurl)
+    if f and f not in DISABLED():
+        _set_on(r, False)
+        return r
+    return None
+
+
+def enable_extension(key, on, alone=False):
     """On / off in Forge's own list of turned-off extensions (by folder name, as its Extensions tab); takes effect after
     a restart. Turning it back as it was cancels the restart line."""
     _need_allowed()
-    k, name, url, use = _ext(key)
+    _ext(key)
     with _lock:
-        f = _installed(url)
-        if not f:
-            raise BadRequest(f"{name} isn't installed.")
-        _loaded_off()
-        off = [x for x in DISABLED() if x != f] + ([] if on else [f])
-        SET_DISABLED(off)
-        _unnote(f"{name} on", f"{name} off")
-        if (f in _loaded_off()) == bool(on):
-            _note(f"{name} {'on' if on else 'off'}")
-        print(f"{TAG} {name} turned {'on' if on else 'off'} (restart to use it)")
-        return {"enabled": bool(on)}
+        _set_on(key, on)
+        rival = _rival_off(key) if on and alone else None
+        return {"enabled": bool(on), "off": rival}
 
 
 def uninstall_extension(key=None, copy=None, permanent=False):
@@ -579,7 +648,7 @@ def uninstall_extension(key=None, copy=None, permanent=False):
             SET_DISABLED([x for x in DISABLED() if x != f])
         _unnote(f"{name} on", f"{name} off")
         _note(f"{name} removed")
-        print(f"{TAG} {name} {'deleted' if permanent else 'moved to the Recycle Bin'} (restart to finish)")
+        _log(f"{TAG} {name} {'deleted' if permanent else 'moved to the Recycle Bin'} (restart to finish)")
         return {"removed": f, "permanent": bool(permanent)}
 
 
@@ -587,7 +656,7 @@ def restart():
     _need_allowed()
     if not RESTARTABLE():
         raise BadRequest("Forge wasn't started from webui.bat, so it can't restart itself. Restart it on the PC.")
-    print(f"{TAG} restarting Forge for Resolver")
+    _log(f"{TAG} restarting Forge for Resolver")
     threading.Timer(1.0, RESTART).start()
     return {"restarting": True}
 
@@ -611,7 +680,7 @@ def register(app):
         except subprocess.TimeoutExpired:
             return JSONResponse({"error": "git took too long (is GitHub reachable?)"}, status_code=500)
         except Exception:
-            print(f"{TAG} error:\n{traceback.format_exc()}")
+            _log(f"{TAG} error:\n{traceback.format_exc()}")
             return JSONResponse({"error": "Bridge operation failed. See the Forge console."}, status_code=500)
 
     P = "/resolver-bridge"
@@ -621,13 +690,14 @@ def register(app):
         return ok(restart)
 
     @app.get(P + "/system", dependencies=dep)
-    def _system(check: int = 0):
-        return ok(lambda: status(bool(check)))
+    def _system(check: int = 0, rivals: int = 0):
+        return ok(lambda: status(bool(check), bool(rivals)))
 
     @app.post(P + "/system/forge", dependencies=dep)
     async def _forge(request: Request):
         b = await body(request)
         return await run_in_threadpool(ok, lambda: update_forge(str(b.get("tag") or ""), b.get("back") is True))
+
 
     @app.post(P + "/system/extension", dependencies=dep)
     async def _extension(request: Request):
@@ -637,12 +707,12 @@ def register(app):
     @app.post(P + "/system/install", dependencies=dep)
     async def _install(request: Request):
         b = await body(request)
-        return await run_in_threadpool(ok, lambda: install_extension(str(b.get("key") or "")))
+        return await run_in_threadpool(ok, lambda: install_extension(str(b.get("key") or ""), b.get("alone") is True))
 
     @app.post(P + "/system/enable", dependencies=dep)
     async def _enable(request: Request):
         b = await body(request)
-        return await run_in_threadpool(ok, lambda: enable_extension(str(b.get("key") or ""), b.get("on") is True))
+        return await run_in_threadpool(ok, lambda: enable_extension(str(b.get("key") or ""), b.get("on") is True, b.get("alone") is True))
 
     @app.post(P + "/system/uninstall", dependencies=dep)
     async def _uninstall(request: Request):
@@ -653,14 +723,14 @@ def register(app):
                                                                       b.get("permanent") is True))
 
     _loaded_off()  # what Forge started with
-    print(f"{TAG} system routes registered under {P}/")
+    _log(f"{TAG} system routes registered under {P}/")
 
 
 def _on_app_started(_demo, app):
     try:
         register(app)
     except Exception:
-        print(f"{TAG} couldn't register the system routes:\n{traceback.format_exc()}")
+        _log(f"{TAG} couldn't register the system routes:\n{traceback.format_exc()}")
 
 
 try:

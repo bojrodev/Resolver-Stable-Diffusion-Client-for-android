@@ -112,7 +112,9 @@
                     throw new Error('Choose PromptMaster or another text model under the Enhance button.');
                 }
                 hint.textContent = 'Releasing the vision model…';
-                await LlmMemory.releaseVision(baseUrl, vision.model);
+                // A server without LM Studio or Ollama unloading (llama.cpp, vLLM...) swaps models itself: carry on.
+                try { await LlmMemory.releaseVision(baseUrl, vision.model); }
+                catch (e) { if (!/does not support LM Studio or Ollama unloading|Expected an LM Studio or Ollama server/.test(e.message || '')) throw e; }
             }
             const sameModel = () => {
                 const now = getLlmConfig();

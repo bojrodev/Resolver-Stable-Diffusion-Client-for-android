@@ -1,7 +1,26 @@
 // Viewer: hold an Upscale, img2img or Inpaint result (made this session) to see the image it was made from, at the
-// same zoom; hold a main-tab result made with ADetailer to see it before ADetailer (Resolver Bridge 1.5.0 keeps the
-// last 24 on the PC, by seed). And Share, through Android's share sheet.
+// same zoom; hold a main-tab result made with ADetailer to see it before ADetailer. History images keep these with
+// them (beforestore.js); others: Resolver Bridge 1.5.0 keeps the last 24 on the PC, by seed. And Share, through
+// Android's share sheet.
 (function() {
+    const enabled = () => localStorage.getItem('bojroViewerCompare') === 'true';
+    function paint() {
+        const on = enabled();
+        document.getElementById('cfgViewerCompareSwitch').checked = on;
+        const keep = document.getElementById('cfgKeepBeforeSwitch');
+        keep.disabled = !on;
+        keep.checked = on && !!window.BeforeStore?.on();
+        if (!on) {
+            originals.clear();
+            sources.clear();
+            forgetKept();
+        }
+    }
+    function setOn(box) {
+        localStorage.setItem('bojroViewerCompare', String(box.checked));
+        if (!box.checked) localStorage.removeItem('bojroKeepBefore');
+        paint();
+    }
     const MAX = 30;
     const HOLD_MS = 400;
     const MOVE_PX = 10;
@@ -9,7 +28,7 @@
     const sources = new Map();
 
     function remember(result, original) {
-        if (!result || !original || typeof imageDataKey !== 'function') return;
+        if (!enabled() || !result || !original || typeof imageDataKey !== 'function') return;
         const ok = imageDataKey(original);
         if (!sources.has(ok)) sources.set(ok, original);
         const k = imageDataKey(result);
@@ -30,8 +49,10 @@
     const adBefore = new Map(); // image key -> blob URL, or null when there's none
     const AD_MAX = 24;
     const adPending = new Map(); // image key -> its fetch
+    const adKind = new Map(); // image key -> 'orig' when its kept copy is what it was made from (beforestore.js)
+    const isRemoteOrCiv = src => !src || /^https?:/i.test(src) || !!document.getElementById('fullScreenModal')?.classList.contains('fs-civ');
     function adBeforeOf(src) {
-        if (!window.ForgeAuth?.ready() || !src || typeof imageDataKey !== 'function' || typeof readPngMetadata !== 'function') return Promise.resolve(null);
+        if (!enabled() || isRemoteOrCiv(src) || typeof imageDataKey !== 'function' || typeof readPngMetadata !== 'function') return Promise.resolve(null);
         const k = imageDataKey(src);
         if (adPending.has(k)) return adPending.get(k);
         if (adBefore.has(k)) return Promise.resolve(adBefore.get(k));
@@ -42,18 +63,39 @@
     async function adFetch(src, k) {
         adBefore.set(k, null);
         try {
+            // Kept with the image in History: that (an empty entry: none could be had, so none by seed either).
+            const kept = window.BeforeStore ? await BeforeStore.byKey(k) : null;
+            if (!enabled()) return null;
+            if (kept) {
+                if (!kept.data) return null;
+                const keptBlob = await (await fetch(kept.data)).blob();
+                if (!enabled()) return null;
+                const url = URL.createObjectURL(keptBlob);
+                if (kept.kind === 'orig') adKind.set(k, 'orig'); else adKind.delete(k);
+                adBefore.delete(k); adBefore.set(k, url);
+                while (adBefore.size > AD_MAX) { const [k0, u0] = adBefore.entries().next().value; if (u0) URL.revokeObjectURL(u0); adBefore.delete(k0); adKind.delete(k0); }
+                return url;
+            }
             const blob = await (await fetch(src)).blob();
             const meta = (await readPngMetadata(blob)) || '';
             // Made with ADetailer, in a main tab: img2img / Inpaint write a denoising strength without Hires.
             const seed = (meta.match(/Seed:\s*(\d+)/) || [])[1];
             if (!seed || !/ADetailer model:/.test(meta) || (/Denoising strength:/.test(meta) && !/Hires (upscale|upscaler|steps):/.test(meta))) return null;
-            const url = URL.createObjectURL(await fetchImageBlob(`${HOST}/resolver-bridge/ad-before?seed=${seed}`, { headers: getHeaders() }));
+            // Not part of a running job's data (datausage.js). The bridge needs pairing (forgeauth.js).
+            if (!enabled() || !window.ForgeAuth?.ready()) return null;
+            const r = await fetch(`${typeof HOST !== 'undefined' ? HOST : ''}/resolver-bridge/ad-before?seed=${seed}`, { headers: typeof getHeaders === 'function' ? getHeaders() : {}, noUsage: true })
+            if (!r.ok) return null;
+            const beforeBlob = await r.blob();
+            if (!enabled()) return null;
+            const url = URL.createObjectURL(beforeBlob);
             adBefore.delete(k); adBefore.set(k, url);
             while (adBefore.size > AD_MAX) { const [k0, u0] = adBefore.entries().next().value; if (u0) URL.revokeObjectURL(u0); adBefore.delete(k0); }
             return url;
         } catch (e) { return null; }
     }
-    const adReady = src => { if (!src || typeof imageDataKey !== 'function') return null; const k = imageDataKey(src); return adBefore.get(k) || null; };
+    // CLEAR in Config (beforestore.js): copies already read are dropped too.
+    function forgetKept() { adBefore.forEach(u => { if (u) URL.revokeObjectURL(u); }); adBefore.clear(); adKind.clear(); }
+    const adReady = src => { if (!enabled() || !src || typeof imageDataKey !== 'function') return null; const k = imageDataKey(src); return adBefore.get(k) || null; };
 
     function setup() {
         const container = document.getElementById('lightboxContainer');
@@ -79,21 +121,23 @@
         };
 
         container.addEventListener('touchstart', e => {
+            if (!enabled()) return;
             if (holding) { e.stopPropagation(); return; }
             clearTimeout(timer);
             start = null;
             if (e.touches.length !== 1) return;
             const item = currentGalleryImages[currentGalleryIndex];
             const original = originalOf(item && item.data);
-            let before = !original && adReady(img.src);
+            const canAd = !original && !isRemoteOrCiv(img.src);
+            let before = canAd && adReady(img.src);
             // Still being fetched (or not yet asked for): the hold waits for it.
-            const coming = !original && !before && typeof imageDataKey === 'function' && img.src && !adBefore.has(imageDataKey(img.src)) || (img.src && typeof imageDataKey === 'function' && adPending.has(imageDataKey(img.src)));
+            const coming = canAd && !before && typeof imageDataKey === 'function' && (!adBefore.has(imageDataKey(img.src)) || adPending.has(imageDataKey(img.src)));
             if (!original && !before && !coming) return;
             const wait = coming ? adBeforeOf(img.src) : null;
             start = { x: e.touches[0].clientX, y: e.touches[0].clientY };
             const show = () => {
                 holding = true;
-                label.textContent = original ? 'ORIGINAL' : 'BEFORE ADETAILER';
+                label.textContent = original || adKind.get(imageDataKey(img.src)) === 'orig' ? 'ORIGINAL' : 'BEFORE ADETAILER';
                 over.src = original || before;
                 over.style.transform = img.style.transform;
                 over.classList.remove('hidden');
@@ -132,7 +176,7 @@
         container.addEventListener('touchcancel', e => { if (e.isTrusted) release(e); }, { capture: true });
 
         // The before-ADetailer image is fetched as the viewer shows each image, so a hold has it at once.
-        new MutationObserver(() => { const it = currentGalleryImages[currentGalleryIndex]; if (img.src && !originalOf(it && it.data)) adBeforeOf(img.src); })
+        new MutationObserver(() => { if (!enabled()) return; const it = currentGalleryImages[currentGalleryIndex]; if (img.src && !isRemoteOrCiv(img.src) && !originalOf(it && it.data)) adBeforeOf(img.src); })
             .observe(img, { attributes: true, attributeFilter: ['src'] });
 
         const modal = document.getElementById('fullScreenModal');
@@ -182,7 +226,7 @@
         if (window.WcReroll) await WcReroll.check();
         menu.style.marginLeft = '';
         menu.classList.remove('hidden');
-        // Inpaint straight over Send, however many buttons show (item 7); kept inside the screen.
+        // Inpaint straight over Send, however many buttons show; kept inside the screen.
         const send = document.getElementById('fsSendBtn'), inp = document.getElementById('fsInpaintBtn');
         let dx = 0;
         if (send && inp) { const a = send.getBoundingClientRect(), b = inp.getBoundingClientRect(); dx = (a.left + a.width / 2) - (b.left + b.width / 2); }
@@ -202,7 +246,8 @@
 
     window.toggleFsSendMenu = toggleSendMenu;
     window.closeFsSendMenu = closeSendMenu;
-    window.ViewerCompare = { remember, originalOf, adBeforeOf, adReady };
+    paint();
+    window.ViewerCompare = { enabled, paint, setOn, remember, originalOf, adBeforeOf, adReady, forgetKept };
     window.shareCurrentFs = share;
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
     else setup();

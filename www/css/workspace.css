@@ -56,7 +56,8 @@ html[data-comfy] #dock-comfy.active { color:#101621; }
 #view-comfy #comfy-result-area > div > .row { flex-wrap:wrap; gap:6px; }
 #view-comfy #comfy-result-area > div > .row > .row { max-width:100%; flex-wrap:wrap; }
 #view-comfy .node-header { overflow-wrap:anywhere; }
-#diagnosticReport { text-align:center; color:var(--text-main); font-size:var(--fs-small); }
+/* As the Config labels (Connection mode ...). */
+#diagnosticReport { text-align:center; color:var(--text-main); font-size:14px; font-weight:500; }
 #diagnosticReport:empty,#foundHosts:empty { display:none; }
 #serverActions { align-items:stretch; }
 #serverActions > button { flex:1 1 100px; padding-inline:6px; }
@@ -92,9 +93,11 @@ html[data-comfy] #dock-comfy.active { color:#101621; }
 .r36-message:empty, .r36-actions:empty { display:none; }
 .r36-panel label { margin:0; color:var(--text-main); opacity:.85; }
 .r36-panel select, .r36-panel input { max-width:100%; min-height:42px; }
-.r36-starters { font-size:13px; padding:10px 0; }
-.r36-starters summary { cursor:pointer; color:var(--accent-primary); font-weight:700; padding:6px 0; }
-.r36-starters p, #profileList .r36-actions { margin:8px 0; }
+.r36-starters { font-size:13px; padding:0; }
+.r36-starters summary { cursor:pointer; color:var(--accent-primary); font-weight:700; padding:0; }
+.r36-starters[open] summary { margin-bottom:10px; }
+.r36-starters p, #profileList .r36-actions { margin:0 0 10px; }
+#profileList .r36-actions:last-child { margin-bottom:0; }
 #experimentModal { z-index:250; background:rgba(0,0,0,.68); backdrop-filter:none; }
 #comfyLoadedFileName, #tmplList .tmpl-name { overflow-wrap:anywhere; }
 #tmplList .tmpl-info { min-width:0; }

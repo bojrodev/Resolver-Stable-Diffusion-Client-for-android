@@ -70,16 +70,18 @@ async function performNativeRequest(url, options = {}) {
         // Android still returns parsed JSON and text error bodies in blob mode.
         const isBase64 = options.responseType === 'blob' && ok && !contentType.includes('application/json');
         const responseText = () => typeof raw === 'string' ? raw : JSON.stringify(raw);
+        // Asked for as a blob (fetchImageBlob()): the bytes came back as base64. Otherwise a picture is asked for again
+        // that way when read as bytes (binaryAgain()).
         let bodyBlob;
         const blob = async () => {
             if (bodyBlob) return bodyBlob;
             if (isBase64) {
-                const binary = atob(raw ?? '');
+                const binary = atob(String(raw ?? '').replace(/^data:[^,]*,/, ''));
                 const bytes = new Uint8Array(binary.length);
                 for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
                 bodyBlob = new Blob([bytes], { type: contentType });
             } else {
-                bodyBlob = new Blob([responseText() ?? ''], { type: contentType });
+                bodyBlob = await binaryAgain(url, method, headers, data, response);
             }
             return bodyBlob;
         };
@@ -106,6 +108,19 @@ async function performNativeRequest(url, options = {}) {
     }
 }
 
+// The reply as bytes: CapacitorHttp reads a reply as JSON or text unless asked for a blob, so a picture is asked for
+// again that way (GET only; anything else as the text it gave).
+async function binaryAgain(url, method, headers, data, response) {
+    if (method !== 'GET') return new Blob([typeof response.data === 'string' ? response.data : JSON.stringify(response.data)]);
+    const r = await window.Capacitor.Plugins.CapacitorHttp.request({ method, url, headers, responseType: 'blob' });
+    const type = (Object.entries(r.headers || {}).find(([k]) => k.toLowerCase() === 'content-type') || [])[1] || '';
+    const b64 = typeof r.data === 'string' ? r.data.replace(/^data:[^,]*,/, '') : '';
+    const bin = atob(b64), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return new Blob([out], { type });
+}
+
+// An image's bytes, from any address (data:, blob:, Forge or ComfyUI).
 async function fetchImageBlob(url, options) {
     const response = await fetch(url, { ...options, responseType: 'blob' });
     if (!response.ok) throw new Error(`Image request failed (HTTP ${response.status})`);
@@ -114,8 +129,8 @@ async function fetchImageBlob(url, options) {
 
 // 3. Global Override Logic
 window.fetch = async function(input, init) {
-    
-    const target = input?.url || String(input);
+    // Forge's API login (forgeauth.js), to Forge's address only.
+    const target = typeof input === 'string' ? input : (input && input.url) || String(input);
     if (window.ForgeAuth && !init?.devPower) {
         const options = input?.headers && !init?.headers ? { ...init, headers: input.headers } : init;
         init = ForgeAuth.addTo(target, options);
@@ -124,7 +139,7 @@ window.fetch = async function(input, init) {
     // --- FORGE NEO SANITIZER PATCH ---
     try {
         let urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-        if (urlStr.includes('/sdapi/v1/') && init && init.body) {
+        if (urlStr.includes('/sdapi/v1/') && init && init.body && (typeof init.body !== 'string' || /forge_inference_memory|forge_unet_storage_dtype|"sd_vae"\s*:\s*"Automatic"/.test(init.body))) {
             let isString = typeof init.body === 'string';
             let payload = isString ? JSON.parse(init.body) : init.body;
             
@@ -151,7 +166,6 @@ window.fetch = async function(input, init) {
                 
                 if (modifiedSomething) {
                     init.body = isString ? JSON.stringify(payload) : payload;
-                    console.log("[NeoPatch] Payload sanitized. Isolation logic preserved.");
                 }
             }
         }
@@ -315,6 +329,7 @@ window.connect = async function(silent = false) {
         if (!Array.isArray(checkpoints)) throw Error('Expected a Forge model list. Check your server address.');
         paintConnector(btn,'connected');
         isEngineConnected = true;
+        if (window.paintGenOffline) paintGenOffline();
         
         localStorage.setItem('bojroHostIp', HOST);
         const genBtn = document.getElementById('genBtn');
@@ -323,7 +338,8 @@ window.connect = async function(silent = false) {
         // ControlNet metadata belongs to the connected Forge server.
         void fetchControlNetTypes();
         window.ImageFormat?.refresh();
-        await Promise.all([fetchModels(checkpoints), fetchSamplers(), fetchSchedulers(), fetchVaes(), fetchUpscalers(), fetchAdetailerModels(), fetchControlNetOptions()]);
+        await Promise.all([fetchModels(checkpoints), fetchSamplers(), fetchSchedulers(), fetchVaes(), fetchUpscalers(), fetchAdetailerModels(), fetchAdetailerKind(), fetchControlNetOptions()]);
+        if (typeof fillAdetailerOverrideMenus === 'function') fillAdetailerOverrideMenus();
         fetchEmbeddingNames();
         if (window.TagComplete) TagComplete.connected();
 
@@ -339,6 +355,7 @@ window.connect = async function(silent = false) {
         if (HOST !== checkedHost) return;
         // A genuine failure means the connection is gone, so a later resume can retry (unlike a brief interruption).
         isEngineConnected = false;
+        if (window.paintGenOffline) paintGenOffline();
         window.ImageFormat?.note(null);
         if (btn) {
             paintConnector(btn,silent ? 'idle' : 'failed');
@@ -671,6 +688,90 @@ async function readAdetailerModelNames() {
     } catch (e) { return null; }
 }
 window.readAdetailerModelNames = readAdetailerModelNames;
+// Version and schema are per Forge host. Never change server options on discovery.
+let adProbe = 0;
+function setAdetailerKind(target, kind, fields = []) {
+    if (target !== HOST) return;
+    localStorage.setItem('bojroAdHost', target);
+    localStorage.setItem('bojroAdKind', kind);
+    if (fields.length) localStorage.setItem('bojroAdFields', JSON.stringify(fields));
+    else localStorage.removeItem('bojroAdFields');
+    paintAdetailerKind();
+}
+async function fetchAdetailerKind() {
+    const target = HOST, probe = ++adProbe;
+    try {
+        if (localStorage.getItem('bojroAdHost') !== target) {
+            localStorage.removeItem('bojroAdModelClasses');
+            setAdetailerKind(target, 'neo');
+        }
+        const get = async path => {
+            try {
+                const response = await fetch(target + '/adetailer/v1/' + path, {
+                    headers: getHeaders(), signal: AbortSignal.timeout(5000)
+                });
+                return response.ok ? await response.json() : null;
+            } catch { return null; }
+        };
+        const [v, schema] = await Promise.all([get('version'), get('schema')]);
+        if (!v?.version || probe !== adProbe || HOST !== target) return;
+        const fields = Object.keys(schema?.properties || {}).filter(k => k.startsWith('ad_'));
+        setAdetailerKind(target, /\+plus/i.test(String(v.version)) ? 'ultimate' : 'neo', fields);
+    } catch (e) { console.warn('ADetailer detection failed', e); }
+}
+window.fetchAdetailerKind = fetchAdetailerKind;
+window.adetailerKind = () => (localStorage.getItem('bojroAdHost') === HOST && localStorage.getItem('bojroAdKind') === 'ultimate' ? 'ultimate' : 'neo');
+// The passes the running ADetailer takes (Ultimate 15, Neo 8), the Ultimate-only rows shown, and Config's max tabs menu.
+window.adPassLimit = () => (adetailerKind() === 'ultimate' ? AD_PASSES : 8);
+// The passes Forge runs: ADetailer Ultimate Max Tabs, ADetailer-Neo Max Tabs + 1 (bridge 1.6.6+), within adPassLimit().
+window.adPassShown = () => {
+    const all = adPassLimit();
+    const run = window.ForgeSys && ForgeSys.runningAdTabs ? ForgeSys.runningAdTabs() : null;
+    if (run == null || !(run > 0)) return all;
+    return Math.min(all, run + (adetailerKind() === 'ultimate' ? 0 : 1));
+};
+// Pass chips past adPassShown() hidden (a row with none left goes); the pass shown moves back to 1 if it was one of them.
+window.paintAdPassChips = function(root) {
+    const shown = adPassShown();
+    (root || document).querySelectorAll('.ad-pass-chip[id*="-adetailer-pass-chip-"]').forEach(chip => {
+        const m = /^(.+)-adetailer-pass-chip-(\d+)$/.exec(chip.id);
+        if (!m) return;
+        const off = Number(m[2]) > shown;
+        chip.classList.toggle('ad-pass-off', off);
+        if (off && chip.classList.contains('active') && typeof selectAdetailerPass === 'function') selectAdetailerPass(m[1], 1);
+    });
+    (root || document).querySelectorAll('.ad-pass-row-extra').forEach(row => {
+        const chips = row.querySelectorAll('.ad-pass-chip[id*="-adetailer-pass-chip-"]');
+        row.classList.toggle('ad-pass-row-off', chips.length > 0 && [...chips].every(c => c.classList.contains('ad-pass-off')));
+    });
+};
+function paintAdetailerKind() {
+    const ult = adetailerKind() === 'ultimate';
+    document.body.classList.toggle('ad-ultimate', ult);
+    // Config's max tabs box filled again with Forge's value, now the menu fits the ADetailer running (forgesys.js).
+    if (window.ForgeSys && ForgeSys.paintSettings) ForgeSys.paintSettings(); else fitAdTabsMenu();
+    // REPLACE / ADD placeholders follow (built tabs only).
+    paintAdPassChips();
+    if (typeof syncAdetailerExtras === 'function') document.querySelectorAll('[id$="_prompt_mode"][id*="_adetailer_"]').forEach(el => { const m = /^(\w+)_adetailer_(\d+)_prompt_mode$/.exec(el.id); if (m) syncAdetailerExtras(m[1], Number(m[2])); });
+    // A pass past 8 being shown when ADetailer-Neo runs: back to pass 1 (built tabs only).
+    if (!ult) ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(mode => {
+        const on = document.querySelector(`[id^="${mode}-adetailer-pass-chip-"].active`);
+        if (on && Number(on.id.split('-').pop()) > 8 && typeof selectAdetailerPass === 'function') selectAdetailerPass(mode, 1);
+    });
+}
+window.paintAdetailerKind = paintAdetailerKind;
+// Config's ADetailer max tabs menu: 1-15 with Ultimate, 1-8 with Neo, and always up to Forge's own value (v).
+function fitAdTabsMenu(v) {
+    const sel = document.getElementById('cfgAdTabs');
+    if (!sel) return;
+    const want = Math.max(adPassLimit(), Number(v) || 0);
+    if (sel.options.length === want) return;
+    sel.innerHTML = Array.from({ length: want }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
+    const trig = document.querySelector('.model-picker-trigger[data-target="cfgAdTabs"]');
+    if (trig) trig.dataset.customOrder = Array.from({ length: want }, (_, i) => i + 1).join(',');
+}
+window.fitAdTabsMenu = fitAdTabsMenu;
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', paintAdetailerKind); else paintAdetailerKind();
 async function fetchAdetailerModels() {
     try {
         const res = await fetch(`${HOST}/config`, { headers: getHeaders() });
@@ -720,9 +821,25 @@ async function fetchAdetailerModels() {
 
         console.log(`ADetailer model list: successfully fetched ${modelNamesNoNone.length} models from the live server via Gradio's /config, replacing the built-in list on ${updated} dropdowns.`);
         if (typeof refreshAllModelPickerTriggers === 'function') refreshAllModelPickerTriggers();
+        adModelsFromBridge();
     } catch (e) {
         console.warn("ADetailer model list: /config fetch failed - keeping the built-in list.", e);
     }
+}
+
+// Forge's page keeps ADetailer's list from Forge's start, so models downloaded since then were missing after the app
+// restarted (until Forge did): the bridge reads ADetailer's folder now and brings Forge's list up to date (as the
+// browser does after a download). Without a paired bridge, Forge's list stays.
+function adModelsFromBridge() {
+    if (!window.ForgeSys || !ForgeSys.call || !window.ForgeAuth || !ForgeAuth.ready || !ForgeAuth.ready()) return;
+    ForgeSys.call('refresh', { kind: 'adetailer' }, 15000).then(r => {
+        // Only a whole list (bridge 1.6.3+): an older bridge's adds to Forge's, which could put back a renamed file.
+        const names = (r && r.exact && Array.isArray(r.names) ? r.names : []).filter(n => n && n !== 'None');
+        if (!names.length) return;
+        window.adInstalledModels = names;
+        if (typeof fillAdetailerModelMenus === 'function') fillAdetailerModelMenus();
+        if (typeof refreshAllModelPickerTriggers === 'function') refreshAllModelPickerTriggers();
+    }).catch(e => { if (window.dbg) dbg(`ADetailer list from the bridge: ${e && e.message || e}`); });
 }
 
 async function fetchVaes() {
@@ -787,7 +904,7 @@ async function loadSidecarConfig(loraName, loraPath) {
     };
     try {
         const basePath = loraPath.substring(0, loraPath.lastIndexOf('.'));
-        const jsonUrl = `${HOST}/file=${forgeFilePath(basePath)}.json`;
+        const jsonUrl = `${HOST}/file=${fileRef(basePath)}.json`;
         const res = await fetch(jsonUrl);
         if (res.ok) {
             const data = await res.json();
@@ -997,7 +1114,7 @@ async function fetchControlNetOptions() {
     const controlNetHost = typeof HOST === 'string' ? HOST.trim() : '';
     if (!controlNetHost || controlNetHost.toLowerCase() === 'link first' || !isEngineConnected) return;
 
-    const units = [0, 1, 2];
+    const units = [...Array(window.CN_MAX || 3).keys()];
     const moduleEls = CONTROLNET_MODES.flatMap(m => units.map(u => document.getElementById(`${m}_cn_${u}_module`))).filter(Boolean);
     const modelEls = CONTROLNET_MODES.flatMap(m => units.map(u => document.getElementById(`${m}_cn_${u}_model`))).filter(Boolean);
     if (moduleEls.length === 0 && modelEls.length === 0) return;
@@ -1058,12 +1175,16 @@ async function fetchControlNetOptions() {
 // Also populates each pass's Preprocessor (ad_controlnet_module) from the live list (window.controlNetFullModuleList).
 const ADETAILER_CN_MODEL_REGEX = /inpaint|tile|scribble|lineart|openpose|depth/i;
 function populateAdetailerControlNetModels() {
+    return window.AdLazy ? AdLazy.quiet(populateAdetailerControlNetModels0) : populateAdetailerControlNetModels0();
+}
+if (window.AdLazy) AdLazy.onBuilt(() => populateAdetailerControlNetModels());
+function populateAdetailerControlNetModels0() {
     // Two independent guards, so a missing model list doesn't skip module population, or the reverse.
     const compatibleModels = Array.isArray(window.controlNetFullModelList)
         ? window.controlNetFullModelList.filter(name => ADETAILER_CN_MODEL_REGEX.test(name))
         : null;
     CONTROLNET_MODES.forEach(mode => {
-        for (let n = 1; n <= 8; n++) {
+        for (let n = 1; n <= AD_PASSES; n++) {
             const sel = document.getElementById(`${mode}_adetailer_${n}_cn_model`);
             if (sel && compatibleModels) {
                 const previousValue = sel.value;
@@ -1102,7 +1223,7 @@ function populateAdetailerControlNetModels() {
 
 // "Control Type" has no field on a ControlNet unit; it only filters Preprocessor/Model options and auto-selects a pair, using GET /controlnet/control_types.
 async function fetchControlNetTypes() {
-    const typeEls = CONTROLNET_MODES.flatMap(m => [0, 1, 2].map(u => document.getElementById(`${m}_cn_${u}_controltype`))).filter(Boolean);
+    const typeEls = CONTROLNET_MODES.flatMap(m => [...Array(window.CN_MAX || 3).keys()].map(u => document.getElementById(`${m}_cn_${u}_controltype`))).filter(Boolean);
     if (typeEls.length === 0) return;
     try {
         const currentHost = HOST;
@@ -1265,7 +1386,7 @@ window.applyControlType = function(mode, unit) {
 }
 
 // Control images per mode, separate from the source image; an empty unit falls back to the mode's source image (see buildJobFromUI). One image per unit. Built from CONTROLNET_MODES.
-let controlNetImages = Object.fromEntries(CONTROLNET_MODES.map(m => [m, [null, null, null]]));
+let controlNetImages = Object.fromEntries(CONTROLNET_MODES.map(m => [m, Array(window.CN_MAX || 3).fill(null)]));
 
 window.handleControlNetUpload = function(event, mode, unit) {
     const file = event.target.files[0];
@@ -1334,9 +1455,9 @@ window.clearControlNetImage = function(mode, unit) {
     }
 }
 
-// Switches which ControlNet unit's fields are shown (unit chip, 0-2), like selectAdetailerPass() (ui.js). Each unit's enable checkbox is independent of the one being viewed.
+// Switches which ControlNet unit's fields are shown (unit chip, 0-4), like selectAdetailerPass() (ui.js). Each unit's enable checkbox is independent of the one being viewed.
 window.selectControlNetUnit = function(mode, unitNum) {
-    for (let u = 0; u <= 2; u++) {
+    for (let u = 0; u < (window.CN_MAX || 3); u++) {
         const chip = document.getElementById(`${mode}-cn-unit-chip-${u}`);
         const fields = document.getElementById(`${mode}_cn_${u}_fields`);
         if (chip) chip.classList.toggle('active', u === unitNum);
@@ -1347,7 +1468,7 @@ window.selectControlNetUnit = function(mode, unitNum) {
 window.saveControlNet = function(mode) {
     const fields = ['weight', 'resize', 'start', 'end', 'control_mode', 'module', 'model', 'res', 'thresh_a', 'thresh_b'];
     let anyEnabled = false;
-    for (let u = 0; u <= 2; u++) {
+    for (let u = 0; u < (window.CN_MAX || 3); u++) {
         fields.forEach(f => {
             const el = document.getElementById(`${mode}_cn_${u}_${f}`);
             if (el) localStorage.setItem(`bojro_${mode}_cn_${u}_${f}`, el.value);
@@ -1372,27 +1493,29 @@ window.saveControlNet = function(mode) {
 window.toggleControlNetMaster = function(mode, isOn) {
     if (isOn) {
         const remembered = localStorage.getItem(`bojro_${mode}_cn_remembered_enables`);
-        const enables = remembered ? JSON.parse(remembered) : [true, false, false];
-        for (let u = 0; u <= 2; u++) {
+        let enables = null;
+        try { enables = remembered ? JSON.parse(remembered) : null; } catch (e) {}
+        if (!Array.isArray(enables)) enables = [true];
+        for (let u = 0; u < (window.CN_MAX || 3); u++) {
             const el = document.getElementById(`${mode}_cn_${u}_enable`);
             if (el) el.checked = !!enables[u];
         }
     } else {
         const current = [];
-        for (let u = 0; u <= 2; u++) {
+        for (let u = 0; u < (window.CN_MAX || 3); u++) {
             const el = document.getElementById(`${mode}_cn_${u}_enable`);
             current.push(el ? el.checked : false);
         }
         if (current.some(v => v)) {
             localStorage.setItem(`bojro_${mode}_cn_remembered_enables`, JSON.stringify(current));
         }
-        for (let u = 0; u <= 2; u++) {
+        for (let u = 0; u < (window.CN_MAX || 3); u++) {
             const el = document.getElementById(`${mode}_cn_${u}_enable`);
             if (el) el.checked = false;
         }
         // Turning ControlNet off at the master toggle clears every unit's reference image.
         if (typeof clearControlNetImage === 'function') {
-            for (let u = 0; u <= 2; u++) clearControlNetImage(mode, u);
+            for (let u = 0; u < (window.CN_MAX || 3); u++) clearControlNetImage(mode, u);
         }
     }
     saveControlNet(mode);
@@ -1401,11 +1524,11 @@ window.toggleControlNetMaster = function(mode, isOn) {
 window.initControlNet = function() {
     CONTROLNET_MODES.forEach(mode => {
         // ControlNet always starts OFF at launch (control images live only in memory). Runs only at boot (initControlNet() has no other caller). The previous session's enabled units go into the master switch's "remembered enables" slot (toggleControlNetMaster()), only if something was on, so turning the master back on restores them. The stored enable flags are reset to match the screen.
-        const previouslyEnabled = [0, 1, 2].map(u => localStorage.getItem(`bojro_${mode}_cn_${u}_enable`) === 'true');
+        const previouslyEnabled = [...Array(window.CN_MAX || 3).keys()].map(u => localStorage.getItem(`bojro_${mode}_cn_${u}_enable`) === 'true');
         if (previouslyEnabled.some(v => v)) {
             localStorage.setItem(`bojro_${mode}_cn_remembered_enables`, JSON.stringify(previouslyEnabled));
         }
-        for (let u = 0; u <= 2; u++) {
+        for (let u = 0; u < (window.CN_MAX || 3); u++) {
             const enableEl = document.getElementById(`${mode}_cn_${u}_enable`);
             if (enableEl) enableEl.checked = false;
             localStorage.setItem(`bojro_${mode}_cn_${u}_enable`, 'false');
@@ -1462,7 +1585,7 @@ function collectImg2imgPresetData() {
     const checked = (id) => document.getElementById(id)?.checked || false;
 
     const adetailer = [];
-    for (let n = 1; n <= 8; n++) {
+    for (let n = 1; n <= AD_PASSES; n++) {
         adetailer.push({
             enable: checked(`img2img_adetailer_${n}_enable`),
             model: val(`img2img_adetailer_${n}_model`),
@@ -1474,7 +1597,7 @@ function collectImg2imgPresetData() {
     }
 
     const controlnet = [];
-    for (let u = 0; u <= 2; u++) {
+    for (let u = 0; u < (window.CN_MAX || 3); u++) {
         controlnet.push({
             enable: checked(`img2img_cn_${u}_enable`),
             module: val(`img2img_cn_${u}_module`),
@@ -1565,6 +1688,11 @@ function applyImg2imgPresetData(data) {
         setVal(`img2img_adetailer_${n}_mask_blur`, unit.mask_blur);
         setVal(`img2img_adetailer_${n}_padding`, unit.padding);
     });
+    if (Array.isArray(data.adetailer)) {
+        for (let n = data.adetailer.length + 1; n <= AD_PASSES; n++) {
+            setChecked(`img2img_adetailer_${n}_enable`, false);
+        }
+    }
 
     (data.controlnet || []).forEach((unit, u) => {
         setChecked(`img2img_cn_${u}_enable`, unit.enable);
@@ -1577,6 +1705,12 @@ function applyImg2imgPresetData(data) {
         setVal(`img2img_cn_${u}_control_mode`, unit.control_mode);
         refreshControlNetParams('img2img', u);
     });
+    if (Array.isArray(data.controlnet)) {
+        const cnMax = typeof CN_MAX !== 'undefined' ? CN_MAX : 5;
+        for (let u = data.controlnet.length; u < cnMax; u++) {
+            setChecked(`img2img_cn_${u}_enable`, false);
+        }
+    }
 
     // Persist the applied values into img2img's mode state too, so switching away and back shows them.
     if (typeof saveInpaintModeState === 'function') saveInpaintModeState('img2img');
@@ -1653,7 +1787,7 @@ function matchingImg2imgPreset(presets) {
     return Object.keys(presets).sort((a, b) => a.localeCompare(b)).find(n => img2imgPresetKey(presets[n]) === now) || null;
 }
 
-// ---- img2img Presets (7.4-checkpoint24): a list like the Style Manager's (favorites, sort, edit) and an editor window. ----
+// ---- img2img Presets: a list like the Style Manager's (favorites, sort, edit) and an editor window. ----
 const PRESET_FAV_KEY = 'bojroPresetFavs';
 // The favorites view stays while the app runs (as Styles').
 let img2imgPresetFavOnly = false;
@@ -1693,7 +1827,7 @@ window.renderImg2imgPresetList = function() {
 
     const allNames = Object.keys(presets);
     if (allNames.length === 0) {
-        container.innerHTML = `<div class="empty-note" style="padding:15px;">No presets saved yet</div>`;
+        container.innerHTML = `<div class="empty-note" style="padding:15px;">No presets saved yet.</div>`;
         return;
     }
     // None loaded since the settings last changed (an opened image, a restart): light one the settings match.
@@ -1707,7 +1841,7 @@ window.renderImg2imgPresetList = function() {
         : (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 
     if (names.length === 0) {
-        container.innerHTML = `<div class="empty-note" style="padding:15px;">${img2imgPresetFavOnly && !rawQuery ? 'No favorite presets' : 'No presets match your search'}</div>`;
+        container.innerHTML = `<div class="empty-note" style="padding:15px;">${img2imgPresetFavOnly && !rawQuery ? 'No favorite presets.' : 'No presets match your search.'}</div>`;
         return;
     }
 
@@ -1911,6 +2045,10 @@ window.saveImg2imgPresetEditor = async function() {
     d.prompt = presetEdEl('img2imgPresetEdPrompt').value;
     d.negative = presetEdEl('img2imgPresetEdNeg').value;
     if (!d.addedAt) d.addedAt = Date.now();
+    // RECENTLY EDITED: a saved preset changed (renamed too), not a new one.
+    if (orig && presets[orig] && window.ListSort) {
+        if (orig !== name || ListSort.sig(presets[orig], ['addedAt']) !== ListSort.sig(d, ['addedAt'])) ListSort.edited('preset', name.toLowerCase(), orig.toLowerCase());
+    }
     if (orig && orig !== name) {
         delete presets[orig];
         const favs = presetFavs();

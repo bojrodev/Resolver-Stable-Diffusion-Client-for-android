@@ -3,14 +3,14 @@
 (function () {
     const TYPES = ['artstyle', 'background', 'character', 'clothing', 'concept', 'other', 'pose', 'tool'];
     // An optional (word): what the name has in brackets ("one piece" for "Nami (One Piece)"); an optional - part: what it
-    // has after a " - " ("swimsuit" for "Nami - Swimsuit").
+    // has after a " - " ("kimono" for "Nami - Kimono").
     const TOKEN = /(random|order)::([a-z]+)(?:[ \t]*\(([^(),\n<>{}|:]*[^(),\n<>{}|:\s])[ \t]*\))?(?:[ \t]+-[ \t]+([^(),\n<>{}|:]*[^(),\n<>{}|:\s]))?/gi;
     const norm = t => String(t || '').toLowerCase().replace(/[_\s]+/g, ' ').trim();
     // random::group::Name / order::group::Name (no brackets, commas or colons in the name).
     const GROUP_TOKEN = /(random|order)::group::[ \t]*([^(),\n<>{}|:]*[^(),\n<>{}|:\s])/gi;
     // The words in brackets in a name: "Nami (One Piece) (pre-timeskip)" -> ["one piece", "pre-timeskip"].
     const bracketed = name => [...String(name || '').replace(/\\([()])/g, '$1').matchAll(/\(([^()]+)\)/g)].flatMap(m => m[1].split(',').map(norm)).filter(Boolean);
-    // The parts after " - " in a name, brackets left out: "Nami - Swimsuit (One Piece) - Summer" -> ["swimsuit", "summer"].
+    // The parts after " - " in a name, brackets left out: "Nami - Kimono (One Piece) - Summer" -> ["kimono", "summer"].
     const dashed = name => norm(String(name || '').replace(/\\([()])/g, '$1')).split(/ +- +/).slice(1).map(x => norm(x.replace(/\([^()]*\)/g, ' '))).filter(Boolean);
     const has1 = (list, w) => list.some(b => b === w || (' ' + b + ' ').includes(' ' + w + ' '));
     // f: { br, dash } from the token (either may be empty); every part given must match one of the names.
@@ -123,7 +123,7 @@
         const land = wide.map(([w, h]) => ({ w, h })), port = wide.map(([w, h]) => ({ w: h, h: w }));
         if (type === 'landscape') return land.concat(tall ? [{ w: tall[1], h: tall[0] }] : []);
         if (type === 'portrait') return port.concat(tall ? [{ w: tall[0], h: tall[1] }] : []);
-        return (sq ? [{ w: sq[0], h: sq[1] }] : []).concat(land.flatMap((l, i) => [l, port[i]]), tall ? [{ w: tall[0], h: tall[1] }] : []);
+        return (sq ? [{ w: sq[0], h: sq[1] }] : []).concat(land.flatMap((l, i) => [l, port[i]]), tall ? [{ w: tall[0], h: tall[1] }, { w: tall[1], h: tall[0] }] : []);
     }
     const ratioIn = t => /(random|order)::(ratio|landscape|portrait)(?![a-z])/i.test(String(t || ''));
     // The tokens a tab offers (tag bar), as { name, meta }.
@@ -147,6 +147,39 @@
         return { alias, text: `<lora:${alias}:${w}>` + (trigger ? `, ${trigger}` : ''), negative: [cfg.additionalNegative, v && v.negative].filter(Boolean).join(', ') };
     }
 
+    // A picked LoRA's overrides (LoRA settings > Overrides) in an image's request: the checkpoint when the tab's
+    // list has it (its preferred modules and its own Sampler / Schedule / Steps / CFG with it), then the LoRA's own.
+    // The tab itself isn't changed.
+    const OV_KEYS = ['overrideCheckpoint', 'overrideSampler', 'overrideScheduler', 'overrideSteps', 'overrideCfg'];
+    function applyOverrides(job, ov) {
+        if (!job || !job.payload || !ov) return;
+        const p = job.payload, mode = job.mode, said = [];
+        const put = (sampler, scheduler, steps, cfg) => {
+            if (sampler) p.sampler_name = sampler;
+            if (scheduler) p.scheduler = scheduler;
+            if (steps !== undefined && steps !== null && steps !== '' && !isNaN(parseInt(steps, 10))) p.steps = parseInt(steps, 10);
+            if (cfg !== undefined && cfg !== null && cfg !== '' && !isNaN(parseFloat(cfg))) p.cfg_scale = parseFloat(cfg);
+        };
+        if (ov.overrideCheckpoint) {
+            const ckMode = mode === 'inp' && job.inpSubMode === 'img2img' ? 'img2img' : mode, lm = LM();
+            const el = document.getElementById(`${ckMode}_modelSelect`) || document.getElementById(`${mode}_modelSelect`);
+            const opt = el && lm && lm.checkpointOption ? lm.checkpointOption(el, ov.overrideCheckpoint) : null;
+            if (opt && !lm.sameCheckpoint(opt.value, job.modelTitle)) {
+                job.modelTitle = opt.value;
+                const os = { ...(p.override_settings || {}), sd_model_checkpoint: opt.value };
+                if ('forge_unet_storage_dtype' in os && typeof getLowBitsForMode === 'function') os.forge_unet_storage_dtype = getLowBitsForMode(mode, opt.value);
+                const cc = typeof getCheckpointConfig === 'function' ? getCheckpointConfig(opt.value) : null;
+                if (cc && ['vae', 'te', 'clip', 't5'].some(k => cc[k])) os.forge_additional_modules = ['vae', 'te', 'clip', 't5'].map(k => cc[k]).filter(v => v && v !== 'Automatic' && v !== 'None');
+                p.override_settings = os;
+                if (cc) put(cc.sampler, cc.scheduler, cc.steps, cc.cfg);
+                said.push(`checkpoint ${opt.value}`);
+            }
+        }
+        put(ov.overrideSampler, ov.overrideScheduler, ov.overrideSteps, ov.overrideCfg);
+        ['overrideSampler', 'overrideScheduler', 'overrideSteps', 'overrideCfg'].forEach(k => { if (ov[k] !== undefined && ov[k] !== '') said.push(`${k.slice(8).toLowerCase()} ${ov[k]}`); });
+        if (said.length && typeof dlog === 'function') dlog(`random:: LoRA overrides for this image: ${said.join(', ')}`);
+    }
+
     // ---- order:: counters: per tab and type, in memory (start again when the app does) ----
     const counters = new Map(), starts = new Map();
     // A tab's boxes no longer holding order::<type> (deleted, binned, reset): that counter starts again.
@@ -167,6 +200,18 @@
     function nextInOrder(key, list, index, frozen) {
         // A seed sent back: the place this order:: was at for that image (noted when the app picked the seed).
         const ctx = orderCtx;
+        // A reroll's redrawn order:: (a set seed): the place after the one it had.
+        if (ctx && ctx.reroll) {
+            const k = ctx.n[key] || 0, had = ctx.prev[key] && ctx.prev[key][k];
+            ctx.n[key] = k + 1;
+            const at = (Number.isInteger(had) ? had : (frozen ? (counters.get(key) || 0) : (starts.has(key) ? starts.get(key) : counters.get(key) || 0) + index)) + 1;
+            const o = ctx.o[key] = ctx.o[key] || (ctx.prev[key] ? ctx.prev[key].slice() : []);
+            o[k] = at;
+            // The counter moves on with it (the line under MORE SETTINGS; a random seed carries on from there).
+            counters.set(key, at + 1);
+            paintOrderSoon();
+            return list[at % list.length];
+        }
         if (ctx && ctx.play) {
             const k = ctx.n[key] || 0, was = ctx.o[key] && ctx.o[key][k];
             ctx.n[key] = k + 1;
@@ -180,7 +225,7 @@
         return list[at % list.length];
     }
 
-    // ---- Same seed, same picks with the seed at -1 (7.4-checkpoint39) ----
+    // ---- Same seed, same picks with the seed at -1 ----
     // The app picks the seed before anything is picked (Forge would only pick it after), so the picks follow the seed
     // the image really has. Each image's IN ORDER places (order:: tokens, IN ORDER wildcards) are noted under its own
     // seed: that seed sent back gives them again. order:: still moves on for each random-seed image.
@@ -197,17 +242,17 @@
         if (!seededOn() || Number(p.seed) !== -1) return;
         p.seed = Math.floor(Math.random() * 2147483000);
         job.seedRolled = true;
-        rolledNow = p.seed;
+        rolledNow = { seed: p.seed, mode: job.mode };
         if (typeof dlog === 'function') dlog(`seed ${p.seed} picked by the app (Same seed, same picks)`);
     }
-    const rolled = seed => rolledNow !== null && Number(seed) === rolledNow;
+    const rolled = (seed, mode) => rolledNow !== null && rolledNow.mode === mode && Number(seed) === rolledNow.seed;
     function seedRecs() { try { const a = JSON.parse(localStorage.getItem(SEEDREC_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-    function seedRec(seed) { const s = Number(seed); return seedRecs().find(r => r && r.s === s) || null; }
-    function seedNote(seed, patch) {
+    function seedRec(seed, mode) { const s = Number(seed); return seedRecs().find(r => r && r.mode === mode && r.s === s) || null; }
+    function seedNote(seed, patch, mode) {
         try {
-            const s = Number(seed), all = seedRecs(), old = all.find(r => r && r.s === s) || { s };
-            const rec = { ...old, ...patch, s };
-            localStorage.setItem(SEEDREC_KEY, JSON.stringify([rec].concat(all.filter(r => r && r.s !== s)).slice(0, SEEDREC_MAX)));
+            const s = Number(seed), all = seedRecs(), old = all.find(r => r && r.mode === mode && r.s === s) || { s };
+            const rec = { ...old, ...patch, s, mode };
+            localStorage.setItem(SEEDREC_KEY, JSON.stringify([rec].concat(all.filter(r => r && (r.mode !== mode || r.s !== s))).slice(0, SEEDREC_MAX)));
         } catch (e) {}
     }
     // Wildcards.parts(): the image being picked (its own seed), for the notes.
@@ -313,34 +358,56 @@
         const seed = Number(p.seed), img = imageSeed != null ? imageSeed : seed + index, was = orderCtx;
         // A seed the app picked: its order:: places noted. A seed typed or sent back: noted places given again.
         orderCtx = !seededOn() || !Number.isFinite(seed) || seed === -1 ? null
-            : rolled(seed) ? { rec: true, o: {}, n: {} }
-            : (r => (r && r.o ? { play: true, o: r.o, n: {} } : null))(seedRec(img));
+            : memo && memo.get('random:reroll') && !rolled(seed, mode) ? { reroll: true, prev: (seedRec(img, mode) || {}).o || {}, o: {}, n: {} }
+            : rolled(seed, mode) ? { rec: true, o: {}, n: {} }
+            : (r => (r && r.o ? { play: true, o: r.o, n: {} } : null))(seedRec(img, mode));
         try { return expandOne(p, mode, memo, problems, index); } finally {
             const c = orderCtx;
             orderCtx = was;
-            if (c && c.rec && Object.keys(c.o).length) seedNote(img, { o: c.o });
+            if (c && c.rec && Object.keys(c.o).length) seedNote(img, { o: c.o }, mode);
+            // A reroll's new places noted for the seed, over the old (the others kept).
+            if (c && c.reroll && Object.keys(c.o).length) seedNote(img, { o: { ...c.prev, ...c.o } }, mode);
         }
     }
     function expandOne(p, mode, memo, problems, index) {
         if (!marks.has(index)) marks.set(index, new Map(counters));
         const arch = archFor(mode), negs = [];
-        const frozen = seededOn() && Number.isFinite(Number(p.seed)) && Number(p.seed) !== -1 && !rolled(p.seed);
+        const frozen = seededOn() && Number.isFinite(Number(p.seed)) && Number(p.seed) !== -1 && !rolled(p.seed, mode);
         // LoRAs already in the prompt, and ones picked for this image, aren't picked again by random::.
         if (!memo.has('random:taken')) memo.set('random:taken', new Set([...String(p.prompt || '').matchAll(/<lora:([^:>]+):/gi)].map(m => m[1])));
         const taken = memo.get('random:taken');
         let count;
-        const lora = (c, field) => {
+        // The pick's negatives and what it is (Reroll's rows), kept with its slot, so a pick given back brings them too.
+        const lora = (c, field, slot) => {
             const t = loraText(c);
             taken.add(t.alias);
             if (t.negative && field === 'prompt') negs.push(t.negative);
+            if (slot) {
+                memo.set(`${slot}:neg`, t.negative || '');
+                memo.set(`${slot}:pick`, { lora: c.lora.name, alias: t.alias, name: LM().getDisplayName(c.lora), variant: c.variant ? { id: c.variant.id, name: c.variant.name, trigger: c.variant.trigger || '' } : null });
+            }
+            // Its overrides, for the image's request (applyOverrides(), via Wildcards.parts()).
+            if (field === 'prompt') {
+                const cfg = cfgOf(c.lora.name), ov = memo.get('random:ov') || {};
+                OV_KEYS.forEach(k => { if (cfg[k] !== undefined && cfg[k] !== null && cfg[k] !== '') ov[k] = cfg[k]; });
+                if (Object.keys(ov).length) memo.set('random:ov', ov);
+            }
             return t.text;
+        };
+        // A pick given back (memo): its negatives again, and its LoRA counted as taken.
+        const given = (slot, field) => {
+            const ng = memo.get(`${slot}:neg`), who = memo.get(`${slot}:pick`);
+            if (ng && field === 'prompt') negs.push(ng);
+            if (who && who.alias) taken.add(who.alias);
         };
         const pick = (how, type, field, kw = '') => {
             const spec = specOf(type, kw), what = `${how}::${spec}`;
             const n = (count.get(how + spec) || 0) + 1;
             count.set(how + spec, n);
             const slot = `${how}:${spec}#${n}`;
-            if (memo.has(slot)) { const r = memo.get(`${slot}:size`); if (r) { p.width = r.w; p.height = r.h; } return memo.get(slot); }
+            if (memo.has(slot)) { const r = memo.get(`${slot}:size`); if (r) { p.width = r.w; p.height = r.h; } given(slot, field); return memo.get(slot); }
+            // Reroll: its LoRA kept, its variant picked again (slot:lora).
+            const only = memo.get(`${slot}:lora`), keep = u => (only ? u.filter(c => c.lora.name === only) : u);
             let out = '';
             if (RATIO.includes(type)) {
                 // The image's size (the token itself leaves no text).
@@ -353,8 +420,8 @@
             } else if (how === 'order') {
                 const list = orderList(type, arch, kw, mode);
                 if (list.length) {
-                    const c = nextInOrder(`${mode}:${spec}`, list, index + n - 1, frozen);
-                    out = type === 'style' ? `style::${c.name}` : lora(c, field);
+                    const c = only && type !== 'style' && keep(list).length ? any(keep(list)) : nextInOrder(`${mode}:${spec}`, list, index + n - 1, frozen);
+                    out = type === 'style' ? `style::${c.name}` : lora(c, field, slot);
                 } else (problems || []).push({ type: 'random', name: `no ${type === 'style' ? 'styles' : `${type} LoRAs for this model`} for ${what}` });
             } else if (type === 'style') {
                 const used = new Set(StyleManager.tokensIn(p.prompt));
@@ -366,8 +433,8 @@
                 if (list.length) { const c = any(list); out = window.formatInsertedTags ? formatInsertedTags(c.tag, 'xl') : c.tag; }
                 else (problems || []).push({ type: 'random', name: 'no SAAC characters (SAAC off or not loaded)' });
             } else {
-                const free = units(type, arch, kw).map(u => u.filter(c => !taken.has(LM().resolveTagIdentifier(c.lora)))).filter(u => u.length);
-                if (free.length) out = lora(any(any(free)), field);
+                const free = units(type, arch, kw).map(u => keep(u.filter(c => only || !taken.has(LM().resolveTagIdentifier(c.lora))))).filter(u => u.length);
+                if (free.length) out = lora(any(any(free)), field, slot);
                 else (problems || []).push({ type: 'random', name: `no ${type} LoRAs for this model for ${what}` });
             }
             memo.set(slot, out);
@@ -379,17 +446,18 @@
             const n = (count.get(how + spec) || 0) + 1;
             count.set(how + spec, n);
             const slot = `${how}:${spec}#${n}`;
-            if (memo.has(slot)) return memo.get(slot);
-            const list = groupCands(key, arch);
+            if (memo.has(slot)) { given(slot, field); return memo.get(slot); }
+            const only = memo.get(`${slot}:lora`);
+            const list = groupCands(key, arch).filter(c => !only || c.lora.name === only);
             let out = '';
             // All combinations (wildcards.js): the one this image goes with.
             const ci = memo.get(`${slot}:combo`);
-            if (Number.isInteger(ci) && list[ci]) out = lora(list[ci], field);
+            if (Number.isInteger(ci) && list[ci]) out = lora(list[ci], field, slot);
             else if (!list.length) (problems || []).push({ type: 'random', name: `no LoRA group or LoRA with variants called "${name}" for this model for ${what}` });
-            else if (how === 'order') out = lora(nextInOrder(`${mode}:${spec}`, list, index + n - 1, frozen), field);
+            else if (how === 'order' && !only) out = lora(nextInOrder(`${mode}:${spec}`, list, index + n - 1, frozen), field, slot);
             else {
-                const free = list.filter(c => !taken.has(LM().resolveTagIdentifier(c.lora)));
-                if (free.length) out = lora(any(free), field);
+                const free = list.filter(c => only || !taken.has(LM().resolveTagIdentifier(c.lora)));
+                if (free.length) out = lora(any(free), field, slot);
                 else (problems || []).push({ type: 'random', name: `every LoRA of "${name}" is in the prompt already for ${what}` });
             }
             memo.set(slot, out);
@@ -416,8 +484,11 @@
             p.alwayson_scripts = { ...p.alwayson_scripts, ADetailer: { ...p.alwayson_scripts.ADetailer, args: ad.map(u => (u && typeof u === 'object' ? { ...u, ad_prompt: tidy(put(u.ad_prompt, 'ad')), ad_negative_prompt: tidy(put(u.ad_negative_prompt, 'neg')) } : u)) } };
         }
         if (negs.length) {
+            // Not twice (this runs again after the wildcards, and a pick given back brings its negatives again).
             const base = String(p.negative_prompt || '').replace(/[\s,]+$/, '');
-            p.negative_prompt = base ? `${base}, ${negs.join(', ')}` : negs.join(', ');
+            const key = t => String(t).trim().toLowerCase().replace(/_/g, ' '), have = new Set(base.split(',').map(key));
+            const add = negs.join(', ').split(',').map(t => t.trim()).filter(t => t && !have.has(key(t)) && (have.add(key(t)), true));
+            if (add.length) p.negative_prompt = base ? `${base}, ${add.join(', ')}` : add.join(', ');
         }
         return p;
     }
@@ -473,5 +544,5 @@
         });
     }
     const hasGroupToken = t => new RegExp(GROUP_TOKEN.source, 'i').test(String(t || ''));
-    window.RandomTokens = { GROUP_TOKEN, groupAxes, hasGroupToken, groupName, groupKey, groupCands, groupNames, RATIO, ratios, lockRes, TYPES, typeOf, archFor, units, available, keywords, bracketed, dashed, has, inPayload, expandPayload, ensureLoras, ready, rollSeed, rolled, seedRec, seedNote, atImage, sync, rollback, running, orderStatus, paintOrder, resetOrder, _counters: counters };
+    window.RandomTokens = { GROUP_TOKEN, groupAxes, hasGroupToken, groupName, groupKey, groupCands, groupNames, RATIO, ratios, lockRes, TYPES, typeOf, archFor, units, available, keywords, bracketed, dashed, has, inPayload, expandPayload, applyOverrides, ensureLoras, ready, rollSeed, rolled, seedRec, seedNote, atImage, sync, rollback, running, orderStatus, paintOrder, resetOrder, _counters: counters };
 })();

@@ -4,7 +4,9 @@ if (typeof lucide !== 'undefined') {
 }
 
 // Single source of truth for the app version (used by the backup version check).
-const APP_VERSION = '3.7';
+const APP_VERSION = '3.8';
+// ADetailer passes each tab has (ADetailer Ultimate runs up to 15; ADetailer-Neo 8: adPassLimit(), network.js).
+const AD_PASSES = 15;
 const BRIDGE_SETUP_URL = 'https://bojrodev.github.io/Resolver-Stable-Diffusion-Client-for-android/resolver-bridge.html';
 const BRIDGE_ZIP_URL = 'https://github.com/bojrodev/Resolver-Stable-Diffusion-Client-for-android/releases/latest/download/resolver-bridge.zip';
 
@@ -219,7 +221,7 @@ function galleryPerPageSetting() {
     const n = parseInt(localStorage.getItem('bojroGalleryPerPage'), 10);
     return n >= 1 ? n : DEFAULT_ITEMS_PER_PAGE;
 }
-// What a page holds: the setting rounded up to whole rows (item 82).
+// What a page holds: the setting rounded up to whole rows.
 let galleryColumnCount = 3;
 function galleryPerPage() {
     const n = galleryPerPageSetting(), c = Math.max(1, galleryColumnCount);
@@ -257,7 +259,7 @@ let queueState = {
     completed: []
 };
 let isQueueRunning = false;
-let isAborting = false; // true only during a deliberate abortQueue() call, so the loop can distinguish a user-cancelled job from a genuine error
+let isAborting = false; // Cancels remaining parts of a Generate or queue run.
 let totalBatchSteps = 0;
 let currentBatchProgress = 0;
 // Sum of each finished job's real ADetailer growth, carried across jobs within one queue run.

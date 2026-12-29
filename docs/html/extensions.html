@@ -27,7 +27,7 @@
 <div class="tbl-wrap"><table class="tbl">
     <thead><tr><th>Extension</th><th>What it’s for</th><th>Needs in Forge</th><th>Switch on in Config → Extensions <span class="adv-tag"><i data-lucide="cpu"></i>Advanced Control</span></th></tr></thead>
     <tbody>
-        <tr><td><a href="#adetailer"><b>ADetailer</b></a></td><td>Finds faces, hands or people and redraws them in detail</td><td>ADetailer</td><td>Show ADetailer → Manage</td></tr>
+        <tr><td><a href="#adetailer"><b>ADetailer</b></a></td><td>Finds faces, hands or people and redraws them in detail</td><td>ADetailer-Neo or ADetailer Ultimate</td><td>Show ADetailer → Manage</td></tr>
         <tr><td><a href="#controlnet"><b>ControlNet</b></a></td><td>Follows a pose, outline or depth from a reference image</td><td>ControlNet (built into Forge)</td><td>Show ControlNet → Manage</td></tr>
         <tr><td><a href="#forge-couple"><b>Forge Couple</b></a></td><td>Different prompts for different parts of the picture</td><td><a href="https://github.com/Haoming02/sd-forge-couple" target="_blank" rel="noopener">sd-forge-couple</a></td><td>Show Forge Couple → Manage</td></tr>
         <tr><td><a href="#tagcomplete"><b>Tag autocomplete</b></a></td><td>Suggests tags as you type</td><td><a href="https://github.com/eduardoabreu81/sd-webui-tagcomplete-neo" target="_blank" rel="noopener">TagComplete Neo</a></td><td>Tag autocomplete</td></tr>
@@ -46,7 +46,9 @@
 <p>Small faces and hands often come out blurry or wrong. ADetailer looks for them after the picture is made and redraws just those areas at a higher detail, like an automatic touch-up. It runs as part of the same job.</p>
 <div class="split">
     <div>
-        <p>Turn it on with the switch in its header. It has up to <b>4 passes</b> (8 with <span class="ui plain">Show extra ADetailer passes</span>), each with a tick box: for example pass 1 for faces and pass 2 for hands.</p>
+        <p>Enable the passes you need, such as one for faces and another for hands. For more than four, turn on <b>Show extra ADetailer passes</b> in Config → Extensions. Resolver supports up to 8 passes with ADetailer-Neo and up to 15 with ADetailer Ultimate. Forge’s current Max Tabs setting limits how many are available.</p>
+        <p>Run one ADetailer extension at a time. After switching, restart Forge and check the bounding box resolution setting in Forge. The two extensions use different names for some choices. Reconnect Resolver to refresh the controls.</p>
+        <p>With Ultimate and the updated Bridge, choose the detector classes for each pass when the model supplies a class list. You can also restrict a pass to the high-resolution stage.</p>
         <div class="opts">
             <dl class="opt"><dt>Detection Model</dt><dd>What to look for. See the table below.</dd></dl>
             <dl class="opt"><dt>Confidence<small>0.30</small></dt><dd>How sure it must be that it found one. Lower finds more (and more mistakes).</dd></dl>
@@ -164,6 +166,7 @@
 </div>
 
 <h2 id="tagcomplete">Tag autocomplete</h2>
+<p>For SDXL and Anima, enable <b>Check tags</b> in Config → Extensions → Tag autocomplete. Red marks words missing from your tag files. Amber suggests a more common alias. Tap a suggestion to use it, or add a word to your known words. Automatic corrections are off by default.</p>
 <p>With the TagComplete Neo extension on your Forge, Resolver suggests tags as you type in a prompt box (Danbooru-style tags, your LoRAs and embeddings). Turn it on with <span class="ui plain">Config → Extensions → Tag autocomplete</span>; <b>Tag file</b> and <b>Extra file</b> choose which tag lists to use (“Same as server” follows the extension’s own setting). Off by default.</p>
 
 <h2 id="progress-bridge">Progress Bridge</h2>

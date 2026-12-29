@@ -24,7 +24,7 @@
             i.missing = [...new Set(i.calls.filter(n => !E().entry(lib, n) && !/\$\{/.test(n)))];
             byKey.set(E().nameKey(w.name), i);
         });
-        byKey.forEach((i, k) => i.calls.forEach(n => { const t = E().nameKey(n); if (t !== k) { if (!calledBy.has(t)) calledBy.set(t, new Set()); calledBy.get(t).add(i.w.name); } }));
+        byKey.forEach((i, k) => i.calls.forEach(n => { const hit = E().entry(lib, n), t = hit ? E().nameKey(hit.w.name) : E().nameKey(n); if (t !== k) { if (!calledBy.has(t)) calledBy.set(t, new Set()); calledBy.get(t).add(i.w.name); } }));
         return { lib, byKey, calledBy };
     }
     let cache = null;
@@ -86,7 +86,10 @@
     const textEl = () => $('wcEditorText');
     const lines = () => textEl().value.split('\n');
     function setLines(ls) { textEl().value = ls.join('\n'); textEl().dispatchEvent(new Event('input', { bubbles: true })); clearTimeout(pending); paintEditor(); }
-    function paintEditor() {
+    let usedAll = null;
+    // fresh: the editor just opened (Used by's (+N) shut again).
+    function paintEditor(fresh) {
+        if (fresh === true) usedAll = null;
         const box = $('wcAdvEditor');
         if (!box) return;
         box.classList.toggle('hidden', !on());
@@ -105,8 +108,12 @@
         }).join('');
         $('wcAdvRules').querySelectorAll('[data-i]').forEach(b => { b.onclick = () => removeRule(rules[+b.dataset.i]); });
         const name = $('wcEditorName').value.trim(), by = name ? [...(data().calledBy.get(E().nameKey(name)) || [])].sort() : [];
-        $('wcUsedBy').innerHTML = by.length ? 'Used by ' + by.slice(0, 3).map(n => `<u data-n="${esc(n)}">${esc(n)}</u>`).join(', ') + (by.length > 3 ? ` (+${by.length - 3})` : '') : 'Not used by other wildcards.';
-        $('wcUsedBy').querySelectorAll('[data-n]').forEach(u => { u.onclick = () => Wildcards.edit(u.dataset.n); });
+        // The first three, (+N) shows the rest; shown whole until the editor opens again.
+        const all = usedAll === name, few = all ? by : by.slice(0, 3);
+        $('wcUsedBy').innerHTML = by.length ? 'Used by ' + few.map(n => `<u data-n="${esc(n)}">${esc(n)}</u>`).join(', ') + (by.length > few.length ? ` <u class="wc-used-more" data-more>(+${by.length - few.length})</u>` : '') : 'Not used by other wildcards.';
+        $('wcUsedBy').querySelectorAll('[data-n]').forEach(u => { u.onclick = () => Wildcards.editNested(u.dataset.n); });
+        const more = $('wcUsedBy').querySelector('[data-more]');
+        if (more) more.onclick = () => { usedAll = name; paintEditor(); };
     }
     function removeTag(t) {
         setLines(lines().map(l => {
@@ -124,7 +131,7 @@
     function ask(kind) {
         if (kind === 'rule') return ruleOpen();
         const row = $('wcAdvAsk'), input = $('wcAdvAskInput');
-        // + LABEL again: closed, and what was typed goes (item 29).
+        // + LABEL again: closed, and what was typed goes.
         if (!row.classList.contains('hidden') && row.dataset.kind === kind) { input.value = ''; row.classList.add('hidden'); return; }
         row.dataset.kind = kind;
         input.value = '';
@@ -204,16 +211,36 @@
     const toast = text => { if (typeof Toast !== 'undefined') Toast.show({ text, duration: 'short' }); };
 
     // ---- Try: a prompt resolved once, with how ----
+    // The roll (same picks while typing; ROLL AGAIN a new one). Use current negative prompt (switch, on unless turned
+    // off): the tab's negative read at each roll.
+    let trySeed = 0, tryTimer = 0;
+    const TRY_NEG = 'bojroWcTryNeg';
+    const negOn = () => { try { return localStorage.getItem(TRY_NEG) !== 'false'; } catch (e) { return true; } };
+    const negNow = () => { if (!negOn()) return ''; const m = typeof currentMode !== 'undefined' ? currentMode : 'xl', n = $(`${m}_neg`) || $('xl_neg'); return n ? n.value : ''; };
+    const newRoll = () => { trySeed = Math.floor(Math.random() * 2147483647); };
+    function paintTryBits() {
+        const lab = $('wcTryRoll') && $('wcTryRoll').querySelector('span');
+        if (lab) lab.textContent = $('wcTryText').value.trim() ? 'ROLL AGAIN' : 'ROLL';
+        if ($('wcTryNegSw')) $('wcTryNegSw').checked = negOn();
+    }
     function tryOpen(text) {
         $('wcTryText').value = text != null ? text : $('wcTryText').value || '';
+        newRoll();
         open('wcTryModal');
+        if (!$('wcTryText').dataset.typing) {
+            $('wcTryText').dataset.typing = '1';
+            $('wcTryText').addEventListener('input', () => { paintTryBits(); clearTimeout(tryTimer); tryTimer = setTimeout(runTry, 400); });
+        }
         runTry();
     }
     function fromPrompt() {
         const m = typeof currentMode !== 'undefined' ? currentMode : 'xl', box = $(`${m}_prompt`) || $('xl_prompt');
         $('wcTryText').value = box ? box.value : '';
+        newRoll();
         runTry();
     }
+    function tryRoll() { clearTimeout(tryTimer); newRoll(); runTry(); }
+    function tryNegToggle(on) { try { localStorage.setItem(TRY_NEG, on ? 'true' : 'false'); } catch (e) {} runTry(); }
     const TRY_DETAILS_KEY = 'bojroWcTryDetails';
     // The picked prompt to the clipboard ("Copied" unless Android shows its own).
     async function copyTry(text) {
@@ -224,46 +251,123 @@
         }
         if (typeof Toast !== 'undefined' && !(modern && window.androidShowsOwnClipboardToast && androidShowsOwnClipboardToast())) Toast.show({ text: 'Copied', duration: 'short' });
     }
+    // The TRY result with the tags that came from wildcards (not typed as they are) in the wildcard colour.
+    // With Prompt colors on, the whole result colored as in a prompt box and the wildcard tags' plain text cyan on top.
+    function tryHtml(input, out) {
+        const own = new Set(String(input).split(/,|\n|\bBREAK\b/).filter(t => t.indexOf('__') < 0 && t.indexOf('{') < 0 && t.indexOf('$') < 0).map(t => E().plainTag(t)).filter(Boolean));
+        return wildHtml(out, k => !own.has(k));
+    }
+    // A prompt colored as in a prompt box (Prompt colors on), the tags isWild(plain tag) holds for in the wildcard cyan
+    // (their plain words only). TRY, and Analyze for an image whose picks are known.
+    function wildHtml(out, isWild) {
+        const plain = t => E().plainTag(t);
+        const ranges = [];
+        let at = 0;
+        String(out).split(/(,|\n|\bBREAK\b)/).forEach(p => {
+            if (p !== ',' && p !== '\n' && p !== 'BREAK') {
+                const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(p), k = plain(m[2]), w = k ? isWild(k) : false;
+                // true: the whole tag; a phrase: only those words in it ("red" in "red dress").
+                if (w === true) ranges.push([at + m[1].length, at + m[1].length + m[2].length]);
+                else if (typeof w === 'string') { const i = m[2].toLowerCase().replace(/_/g, ' ').indexOf(w); if (i >= 0) ranges.push([at + m[1].length + i, at + m[1].length + i + w.length]); }
+            }
+            at += p.length;
+        });
+        const host = document.createElement('div');
+        const colored = window.PromptColors && PromptColors.on();
+        host.innerHTML = colored ? PromptColors.html(out, false) : esc(out);
+        if (host.textContent !== String(out)) { host.textContent = out; }
+        // Text straight in the result (not inside a colored token) that falls in a wildcard tag: wrapped in cyan.
+        const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT), nodes = [];
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) nodes.push(n);
+        let pos = 0;
+        nodes.forEach(n => {
+            const start = pos, end = pos + n.data.length;
+            pos = end;
+            if (n.parentNode !== host) return;
+            const cuts = ranges.filter(r => r[0] < end && r[1] > start);
+            if (!cuts.length) return;
+            const frag = document.createDocumentFragment();
+            let i = start;
+            cuts.forEach(([a, b]) => {
+                a = Math.max(a, start); b = Math.min(b, end);
+                if (a > i) frag.appendChild(document.createTextNode(n.data.slice(i - start, a - start)));
+                const s = document.createElement('span');
+                s.className = 'wc-try-wc';
+                s.textContent = n.data.slice(a - start, b - start);
+                frag.appendChild(s);
+                i = b;
+            });
+            if (i < end) frag.appendChild(document.createTextNode(n.data.slice(i - start)));
+            n.replaceWith(frag);
+        });
+        return { html: host.innerHTML, colored };
+    }
     function runTry() {
         const t = $('wcTryText').value;
-        if (!t.trim()) { $('wcTryOut').innerHTML = ''; return; }
-        const r = Wildcards.explain(t);
+        clearTimeout(tryTimer);
+        paintTryBits();
+        const r = t.trim() ? Wildcards.explain(t, 0, { negative: negNow(), seed: trySeed }) : { text: '', trace: [], problems: [] };
+        const colored = window.PromptColors && PromptColors.on();
+        const pickHtml = x => (colored ? PromptColors.html(String(x), false) : esc(x));
         const node = (n, depth) => {
             const pad = `style="padding-left:${depth * 14}px"`;
-            if (n.rulesOn !== undefined) return `<div ${pad}><b>${esc(n.name)}</b> <span class="wc-dim">${n.rulesOn} rule${n.rulesOn === 1 ? '' : 's'} on</span></div>`;
-            if (n.variable) return `<div ${pad}><b>\${${esc(n.variable)}}</b> = ${esc(n.pick || '')}</div>` + n.children.map(c => node(c, depth + 1)).join('');
-            const head = n.variant !== undefined ? `{${esc(n.variant.length > 30 ? n.variant.slice(0, 30) + '…' : n.variant)}}` : esc(n.name);
+            if (n.rulesOn !== undefined) return `<div ${pad}><b class="t-wc">${esc(n.name)}</b> <span class="wc-dim">${n.rulesOn} rule${n.rulesOn === 1 ? '' : 's'} on</span></div>`;
+            if (n.variable) return `<div ${pad}><b class="t-var">\${${esc(n.variable)}}</b> <span class="t-arrow">=</span> ${pickHtml(n.pick || '')}</div>` + n.children.map(c => node(c, depth + 1)).join('');
+            const head = n.variant !== undefined ? `<b class="t-kw">{${esc(n.variant.length > 30 ? n.variant.slice(0, 30) + '…' : n.variant)}}</b>` : `<b class="t-wc">${esc(n.name)}</b>`;
             const count = n.given ? 'chosen by the scene' : n.options ? (n.eligible !== undefined && n.eligible !== n.options ? `${n.eligible} of ${n.options} fit` : `1 of ${n.options}`) : '';
-            const pick = n.children.length ? '' : ` → ${esc(n.pick || '(nothing)')}`;
+            const pick = n.children.length ? '' : ` <span class="t-arrow">→</span> ${n.pick ? pickHtml(n.pick) : '<span class="wc-dim">(nothing)</span>'}`;
             const left = (n.left || []).slice(0, 6).map(x => `${esc(x.text)}: ${esc(x.why)}`).join(' · ');
-            return `<div ${pad}><b>${head}</b> <span class="wc-dim">${count}</span>${pick}</div>` + (left ? `<div class="wc-dim" style="padding-left:${depth * 14 + 14}px">left out: ${left}</div>` : '') + n.children.map(c => node(c, depth + 1)).join('');
+            return `<div ${pad}>${head} <span class="wc-dim">${count}</span>${pick}</div>` + (left ? `<div class="wc-dim" style="padding-left:${depth * 14 + 14}px">left out: ${left}</div>` : '') + n.children.map(c => node(c, depth + 1)).join('');
         };
         const open = localStorage.getItem(TRY_DETAILS_KEY) === 'true';
-        $('wcTryOut').innerHTML = `<div class="inset-card wc-try-result">${esc(r.text) || '<span class="wc-dim">(empty)</span>'}</div>` +
-            (r.text ? `<button type="button" class="btn-small wc-try-copy">COPY</button>` : '') +
+        const h = r.text ? tryHtml(t, r.text) : null;
+        const out = $('wcTryOut'), top = out.scrollTop;
+        out.innerHTML = `<div class="inset-card wc-try-result${h && h.colored ? ' pc-text' : ''}"><div class="wc-try-res">${h ? h.html : '<span class="wc-dim">(empty)</span>'}</div></div>` +
+            `<button type="button" class="btn-small wc-try-copy"${r.text ? '' : ' disabled'}>COPY</button>` +
             `<div class="row wc-try-details" role="button" aria-expanded="${open}"><label>DETAILS</label><i data-lucide="chevron-down" width="16" height="16"></i></div>` +
-            `<div class="wc-tree${open ? '' : ' hidden'}">${r.trace.map(n => node(n, 0)).join('')}${r.problems.map(p => `<div class="wc-bad">${esc(Wildcards.problemText(p))}</div>`).join('')}</div>`;
-        const copy = $('wcTryOut').querySelector('.wc-try-copy');
-        if (copy) copy.onclick = () => copyTry(r.text);
-        const det = $('wcTryOut').querySelector('.wc-try-details');
+            `<div class="wc-tree${colored ? ' pc-text' : ''}${open ? '' : ' hidden'}">${r.trace.map(n => node(n, 0)).join('') || (r.text ? '' : '<div class="wc-dim">Nothing picked yet.</div>')}${r.problems.map(p => `<div class="wc-bad">${esc(Wildcards.problemText(p))}</div>`).join('')}</div>`;
+        const copy = out.querySelector('.wc-try-copy');
+        copy.onclick = () => { if (r.text) copyTry(r.text); };
+        const det = out.querySelector('.wc-try-details');
         det.onclick = () => {
             const now = localStorage.getItem(TRY_DETAILS_KEY) !== 'true';
             localStorage.setItem(TRY_DETAILS_KEY, now ? 'true' : 'false');
             det.setAttribute('aria-expanded', String(now));
-            $('wcTryOut').querySelector('.wc-tree').classList.toggle('hidden', !now);
+            const tree = out.querySelector('.wc-tree');
+            tree.classList.toggle('hidden', !now);
+            // Nothing in it (a prompt with no wildcards): nothing to show, so nothing moves.
+            if (!now || !tree.offsetHeight) return;
+            // In view at once: all of it (its end at the bottom) when it fits; else DETAILS at the top.
+            const o = out.getBoundingClientRect(), d = det.getBoundingClientRect(), t = tree.getBoundingClientRect();
+            const by = t.bottom - d.top <= out.clientHeight ? Math.max(0, t.bottom - o.bottom) : d.top - o.top;
+            if (by > 0) out.scrollTo({ top: out.scrollTop + by, behavior: 'instant' });
         };
         if (window.lucide) lucide.createIcons();
+        // A fixed height: down to the DETAILS row; the tree opens below it, inside (scrolled to).
+        out.style.height = '';
+        const hTo = det.getBoundingClientRect().bottom - out.getBoundingClientRect().top + out.scrollTop + 2;
+        if (hTo > 0) out.style.height = `${Math.ceil(hTo)}px`;
+        out.scrollTop = top;
     }
 
     // ---- Check: the library looked over ----
+    // Another wildcard named in a line's text: underlined and tappable like the line's own.
+    const W = n => `\u0001${n}\u0002`;
+    // A LoRA or style named in a line (\u0003L or S, name, \u0005, label \u0004): tappable, opens its settings / editor.
+    const R = (kind, name, label) => `\u0003${kind}${name}\u0005${label}\u0004`;
+    const linked = t => esc(t).replace(/\u0001([^\u0002]*)\u0002/g, (_, n) => `<u data-w="${n}">${n}</u>`)
+        .replace(/\u0003([LS])([^\u0005]*)\u0005([^\u0004]*)\u0004/g, (_, k, n, l) => `<u data-ref="${k}" data-name="${n}">${l}</u>`)
+        .replace(/__[^_\s<](?:(?!__)[^<\n])*?__/g, m => `<span class="wc-call">${m}</span>`);
     function check() {
         const d = data(), out = [], add = (title, items, bad) => { if (items.length) out.push({ title, items, bad }); };
         const names = [...d.byKey.values()].map(i => i.w.name);
         const near = n => { const k = E().nameKey(n), s = k.replace(/s$/, ''); return names.find(x => { const y = E().nameKey(x); return y !== k && (y.replace(/s$/, '') === s || y.replace(/_/g, '') === k.replace(/_/g, '')); }); };
-        add('Missing', [...d.byKey.values()].flatMap(i => i.missing.map(m => ({ w: i.w.name, text: `calls __${m}__${near(m) ? ` (did you mean "${near(m)}"?)` : ''}` }))), true);
+        // LoRAs and styles calling wildcards that don't exist too (wcrefs.js).
+        const refMiss = window.WcRefs ? WcRefs.missing(k => !!E().entry(d.lib, k)).map(m => ({ w: '', lead: `${m.kind === 'lora' ? 'LoRA' : 'Style'} ` + R(m.kind === 'lora' ? 'L' : 'S', m.name, m.label), text: `calls __${m.call}__${near(m.call) ? ` (did you mean ${W(near(m.call))}?)` : ''}` })) : [];
+        add('Missing', [...d.byKey.values()].flatMap(i => i.missing.map(m => ({ w: i.w.name, text: `calls __${m}__${near(m) ? ` (did you mean ${W(near(m))}?)` : ''}` }))).concat(refMiss), true);
         // Loops: a wildcard that can reach itself.
         const loops = [];
-        const graph = k => (d.byKey.get(k) || { calls: [] }).calls.map(n => E().nameKey(n)).filter(n => d.byKey.has(n));
+        const graph = k => (d.byKey.get(k) || { calls: [] }).calls.map(n => { const hit = E().entry(d.lib, n); return hit ? E().nameKey(hit.w.name) : null; }).filter(Boolean);
         d.byKey.forEach((i, k) => {
             const seen = new Set(), stack = graph(k);
             while (stack.length) { const n = stack.pop(); if (n === k) { loops.push({ w: i.w.name, text: 'can end up calling itself' }); break; } if (seen.has(n)) continue; seen.add(n); stack.push(...graph(n)); }
@@ -285,18 +389,22 @@
         all.filter(r => r.type === 'requires').forEach(q => q.a.forEach(a => q.b.forEach(b => all.forEach(x => {
             const ex = x.type === 'excludes' && ((x.a ? x.a.includes(a) : true) && x.b.includes(b) || x.a && x.a.includes(b) && x.b.includes(a) || !x.a && x.b.includes(b));
             const one = x.type === 'one' && x.tags.includes(a) && x.tags.includes(b);
-            if (ex || one) clash.push({ w: q.w, text: `"${a} requires ${b}" against ${x.w}: "${x.src.slice(2).trim()}"` });
+            if (ex || one) clash.push({ w: q.w, text: `"${a} requires ${b}" against ${W(x.w)}: "${x.src.slice(2).trim()}"` });
         }))));
         add('Rules that clash', clash, true);
         // Tags asked for (filters, conditions, rules) that no option carries.
-        const carried = new Set();
+        // Labels options carry, and the ones the app gives from clothing typed in the prompt.
+        const carried = E().typedLabels ? E().typedLabels() : new Set();
         d.byKey.forEach(i => i.opts.forEach(o => o.tags.forEach(t => carried.add(t))));
         const asked = [];
         const words = ast => !ast ? [] : ast.op === 'tag' ? [ast.tag] : ast.op === '!' ? words(ast.a) : ast.a ? words(ast.a).concat(words(ast.b)) : [];
+        // Each missing label once: how many options need it, and in which wildcards.
+        const need = new Map();
         d.byKey.forEach(i => {
-            i.opts.forEach(o => { if (o.cond) words(E().parseExpr(o.cond)).filter(t => !carried.has(t)).forEach(t => asked.push({ w: i.w.name, text: `"${o.text.slice(0, 30)}" needs the tag "${t}", which no option has` })); });
+            i.opts.forEach(o => { if (o.cond) new Set(words(E().parseExpr(o.cond)).filter(t => !carried.has(t))).forEach(t => { if (!need.has(t)) need.set(t, { n: 0, ws: [] }); const x = need.get(t); x.n++; if (!x.ws.includes(i.w.name)) x.ws.push(i.w.name); }); });
             live(i.w).forEach(l => { for (const m of String(l).matchAll(new RegExp(E().CALL.source, 'g'))) if (m[3] && !/\$\{/.test(m[3])) words(E().parseExpr(m[3])).filter(t => !carried.has(t)).forEach(t => asked.push({ w: i.w.name, text: `filter [${m[3]}]: no option has "${t}"` })); });
         });
+        need.forEach((x, t) => asked.unshift({ w: x.ws[0], text: `"${t}": ${x.n} option${x.n === 1 ? ' needs' : 's need'} it, but no option or typed tag gives it${x.ws.length > 1 ? ` (also in ${x.ws.slice(1, 4).map(W).join(', ')}${x.ws.length > 4 ? ` and ${x.ws.length - 4} more` : ''})` : ''}` }));
         add('Never picked', asked, false);
         add('Empty', [...d.byKey.values()].filter(i => !i.opts.length && !i.rules.length).map(i => ({ w: i.w.name, text: 'has no options' })), false);
         // Wildcards with most of the same options (at least 4, 80%).
@@ -306,10 +414,18 @@
         owner.forEach(ks => { if (ks.length > 1 && ks.length < 30) for (let a = 0; a < ks.length; a++) for (let b = a + 1; b < ks.length; b++) { const p = ks[a] + '|' + ks[b]; pairs.set(p, (pairs.get(p) || 0) + 1); } });
         pairs.forEach((n, p) => {
             const [a, b] = p.split('|').map(k => d.byKey.get(k)), m = Math.max(a.opts.length, b.opts.length);
-            if (n >= 4 && n / m >= 0.8) same.push({ w: a.w.name, text: `and "${b.w.name}": ${n} of ${m} the same` });
+            if (n >= 4 && n / m >= 0.8) same.push({ w: a.w.name, text: `and ${W(b.w.name)}: ${n} of ${m} the same` });
         });
         add('Same options', same, false);
-        const unused = [...d.byKey.values()].filter(i => !d.calledBy.has(E().nameKey(i.w.name))).map(i => ({ w: i.w.name, text: '' }));
+        // Wildcards LoRA settings and styles use: listed with where, and not "not used".
+        const users = window.WcRefs ? WcRefs.usedBy() : new Map();
+        const usedIn = [...d.byKey.values()].filter(i => users.has(E().nameKey(i.w.name))).map(i => {
+            const u = users.get(E().nameKey(i.w.name)), lst = (m, k) => [...m].map(([label, name]) => R(k, name, label)).join(', ');
+            const parts = [u.loras.size ? `LoRA${u.loras.size === 1 ? '' : 's'} ${lst(u.loras, 'L')}` : '', u.styles.size ? `style${u.styles.size === 1 ? '' : 's'} ${lst(u.styles, 'S')}` : ''].filter(Boolean);
+            return { w: i.w.name, text: parts.join('; ') };
+        });
+        add('Used in LoRAs and styles', usedIn, false);
+        const unused = [...d.byKey.values()].filter(i => !d.calledBy.has(E().nameKey(i.w.name)) && !users.has(E().nameKey(i.w.name))).map(i => ({ w: i.w.name, text: '' }));
         add('Not used by other wildcards', unused, false);
         // The deepest chain.
         const memo = new Map();
@@ -325,10 +441,13 @@
         $('wcCheckTitle').textContent = `Check (${n.toLocaleString()})`;
         const list = (items, limit) => {
             const grouped = items[0] && items[0].text === '';
-            const shown = items.slice(0, limit).map(x => (grouped ? `<u data-w="${esc(x.w)}">${esc(x.w)}</u>` : `<div><u data-w="${esc(x.w)}">${esc(x.w)}</u> ${esc(x.text)}</div>`));
+            const shown = items.slice(0, limit).map(x => (grouped ? `<u data-w="${esc(x.w)}">${esc(x.w)}</u>` : `<div>${x.lead ? linked(x.lead) : `<u data-w="${esc(x.w)}">${esc(x.w)}</u>`} ${linked(x.text)}</div>`));
             return (grouped ? shown.join(', ') : shown.join('')) + (items.length > limit ? `<div class="wc-more" data-more>and ${items.length - limit} more</div>` : '');
         };
-        const wire = el => el.querySelectorAll('[data-w]').forEach(u => { u.onclick = () => { close('wcCheckModal'); Wildcards.edit(u.dataset.w); }; });
+        const wire = el => {
+            el.querySelectorAll('[data-w]').forEach(u => { u.onclick = () => { close('wcCheckModal'); Wildcards.edit(u.dataset.w); }; });
+            el.querySelectorAll('[data-ref]').forEach(u => { u.onclick = () => { close('wcCheckModal'); if (window.WcRefs) WcRefs.open(u.dataset.ref === 'L' ? 'lora' : 'style', u.dataset.name); }; });
+        };
         $('wcCheckOut').innerHTML = res.length ? res.map((r, i) => `<div class="inset-card wc-check"><b class="${r.bad ? 'wc-bad' : ''}"><span>${esc(r.title)}${r.items.length > 1 ? ` (${r.items.length})` : ''}</span>${CHEV}</b><div data-i="${i}">${list(r.items, r.title.startsWith('Not used') ? 40 : 12)}</div></div>`).join('')
             : '<div class="empty-note">All fine.</div>';
         wire($('wcCheckOut'));
@@ -414,6 +533,6 @@
         $('wcEditorName')?.addEventListener('input', later);
     });
 
-    window.WcAdvanced = { on, paint, paintCountSoon, exportOpen, setMode, badgesFor, paintEditor, ask, addAsked, ruleAdd, ruleCancel, tryOpen, fromPrompt, runTry, check, checkOpen, parseYaml, treeToWildcards, guideOpen,
+    window.WcAdvanced = { on, paint, paintCountSoon, exportOpen, setMode, badgesFor, paintEditor, ask, addAsked, ruleAdd, ruleCancel, tryOpen, fromPrompt, runTry, tryRoll, tryNegToggle, wildHtml, check, checkOpen, parseYaml, treeToWildcards, guideOpen,
         closeTry: () => close('wcTryModal'), closeCheck: () => close('wcCheckModal'), closeGuide: () => close('wcGuideModal') };
 })();

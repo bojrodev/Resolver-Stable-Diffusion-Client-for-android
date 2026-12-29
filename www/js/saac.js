@@ -209,11 +209,11 @@ window.SaacManager = {
         const clearBtn = document.getElementById('saacSearchClear');
         if (clearBtn) clearBtn.classList.toggle('hidden', !rawQ);
         let filtered = q ? searchFilter(this.data, c => [c.name, c.tag], q) : [...this.data];
-        // Favourites view: favourites only, unless searching (then everything, favourites first, item 59).
+        // Favourites view: favourites only, unless searching (then everything, favourites first).
         if (this.favOnly && !q) filtered = filtered.filter(c => this.isFav(c.tag));
         this.paintFavButton();
-        // Characters already in the prompt first, then the order chosen with the sort button (item 85). Matched loosely (normaliseTag()), so a formatted tag counts.
-        const inPrompt = boxTagSet(document.getElementById('xl_prompt'));
+        // Characters already in the prompt first, then the order chosen with the sort button. Matched loosely (normaliseTag), so a formatted tag counts.
+        const inPrompt = this.promptTags();
         const favFirst = this.favOnly && q;
         const order = ListSort.compare('saac', { name: c => c.name, key: c => normaliseTag(c.tag), added: () => 0 });
         ListSort.paint(document.getElementById('saacSortBtn'), 'saac');
@@ -237,7 +237,7 @@ window.SaacManager = {
         scrollContainer.appendChild(trigger);
         this.renderMore();
         this.fillAhead();
-        if (this.favOnly && !filtered.length) cardsGrid.innerHTML = `<div class="saac-empty">${q ? 'No matches.' : 'Empty'}</div>`;
+        if (this.favOnly && !filtered.length) cardsGrid.innerHTML = `<div class="saac-empty">${q ? 'No matches.' : 'Empty.'}</div>`;
         this.fitGridHeight(scrollContainer, cardsGrid);
         if(this.observer) this.observer.disconnect();
         this.observer = new IntersectionObserver(e => {
@@ -287,7 +287,7 @@ window.SaacManager = {
     renderMore: function() {
         const cardsGrid = document.getElementById('saacCardsGrid');
         const batch = this.filteredData.slice(this.displayedCount, this.displayedCount + this.BATCH_SIZE);
-        const inPrompt = boxTagSet(document.getElementById('xl_prompt'));
+        const inPrompt = this.promptTags();
         const frag = document.createDocumentFragment();
         batch.forEach(c => {
             const active = inPrompt.has(normaliseTag(c.tag));
@@ -315,19 +315,35 @@ window.SaacManager = {
         this.displayedCount += batch.length;
     },
 
+    // The prompt's tags: the prompt box's, and with Forge Couple on its region boxes' too.
+    promptTags: function() {
+        const tags = boxTagSet(document.getElementById('xl_prompt'));
+        if (window.ForgeCouple && ForgeCouple.regionBoxes) ForgeCouple.regionBoxes('xl').forEach(b => boxTagSet(b).forEach(t => tags.add(t)));
+        return tags;
+    },
+
+    // A character in the prompt (box or region) comes out of where it is; otherwise it goes in, with Forge Couple on into
+    // the region box last tapped (as a LoRA's trigger words, forgecouple.js).
     toggle: function(c) {
         const el = document.getElementById('xl_prompt');
         if(!el) return;
-        let v = el.value;
+        const FC = window.ForgeCouple && ForgeCouple.regionBoxes ? ForgeCouple : null;
+        const tidy = v => v.replace(/^[\s,]+|[\s,]+$/g, '').replace(/,\s*,/g, ',');
         const key = normaliseTag(c.tag);
-        if (boxTagSet(el).has(key)) {
-            v = removeTagsFromText(v, new Set([key]), true);
+        const holders = [el, ...(FC ? FC.regionBoxes('xl') : [])].filter(b => boxTagSet(b).has(key));
+        if (holders.length) {
+            holders.forEach(b => {
+                const v = tidy(removeTagsFromText(b.value, new Set([key]), true));
+                if (b === el) el.value = v;
+                else FC.setBox(b, v ? withTrailingComma(v) : '');
+            });
         } else {
             // New tags are appended after the existing prompt, formatted as the box would be (Prompt Auto-Formatting).
             const tag = window.formatInsertedTags ? window.formatInsertedTags(c.tag, 'xl') : c.tag;
-            v = v ? `${v}, ${tag}` : tag;
+            const region = FC && FC.triggerBox('xl');
+            if (region) FC.addTo(region, tag);
+            else el.value = tidy(el.value ? `${el.value}, ${tag}` : tag);
         }
-        el.value = v.replace(/^[\s,]+|[\s,]+$/g, '').replace(/,\s*,/g, ',');
         this.render(); 
     },
 

@@ -399,7 +399,7 @@ window.StyleManager = {
         return this.selectedStylesByMode[mode];
     },
 
-    // Favourites (item 76): names kept in localStorage; the view stays while the app runs, off on a fresh start.
+    // Favourites: names kept in localStorage; the view stays while the app runs, off on a fresh start.
     FAV_KEY: 'bojroStyleFavs',
     favOnly: false,
     favs: function() { try { return new Set(JSON.parse(localStorage.getItem(this.FAV_KEY) || '[]')); } catch (e) { return new Set(); } },
@@ -423,7 +423,7 @@ window.StyleManager = {
         const svg = b.querySelector('svg');
         if (svg) svg.setAttribute('fill', this.favOnly ? 'currentColor' : 'none');
     },
-    // Style editor: a red line under a box naming the wildcards it calls that aren't in the library (item 65).
+    // Style editor: a red line under a box naming the wildcards it calls that aren't in the library.
     paintMissingWildcards: function() {
         const modal = document.getElementById('styleEditorModal');
         if (!modal || modal.classList.contains('hidden')) return;
@@ -488,21 +488,17 @@ window.StyleManager = {
         this.paintCoupleBtn();
         this.paintFavOnly();
         const favs = this.favs(), favFirst = this.favOnly && !!query;
-        // The Forge Couple button: only couple styles; favourites view: favourites only, unless searching (item 76).
+        // The Forge Couple button: only couple styles; favourites view: favourites only, unless searching.
         let pool = this.coupleOnly ? this.styles.filter(s => s.fc) : this.styles;
         if (this.favOnly && !query) pool = pool.filter(s => favs.has(s.name));
-        // Then the order chosen with the sort button (item 85); styles are kept in the order they were made.
+        // Then the order chosen with the sort button; styles are kept in the order they were made.
         const madeAt = new Map(this.styles.map((st, i) => [st, i]));
         const order = ListSort.compare('style', { name: st => st.name, key: st => st.name.toLowerCase(), added: st => madeAt.get(st) || 0 });
         ListSort.paint(document.getElementById('styleSortBtn'), 'style');
-        const named = new Set(searchFilter(pool, style => [style.name], query));
-        const contentMatches = style => {
-            if (!this.searchPrompts) return false;
-            const prompts = [style.prompt || '', ...(style.fc?.regions || []).map(region => region.t || '')];
-            return contentRank(contentIndex([prompts.join('\n').split(/[,\n]/)]), query, true) >= 0;
-        };
-        const matches = query ? pool.filter(style => named.has(style) || contentMatches(style)) : pool.slice();
-        matches
+        // A copy is sorted: with no search this was the saved list itself, so the order they were made in was lost.
+        const named = new Set(searchFilter(pool, s => [s.name], query));
+        const inContent = s => this.searchPrompts && contentRank(contentIndex([[s.prompt || ''].concat(s.fc ? s.fc.regions.map(r => r.t || '') : []).join(',').split(/[,\n]/)]), query, true) >= 0;
+        (query ? pool.filter(s => named.has(s) || inContent(s)) : pool.slice())
             // Active styles first, as in the LoRA list.
             .sort((a, b) => (selectedForMode.has(b.name) - selectedForMode.has(a.name)) || (favFirst ? favs.has(b.name) - favs.has(a.name) : 0) || order(a, b))
             .forEach(style => {
@@ -537,7 +533,7 @@ window.StyleManager = {
             container.appendChild(row);
         });
         // As the presets window's.
-        if (!container.children.length) container.innerHTML = `<div class="empty-note" style="padding:15px;">${this.favOnly && !query && !pool.length ? 'No favorite styles yet. Tap a star to add one.' : this.coupleOnly && !pool.length ? 'No Forge Couple styles yet' : this.styles.length ? 'No styles match your search' : 'No styles saved yet'}</div>`;
+        if (!container.children.length) container.innerHTML = `<div class="empty-note" style="padding:15px;">${this.favOnly && !query && !pool.length ? 'No favorite styles yet. Tap a star to add one.' : this.coupleOnly && !pool.length ? 'No Forge Couple styles yet.' : this.styles.length ? 'No styles match your search.' : 'No styles saved yet.'}</div>`;
         if (window.lucide) lucide.createIcons();
         this.fitPreviews(container);
         this.fitListHeight();
@@ -684,7 +680,7 @@ window.StyleManager = {
         const box = document.getElementById('styleFcRegions');
         box.innerHTML = f.regions.map((r, i) => `<div><div class="fc-reg-head"><span class="fc-dot" style="background:${FC.colour(i)}"></span><label for="styleFcR${i}">${esc(nm[i])}</label>`
             + (i >= 2 ? `<button type="button" class="wc-x" style="margin-left:auto;" aria-label="Remove ${esc(nm[i])}" data-i="${i}">×</button>` : '')
-            + `</div><textarea id="styleFcR${i}" rows="${localStorage.getItem('bojroTallPrompt') === 'true' ? 4 : 2}" data-i="${i}"></textarea></div>`).join('');
+            + `</div><textarea id="styleFcR${i}" rows="${window.regionBoxRows ? regionBoxRows() : (localStorage.getItem('bojroTallPrompt') === 'true' ? 4 : 2)}" data-i="${i}"></textarea></div>`).join('');
         box.querySelectorAll('textarea').forEach(t => { t.value = f.regions[+t.dataset.i].t || ''; t.oninput = () => { f.regions[+t.dataset.i].t = t.value; }; });
         box.querySelectorAll('.wc-x').forEach(b => { b.onclick = () => { f.regions.splice(+b.dataset.i, 1); this.paintFcEditor(); }; });
         document.getElementById('styleFcAdd').classList.toggle('hidden', f.regions.length >= FC.MAX);
@@ -981,11 +977,15 @@ window.StyleManager = {
 
         if (this.editingOldName) {
             const idx = this.styles.findIndex(s => s.name === this.editingOldName);
-            this.styles[idx] = { name: newName, prompt, negative_prompt: neg, ...(fc ? { fc } : {}) };
+            const was = this.styles[idx], now = { name: newName, prompt, negative_prompt: neg, ...(fc ? { fc } : {}) };
+            this.styles[idx] = now;
+            // RECENTLY EDITED: its name, text or thumbnail changed.
+            const sig = s => JSON.stringify([s && s.name, s && s.prompt, s && s.negative_prompt, (s && s.fc) || null]);
+            if (window.ListSort && (sig(was) !== sig(now) || this.pendingThumb !== undefined)) ListSort.edited('style', newName.toLowerCase(), this.editingOldName.toLowerCase());
             // A renamed style stays selected, with the tags it added, in every mode.
             const oldName = this.editingOldName;
             if (newName !== oldName) {
-                // Its star goes with it (item 76).
+                // Its star goes with it.
                 const favs = this.favs();
                 if (favs.delete(oldName)) { favs.add(newName); this.saveFavs(favs); }
                 Object.keys(this.selectedStylesByMode).forEach(mode => {
@@ -1064,7 +1064,7 @@ window.clearStyleSearch = function() {
 }
 
 document.addEventListener('DOMContentLoaded', () => window.StyleManager.init());
-// The style editor's missing-wildcard line (item 65): on typing, on opening, and when the boxes are filled by code.
+// The style editor's missing-wildcard line: on typing, on opening, and when the boxes are filled by code.
 document.addEventListener('DOMContentLoaded', () => {
     const modal = document.getElementById('styleEditorModal');
     if (!modal) return;

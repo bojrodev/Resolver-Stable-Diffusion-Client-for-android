@@ -28,6 +28,7 @@ window.AdvControl = (function () {
     // Shows the mode in the Config tab and in the window.
     function apply(adv) {
         document.body.classList.toggle('adv-control', adv);
+        if (window.ForgeSys && ForgeSys.paintCfg) ForgeSys.paintCfg();
         const name = adv ? 'Advanced Control' : 'Simple';
         const bar = $('cfgModeName');
         if (bar) { bar.textContent = name; bar.classList.toggle('adv', adv); }

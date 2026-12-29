@@ -6,7 +6,7 @@
 function loadConnectionConfig() {
     const saved = localStorage.getItem('bojroConnectionConfig');
     if (saved) {
-        connectionConfig = { ...connectionConfig, ...JSON.parse(saved) };
+        try { const v = JSON.parse(saved); if (v && typeof v === 'object') connectionConfig = { ...connectionConfig, ...v }; } catch (e) {}
     }
     
     // 1. Load Local Inputs
@@ -70,11 +70,6 @@ function loadConnectionConfig() {
 
     // Show model hints (on by default; stored as the hidden state).
     const hideModelHints = localStorage.getItem('bojroHideModelHints') === 'true';
-    const hideModules = localStorage.getItem('bojroHideModules') === 'true';
-    const showModulesSwitch = document.getElementById('cfgShowModulesSwitch');
-    if (showModulesSwitch) showModulesSwitch.checked = !hideModules;
-    document.body.classList.toggle('no-modules', hideModules);
-
     const showModelHintsSwitch = document.getElementById('cfgShowModelHintsSwitch');
     if (showModelHintsSwitch) showModelHintsSwitch.checked = !hideModelHints;
     // Show UI hints (the model lines among them); the old Show model hints setting now names the GENERATE buttons only.
@@ -97,9 +92,18 @@ function loadConnectionConfig() {
     // Abort Job If App Closes or Disconnects (off by default, jobabort.js).
     const abortOnCloseSwitch = document.getElementById('cfgAbortJobOnCloseSwitch');
     if (abortOnCloseSwitch) abortOnCloseSwitch.checked = localStorage.getItem('bojroAbortJobOnClose') === 'true';
-
+    // Allow only one Artstyle LoRA (off by default, loragroups.js clearOthers()).
     const oneArtstyleSwitch = document.getElementById('cfgOneArtstyleSwitch');
     if (oneArtstyleSwitch) oneArtstyleSwitch.checked = localStorage.getItem('bojroOneArtstyle') === 'true';
+    // Keep seeds and rerolls on restart (off by default, moresettings.js).
+    // Check tags (off by default, tagcheck.js).
+    const tagCheckSwitch = document.getElementById('cfgTagCheckSwitch');
+    if (tagCheckSwitch) tagCheckSwitch.checked = localStorage.getItem('bojroTagCheck') === 'true';
+    if (window.TagCheck) TagCheck.paint();
+    window.ViewerCompare?.paint();
+    window.Experiments?.paint();
+    const keepGenSwitch = document.getElementById('cfgKeepGenSwitch');
+    if (keepGenSwitch) keepGenSwitch.checked = localStorage.getItem('bojroKeepGen') === 'true';
 
     const promptHistorySwitch = document.getElementById('cfgPromptHistorySwitch');
     if (promptHistorySwitch) promptHistorySwitch.checked = localStorage.getItem('bojroPromptHistory') !== 'false';
@@ -116,6 +120,14 @@ function loadConnectionConfig() {
     const showGenSpinnerSwitch = document.getElementById('cfgShowGenSpinnerSwitch');
     if (showGenSpinnerSwitch) showGenSpinnerSwitch.checked = !hideGenSpinner;
     applyGenSpinnerHidden(hideGenSpinner);
+    // Show mode selector (on by default; stored as the hidden state).
+    const showModeBarSwitch = document.getElementById('cfgShowModeBarSwitch');
+    if (showModeBarSwitch) showModeBarSwitch.checked = localStorage.getItem('bojroHideModeBar') !== 'true';
+    applyModeBar();
+    // Show modules override (on by default; stored as the hidden state).
+    const showModulesSwitch = document.getElementById('cfgShowModulesSwitch');
+    if (showModulesSwitch) showModulesSwitch.checked = localStorage.getItem('bojroHideModules') !== 'true';
+    document.body.classList.toggle('no-modules', localStorage.getItem('bojroHideModules') === 'true');
 
     // Show & Download Batch Grids: off/absent (the default) means no grids.
     const showBatchGridsSwitch = document.getElementById('cfgShowBatchGridsSwitch');
@@ -150,19 +162,38 @@ function loadConnectionConfig() {
     const progressBridgeSwitch = document.getElementById('cfgProgressBridgeSwitch');
     if (progressBridgeSwitch) progressBridgeSwitch.checked = localStorage.getItem('bojroProgressBridgeEnabled') === 'true';
 
-    // Restore ADetailer options before painting extension availability.
+    // Show ADetailer/ControlNet default to OFF, split into SDXL/Anima and Other toggles. A one-time migration carries an old single "on" toggle into both, while neither has been touched.
+    try {
+        if (localStorage.getItem('bojroShowAdetailer') === 'true' &&
+            localStorage.getItem('bojroShowAdetailerSdxlAnima') === null &&
+            localStorage.getItem('bojroShowAdetailerOther') === null) {
+            localStorage.setItem('bojroShowAdetailerSdxlAnima', 'true');
+            localStorage.setItem('bojroShowAdetailerOther', 'true');
+        }
+        if (localStorage.getItem('bojroShowControlnet') === 'true' &&
+            localStorage.getItem('bojroShowControlnetSdxlAnima') === null &&
+            localStorage.getItem('bojroShowControlnetOther') === null) {
+            localStorage.setItem('bojroShowControlnetSdxlAnima', 'true');
+            localStorage.setItem('bojroShowControlnetOther', 'true');
+        }
+    } catch (e) {
+        console.error("Show ADetailer/ControlNet split migration failed:", e);
+    }
+    // Show ADetailer / ControlNet / Forge Couple per model (showfor.js); the tabs' sections shown or hidden below.
+
+
     const showExtraAdetailerPasses = localStorage.getItem('bojroShowExtraAdetailerPasses') === 'true';
     const showExtraAdetailerPassesSwitch = document.getElementById('cfgShowExtraAdetailerPassesSwitch');
     if (showExtraAdetailerPassesSwitch) showExtraAdetailerPassesSwitch.checked = showExtraAdetailerPasses;
     document.querySelectorAll('.ad-pass-row-extra').forEach(el => el.classList.toggle('hidden', !showExtraAdetailerPasses));
 
-    // This extension setting is independent of ordinary ControlNet availability.
+    // Restored here too: its row visibility depends on the same two switches, and it runs before updateExtraAdetailerPassesToggleState().
     const adetailerControlNetEnabled = localStorage.getItem('bojroAdetailerControlNet') === 'true';
     const adetailerControlNetSwitch = document.getElementById('cfgAdetailerControlNetSwitch');
     if (adetailerControlNetSwitch) adetailerControlNetSwitch.checked = adetailerControlNetEnabled;
     document.querySelectorAll('.adetailer-cn-section').forEach(el => el.classList.toggle('feature-hidden', !adetailerControlNetEnabled));
 
-    ShowFor.paintAll();
+    if (window.ShowFor) ShowFor.paintAll();
 
     // Recent Uploads: one switch for both RECENT histories (analyzerhistory.js); on if either key is.
     const uploadsOn = localStorage.getItem('bojroAnalyzerHistory') !== 'false' || localStorage.getItem('bojroEditHistory') !== 'false';
@@ -175,6 +206,8 @@ function loadConnectionConfig() {
     // Analyzer Sticky Bar: on unless switched off (analyzer.js).
     const analyzerStickyBarSwitch = document.getElementById('cfgAnalyzerStickyBarSwitch');
     if (analyzerStickyBarSwitch) analyzerStickyBarSwitch.checked = localStorage.getItem('bojroAnalyzerStickyBar') !== 'false';
+
+    if (typeof updateFsControlNetButtons === 'function') updateFsControlNetButtons();
 
     // Checkpoint Manager count beside MANAGE.
     if (typeof updateCheckpointManagerCount === 'function') updateCheckpointManagerCount();
@@ -285,6 +318,7 @@ function constructLocalUrl(port) {
 function updateConnectionStatus(service, status, message = '') {
     if(!connectionState) return;
     connectionState[service] = status;
+    if (service === 'llm' && status !== 'connected') window.PromptMasterSeen?.clear();
     
     // Update UI elements based on service
     if (service === 'webui') {
@@ -322,16 +356,18 @@ function updateConnectionStatus(service, status, message = '') {
     if (service === 'llm') {
         const linked = status === 'connected';
         const text = linked ? 'CONNECTED' : status === 'connecting' ? 'LINKING...' : 'LINK';
-        for (const id of ['llmLinkBtn', 'descLinkBtn']) {
-            const btn = document.getElementById(id);
-            if (!btn) continue;
+        // Every LINK button for the LLM (Magic Prompt, Describe and the wildcard model box).
+        for (const btn of document.querySelectorAll('button[onclick="connectToLlmService()"]')) {
             btn.classList.remove('connecting', 'connected', 'disconnected');
             btn.classList.add(status);
             btn.innerHTML = `<i data-lucide="${linked ? 'zap' : 'zap-off'}" width="16" height="16"></i>${text}`;
         }
-        document.querySelectorAll('#llmModal .mp-local-status').forEach(el => {
-            el.textContent = status === 'connecting' ? 'Checking local LLM server...' : message;
-        });
+        // "Checking..." only once the check has taken a moment: a quick one (opening Magic Prompt) showed the line and
+        // took it away again, moving the window. The result's message (an error) shows at once.
+        clearTimeout(window.__llmCheckingT);
+        const setLine = t => document.querySelectorAll('#llmModal .mp-local-status').forEach(el => { el.textContent = t; });
+        if (status === 'connecting') window.__llmCheckingT = setTimeout(() => setLine('Checking local LLM server...'), 700);
+        else setLine(message || '');
         if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 }
@@ -397,6 +433,7 @@ window.saveConfiguration = function(showToast = false) {
     HOST = buildWebUIUrl();
     if (previousHost !== HOST && window.ForgeAuth) {
         isEngineConnected = false;
+        if (window.paintGenOffline) paintGenOffline();
         const engine = document.getElementById('initEngineBtn');
         paintConnector(engine,'idle');
         ForgeAuth.update(null);
@@ -419,21 +456,24 @@ window.saveConfiguration = function(showToast = false) {
 const RESET_KEYS = [
     // Interface
     'bojroTheme', 'bojroResultStripLimit', 'bojroAnalyzerHistory', 'bojroEditHistory',
-    'bojroFloatingBrushSize', 'bojroHideModules', 'bojroHideModelHints', 'bojroHideUiHints', 'bojroHideMagicPrompt', 'bojroHideGenSpinner', 'bojroGalleryBadgesOff', 'bojroGalleryBadgeOff', 'bojroHideDevPower',
-    'bojro_model_visibility', 'bojroTallPrompt', 'bojroTallNeg', 'bojroAutoGrowPrompt', 'bojroGalleryPerPage', 'bojroGalDates', 'bojroGalDatesBy', 'bojroWildcardsOn',
+    'bojroFloatingBrushSize', 'bojroHideModelHints', 'bojroHideUiHints', 'bojroHideMagicPrompt', 'bojroHideGenSpinner', 'bojroHideModeBar', 'bojroHideModules', 'bojroGalleryBadgesOff', 'bojroGalleryBadgeOff', 'bojroHideDevPower',
+    'bojro_model_visibility', 'bojroTallPrompt', 'bojroTallNeg', 'bojroOneRow', 'bojroOneRowPrev', 'bojroAutoGrowPrompt', 'bojroGalleryPerPage', 'bojroGalDates', 'bojroGalDatesBy', 'bojroWildcardsOn',
     'bojroPromptColors', 'bojroGalleryCols', 'bojroGalleryWide', 'bojroAdChipNames',
+    'bojroFormatBar', 'bojroFormatBarTriggers', 'bojroFormatStep', 'bojroFormatBarAd', 'bojroFormatBarEditors', 'bojroFormatBarWc',
+    'bojroTagCheck', 'bojroTagCheckTrig', 'bojroTagCheckUnk', 'bojroTagCheckAlt', 'bojroTagCheckRatio', 'bojroTagCheckWarn', 'bojroTagCheckAuto',
     // Generation
     'bojroAutoDeleteWarning', 'bojroAutoSave', 'bojroGenerationPollingRate', 'bojroBackgroundPollingRate',
     'bojroKeepSourceSeed', 'bojroProgressBridgeEnabled', 'bojroShowBatchGrids', 'bojroLimitBatchGrid',
-    'bojroLivePreviewMobileDataAllowed', 'bojroLpMethod', 'bojroLpMethodMobile', 'bojroLpEveryN', 'bojroLpBorder',
-    'bojroVramProfile', 'bojroConfirmClearVram', 'bojroDockStyle', 'bojroOneArtstyle', 'bojroShowCivitai', 'bojroCivPanel', 'bojroCivDelPerm', 'bojroCivSaveAs', 'bojroDelOriginals',
+    'bojroLivePreviewMobileDataAllowed', 'bojroLpMethod', 'bojroLpMethodMobile', 'bojroLpEveryN', 'bojroLpAbort', 'bojroLpFormat', 'bojroLpBorder',
+    'bojroVramProfile', 'bojroConfirmClearVram', 'bojroDockStyle', 'bojroOneArtstyle', 'bojroKeepGen', 'bojroViewerCompare', 'bojroKeepBefore', 'bojroShowCompare', 'bojroShowCivitai', 'bojroCivPanel', 'bojroCivDelPerm', 'bojroCivSaveAs', 'bojroDelOriginals',
     // Models
     'bojroShowAdetailer', 'bojroShowAdetailerOther', 'bojroShowAdetailerSdxlAnima', 'bojroAdetailerControlNet',
     'bojroShowControlnet', 'bojroShowControlnetOther', 'bojroShowControlnetSdxlAnima', 'bojroShowExtraAdetailerPasses',
     'bojroShowLowBitsRows', 'bojroShowFluxCache', 'bojroForgeCouple', 'bojroNeverOomVisible', 'bojro_upscaler2_visibility',
+    ...(window.ShowFor ? ShowFor.KEYS() : []),
     // Experimental
     'bojroUpscaleExpEnabled', 'bojroPromptFormat', 'bojroPromptFormatOnBlur', 'bojroSaacEnabled',
-    'bojroAbortJobOnClose', 'bojroDataUsageTracker', 'bojroDataUsagePill', 'bojroDebugLogEnabled',
+    'bojroAbortJobOnClose', 'bojroDataUsageTracker', 'bojroDataUsagePill', 'bojroDebugLogEnabled', 'bojroDebugLogLive',
     'bojroHideFromAccessibility', 'bojroLiveUpdate', 'bojroNotificationIcon',
     // View, and prompts shown once (battery optimisation, update notices, a skipped update)
     'bojroLoraViewMode', 'bojroStyleSearchPrompts', 'bojroAnalyzerStickyBar', 'bojroBatteryOpt', 'bojroUpdateNoticesOff', 'bojro_skip_version',
@@ -467,27 +507,32 @@ window.resetAppConfig = async function() {
 };
 
 // Double Prompt Box Height / Double Negative Box Height (Config > Prompts): each tab's prompt and negative boxes are
-// 3 rows tall, or 6 with the option on.
+// 3 rows tall, or 6 with the option on. Single-row prompt boxes (with Auto-expand on): 1 row, growing with their text.
 const PROMPT_BOX_MODES = ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp'];
 // The Style and LoRA editors' and ADetailer's boxes follow the same options (trigger words count as prompt).
 const EDITOR_PROMPT_BOXES = ['styleEditPrompt', 'cfgTrigger', 'lvTrigger', 'img2imgPresetEdPrompt'];
 const EDITOR_NEG_BOXES = ['styleEditNeg', 'cfgLoraAdditionalNegative', 'lvNegative', 'img2imgPresetEdNeg'];
 function applyPromptBoxHeights() {
     const tall = key => localStorage.getItem(key) === 'true';
-    const setRows = (id, key) => { const el = document.getElementById(id); if (el) el.rows = tall(key) ? 6 : 3; };
+    const grow = localStorage.getItem('bojroAutoGrowPrompt') === 'true';
+    const one = grow && localStorage.getItem('bojroOneRow') === 'true';
+    const setRows = (id, key) => { const el = document.getElementById(id); if (el) el.rows = one ? 1 : tall(key) ? 6 : 3; };
     PROMPT_BOX_MODES.forEach(m => {
         setRows(`${m}_prompt`, 'bojroTallPrompt');
         setRows(`${m}_neg`, 'bojroTallNeg');
     });
     EDITOR_PROMPT_BOXES.forEach(id => setRows(id, 'bojroTallPrompt'));
     EDITOR_NEG_BOXES.forEach(id => setRows(id, 'bojroTallNeg'));
-    document.querySelectorAll('textarea.fc-text, #styleFcBg, textarea[id^="styleFcR"]').forEach(el => { el.rows = tall('bojroTallPrompt') ? 4 : 2; });
+    document.querySelectorAll('textarea.fc-text, #styleFcBg, textarea[id^="styleFcR"]').forEach(el => { el.rows = one ? 1 : tall('bojroTallPrompt') ? 4 : 2; });
     document.querySelectorAll('textarea[id*="_adetailer_"][id$="_prompt"]').forEach(el => setRows(el.id, 'bojroTallPrompt'));
     document.querySelectorAll('textarea[id*="_adetailer_"][id$="_neg"]').forEach(el => setRows(el.id, 'bojroTallNeg'));
     if (typeof refitPromptBoxes === 'function' && typeof autoGrowOn !== 'undefined') refitPromptBoxes();
     const ps = document.getElementById('cfgTallPromptSwitch'), ns = document.getElementById('cfgTallNegSwitch');
     if (ps) ps.checked = tall('bojroTallPrompt');
     if (ns) ns.checked = tall('bojroTallNeg');
+    const or = document.getElementById('cfgOneRowRow'), os = document.getElementById('cfgOneRowSwitch');
+    if (or) or.classList.toggle('hidden', !grow);
+    if (os) os.checked = localStorage.getItem('bojroOneRow') === 'true';
 }
 // Auto-Expand Prompt Boxes: prompt boxes grow to fit their text, never below their rows, and shrink back.
 // Fitted on typing, on .value changes and when a box is shown or changes width.
@@ -505,13 +550,20 @@ const autoGrowObserver = typeof ResizeObserver === 'function' ? new ResizeObserv
     // layout and before the box is drawn, so a box just shown never appears at its empty size first.
     entries.forEach(e => {
         const w = Math.round(e.contentRect.width), was = autoGrowWidths.get(e.target);
-        // Shown again (its window opened): a held box starts held again.
-        if (!(was > 0) && w > 0) delete e.target.dataset.capOpen;
         if (was !== w) { autoGrowWidths.set(e.target, w); fitPromptBox(e.target); }
     });
 }) : null;
-// Editor boxes held at twice the main box's height (item 80): the pill opens the whole text.
+// Editor boxes held at twice the main box's height: the pill opens the whole text.
 const CAPPED_BOXES = ['cfgTrigger', 'cfgLoraAdditionalNegative', 'lvTrigger', 'lvNegative', 'styleEditPrompt', 'styleEditNeg', 'img2imgPresetEdPrompt', 'img2imgPresetEdNeg'];
+// SHOW ALL / SHOW LESS is remembered per group (all its boxes, across restarts): LoRA settings, styles, img2img presets.
+const CAP_GROUP = { cfgTrigger: 'lora', cfgLoraAdditionalNegative: 'lora', lvTrigger: 'lora', lvNegative: 'lora', styleEditPrompt: 'style', styleEditNeg: 'style', img2imgPresetEdPrompt: 'preset', img2imgPresetEdNeg: 'preset' };
+const capKey = el => `bojroCapOpen_${CAP_GROUP[el.id] || el.id}`;
+const capIsOpen = el => localStorage.getItem(capKey(el)) === 'true';
+function capToggle(el) {
+    const open = !capIsOpen(el), g = CAP_GROUP[el.id];
+    try { localStorage.setItem(capKey(el), open ? 'true' : 'false'); } catch (e) { }
+    CAPPED_BOXES.forEach(id => { const b = document.getElementById(id); if (b && (id === el.id || (g && CAP_GROUP[id] === g))) fitPromptBox(b); });
+}
 function capPill(el) {
     let wrap = el.parentElement;
     if (!wrap.classList.contains('cap-wrap')) {
@@ -526,7 +578,7 @@ function capPill(el) {
         pill.type = 'button';
         pill.className = 'cap-btn hidden';
         pill.addEventListener('mousedown', e => e.preventDefault());
-        pill.addEventListener('click', () => { if (el.dataset.capOpen) delete el.dataset.capOpen; else el.dataset.capOpen = '1'; fitPromptBox(el); });
+        pill.addEventListener('click', () => capToggle(el));
         wrap.appendChild(pill);
     }
     return pill;
@@ -538,19 +590,38 @@ function paintCap(el, state) {
     wrap.classList.toggle('capped', state === 'capped');
     pill.classList.toggle('hidden', !state);
     el.classList.toggle('cap-held', state === 'capped');
+    // Opened: room under the last line for SHOW LESS.
+    el.classList.toggle('cap-open', state === 'open');
     if (!state) return;
     const n = el.value.split(/[,\n]/).filter(t => t.trim()).length;
     pill.innerHTML = state === 'capped'
         ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>SHOW ALL · ${n} TAG${n === 1 ? '' : 'S'}`
         : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>SHOW LESS';
 }
-function fitPromptBox(el) {
+function fitPromptBox(el, shrink = true) {
     const fc = el.classList.contains('fc-bg');
     if (!autoGrowOn) paintCap(el, null);
     if (!autoGrowOn && el.style.height) el.style.height = '';
     if (!el.offsetWidth || (!autoGrowOn && !fc)) return; // hidden: fitted when shown
     const grow = () => {
         if (!autoGrowOn) return;
+        // Text only added (a key): grown if it needs to be, never dropped back first.
+        if (!shrink && el.style.height && !CAPPED_BOXES.includes(el.id)) {
+            if (el.scrollHeight > el.clientHeight + 1) {
+                const cs0 = getComputedStyle(el);
+                const extra0 = cs0.boxSizing === 'border-box' ? parseFloat(cs0.borderTopWidth) + parseFloat(cs0.borderBottomWidth) : -(parseFloat(cs0.paddingTop) + parseFloat(cs0.paddingBottom));
+                el.style.height = `${Math.ceil(el.scrollHeight + extra0)}px`;
+            }
+            return;
+        }
+        // Dropped back to measure: the windows scrolling it keep where they were (they'd be cut back while it's short).
+        const keep = [];
+        for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (p.scrollTop) keep.push([p, p.scrollTop]);
+        // (Not the page itself: its scroll anchoring keeps what's on screen in place as boxes above it refit.)
+        const restore = () => { keep.forEach(([p, t]) => { if (p.scrollTop !== t) p.scrollTop = t; }); };
+        try { grow0(); } finally { restore(); }
+    };
+    const grow0 = () => {
         el.style.height = ''; // back to its rows, so it can shrink
         const cs = getComputedStyle(el);
         const extra = cs.boxSizing === 'border-box'
@@ -559,11 +630,13 @@ function fitPromptBox(el) {
         let need = Math.ceil(el.scrollHeight + extra);
         if (CAPPED_BOXES.includes(el.id)) {
             // Measured without the room the pill takes at the bottom.
-            const held = el.classList.contains('cap-held');
-            if (held) { el.classList.remove('cap-held'); need = Math.ceil(el.scrollHeight + extra); }
-            const cap = el.offsetHeight * 2;
+            const held = el.classList.contains('cap-held') || el.classList.contains('cap-open');
+            if (held) { el.classList.remove('cap-held', 'cap-open'); need = Math.ceil(el.scrollHeight + extra); }
+            // Twice the box at its usual rows (3; a box set to fewer, Single-row, is measured as 3).
+            const rows = Math.max(1, el.rows || 3), lines = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+            const cap = Math.round((el.offsetHeight + (rows < 3 ? (lines / rows) * (3 - rows) : 0)) * 2);
             if (need <= cap) paintCap(el, null);
-            else if (el.dataset.capOpen) paintCap(el, 'open');
+            else if (capIsOpen(el)) { paintCap(el, 'open'); need = Math.ceil(el.scrollHeight + extra); }
             else { paintCap(el, 'capped'); el.style.height = `${cap}px`; return; }
         }
         if (need > el.offsetHeight) el.style.height = `${need}px`;
@@ -580,7 +653,7 @@ function queueAutoGrow(el) {
     if (!autoGrowFrame) autoGrowFrame = requestAnimationFrame(() => {
         autoGrowFrame = 0;
         const els = [...autoGrowQueue]; autoGrowQueue.clear();
-        els.forEach(fitPromptBox);
+        els.forEach(el => { el.dataset.fitLen = String(el.value.length); fitPromptBox(el, true); });
     });
 }
 function placeBoxChips(ta) {
@@ -610,7 +683,10 @@ function refitPromptBoxes() {
 function autoGrowNow(el) {
     if (autoGrowObserver && !autoGrowWidths.has(el)) { autoGrowWidths.set(el, -1); autoGrowObserver.observe(el); }
     autoGrowQueue.delete(el);
-    fitPromptBox(el);
+    // Shorter than last time: dropped back to measure; longer: only grown.
+    const len = el.value.length, was = Number(el.dataset.fitLen);
+    el.dataset.fitLen = String(len);
+    fitPromptBox(el, !(len >= was));
 }
 document.addEventListener('input', e => {
     if (e.target.matches && e.target.matches(AUTOGROW_SELECTOR) && (autoGrowOn || e.target.classList.contains('fc-bg'))) autoGrowNow(e.target);
@@ -635,12 +711,41 @@ function applyAutoGrowPromptBoxes() {
 }
 window.toggleAutoGrowPromptBoxes = function(on) {
     localStorage.setItem('bojroAutoGrowPrompt', on ? 'true' : 'false');
+    applyPromptBoxHeights();
     applyAutoGrowPromptBoxes();
 };
 window.togglePromptBoxHeight = function(field, on) {
-    localStorage.setItem(field === 'neg' ? 'bojroTallNeg' : 'bojroTallPrompt', on ? 'true' : 'false');
+    const key = field === 'neg' ? 'bojroTallNeg' : 'bojroTallPrompt';
+    // A double height on ends Single-row; the other double goes back to how it was before Single-row.
+    if (on && localStorage.getItem('bojroOneRow') === 'true') {
+        let prev = {};
+        try { prev = JSON.parse(localStorage.getItem('bojroOneRowPrev') || '{}') || {}; } catch (e) {}
+        const other = field === 'neg' ? 'bojroTallPrompt' : 'bojroTallNeg';
+        localStorage.setItem(other, prev[other] ? 'true' : 'false');
+        localStorage.setItem('bojroOneRow', 'false');
+        localStorage.removeItem('bojroOneRowPrev');
+    }
+    localStorage.setItem(key, on ? 'true' : 'false');
     applyPromptBoxHeights();
 };
+// Single-row prompt boxes: on, both double heights off (remembered); off, they come back.
+window.toggleOneRowBoxes = function(on) {
+    if (on) {
+        const t = k => localStorage.getItem(k) === 'true';
+        localStorage.setItem('bojroOneRowPrev', JSON.stringify({ bojroTallPrompt: t('bojroTallPrompt'), bojroTallNeg: t('bojroTallNeg') }));
+        localStorage.setItem('bojroTallPrompt', 'false');
+        localStorage.setItem('bojroTallNeg', 'false');
+    } else {
+        let prev = {};
+        try { prev = JSON.parse(localStorage.getItem('bojroOneRowPrev') || '{}') || {}; } catch (e) {}
+        ['bojroTallPrompt', 'bojroTallNeg'].forEach(k => localStorage.setItem(k, prev[k] ? 'true' : 'false'));
+        localStorage.removeItem('bojroOneRowPrev');
+    }
+    localStorage.setItem('bojroOneRow', on ? 'true' : 'false');
+    applyPromptBoxHeights();
+};
+// Rows for a region box (Forge Couple, the Style editor's regions).
+window.regionBoxRows = () => (localStorage.getItem('bojroAutoGrowPrompt') === 'true' && localStorage.getItem('bojroOneRow') === 'true' ? 1 : localStorage.getItem('bojroTallPrompt') === 'true' ? 4 : 2);
 applyPromptBoxHeights();
 applyAutoGrowPromptBoxes();
 
@@ -657,7 +762,7 @@ window.toggleLivePreviewBorder = function(on) {
 };
 applyLivePreviewBorder();
 
-// Preview Method / Update Every N Steps (Config > Live Preview). Sent with each job while Live Preview is on, as
+// Preview Format / Method / Update Every N Steps (Config > Live Preview). Sent with each job while Live Preview is on, as
 // per-job overrides that Forge Neo puts back afterwards, so its own settings are left alone. Empty = Forge's setting.
 window.saveLivePreviewOverride = function(sel) {
     localStorage.setItem(sel.dataset.key, sel.value);
@@ -671,12 +776,51 @@ function livePreviewOverrides() {
     const onMobile = window.currentNetworkType && window.currentNetworkType !== 'wifi';
     if (onMobile && mobile) method = mobile;
     if (['RGB', 'Approx NN', 'TAESD'].includes(method)) out.show_progress_type = method;
-    if (everyN >= 1 && everyN <= 5) out.show_progress_every_n_steps = everyN;
+    const every = localStorage.getItem('bojroLpEveryN') || '';
+    const pct = { p10: 0.1, p25: 0.25, p50: 0.5, end: 1 }[every];
+    const hasPct = localStorage.getItem('bojroForgeLpPct') === '1';
+    if (everyN >= 1 && everyN <= 5) {
+        out.show_progress_every_n_steps = everyN;
+        if (hasPct) out.use_live_previews_percent = false;
+    } else if (pct && hasPct) {
+        out.use_live_previews_percent = true;
+        out.show_progress_every_n_percent = pct;
+    }
+    // Forge encodes each preview frame in this (its preview endpoint; Forge's progress fallback uses the image format).
+    const fmt = localStorage.getItem('bojroLpFormat');
+    if (['jpeg', 'png', 'webp'].includes(fmt)) out.live_previews_image_format = fmt;
     return out;
 }
+// Aborted image (Forge's live_preview_fast_interrupt): sent with every job, Live Preview on or off.
+function abortImageOverride() {
+    const v = localStorage.getItem('bojroLpAbort');
+    if (localStorage.getItem('bojroForgeFastInt') !== '1' || (v !== 'full' && v !== 'fast')) return {};
+    return { live_preview_fast_interrupt: v === 'fast' };
+}
+// Which of these Forge has, from its options list. Percentages are hidden on a Forge without them.
+window.noteForgeLpOptions = function(o) {
+    if (!o || typeof o !== 'object') return;
+    try {
+        localStorage.setItem('bojroForgeLpPct', 'use_live_previews_percent' in o ? '1' : '0');
+        localStorage.setItem('bojroForgeFastInt', 'live_preview_fast_interrupt' in o ? '1' : '0');
+    } catch (e) {}
+    syncLpPercentOptions();
+};
+function syncLpPercentOptions() {
+    const sel = document.getElementById('cfgLpEveryN');
+    if (!sel) return;
+    const off = localStorage.getItem('bojroForgeLpPct') === '0';
+    [...sel.options].forEach(o => { if (/^(p\d+|end)$/.test(o.value)) o.hidden = off; });
+    // A saved percentage shows as Forge's Setting there (that's what's used) and comes back on a Forge that has them.
+    const saved = localStorage.getItem(sel.dataset.key) || '';
+    const opt = [...sel.options].find(o => o.value === saved);
+    sel.value = opt && !opt.hidden ? saved : '';
+    if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText('cfgLpEveryN');
+}
+syncLpPercentOptions();
 ;(function () {
     // VRAM Profile defaults to Standard; the Live Preview ones to Forge's Setting.
-    ['cfgLpMethod', 'cfgLpMethodMobile', 'cfgLpEveryN', 'vramProfile', 'cfgDockStyle'].forEach(id => {
+    ['cfgLpAbort', 'cfgLpFormat', 'cfgLpMethod', 'cfgLpMethodMobile', 'cfgLpEveryN', 'vramProfile', 'cfgDockStyle'].forEach(id => {
         const sel = document.getElementById(id);
         if (!sel) return;
         const saved = localStorage.getItem(sel.dataset.key) || '';
@@ -718,11 +862,45 @@ function cfgSearchUnmark() {
         delete l.dataset.searchText;
     });
 }
+// Config search helpers. A setting's indent: its left padding and margin (sub-settings are 17-51px in).
+const cfgIndent = el => { const cs = getComputedStyle(el); return (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.marginLeft) || 0); };
+const cfgIsHint = el => /(^|\s)(cfg-hint|mp-scene-hint|ui-hint|model-hint)(\s|$)/.test(el.className || '');
+// A wrapper holding several settings rows (not one row with its own label and switch).
+const cfgSearchGroup = el => el.tagName === 'DIV' && !el.classList.contains('row') && el.children.length > 2 &&
+    [...el.children].filter(c => c.tagName === 'DIV' && !cfgIsHint(c)).length > 2;
+// Within a group: the rows that match (and a hint right under one), its headings, then their parents.
+function cfgSearchNarrow(kids, has) {
+    const hits = new Set();
+    kids.forEach((c, i) => {
+        const hit = c.tagName === 'LABEL' || has(c) || (cfgIsHint(c) && kids[i - 1] && has(kids[i - 1]) && !cfgIsHint(kids[i - 1]));
+        c.classList.toggle('cfg-search-miss', !hit);
+        if (hit && c.tagName !== 'LABEL' && !cfgIsHint(c)) hits.add(c);
+    });
+    cfgSearchParents(kids, hits);
+}
+// Each match's parents (rows above it with less indent, hints skipped) shown too. True if one of them is visible.
+function cfgSearchParents(list, hits) {
+    let shown = false;
+    hits.forEach(el => {
+        let lvl = cfgIndent(el);
+        if (lvl <= 8) return;
+        for (let j = list.indexOf(el) - 1; j >= 0 && lvl > 8; j--) {
+            const p = list[j];
+            if (cfgIsHint(p) || p.tagName === 'LABEL' || cfgIndent(p) >= lvl) continue;
+            p.classList.remove('cfg-search-miss');
+            if (!p.classList.contains('hidden')) shown = true;
+            lvl = cfgIndent(p);
+        }
+    });
+    return shown;
+}
 window.filterCfgSearch = function (raw) {
     const q = raw.trim().toLowerCase();
     // Only what the current mode shows: in Simple, the Advanced Control options (.cfg-adv) aren't searched.
     const simple = !document.body.classList.contains('adv-control');
     const off = el => el.classList.contains('hidden') || (simple && el.classList.contains('cfg-adv'));
+    // Without the Mode selector the box stays, and its X shows only while there's something to clear.
+    document.getElementById('cfgSearchWrap')?.classList.toggle('has-text', !!raw);
     const cards = [...document.querySelectorAll('#view-cfg .cfg-card')];
     cfgSearchUnmark();
     document.querySelectorAll('#view-cfg .cfg-search-miss').forEach(e => e.classList.remove('cfg-search-miss'));
@@ -745,13 +923,22 @@ window.filterCfgSearch = function (raw) {
         const whole = has(title);
         const items = [...content.children];
         let any = whole;
-        if (!whole) items.forEach((el, i) => {
-            // A heading (a label on its own, as Visible Tabs) goes with what's under it.
-            const next = el.tagName === 'LABEL' ? items[i + 1] : null;
-            const hit = has(el) || (next && has(next)) || (items[i - 1]?.tagName === 'LABEL' && has(items[i - 1]));
-            el.classList.toggle('cfg-search-miss', !hit);
-            if (hit && !off(el)) any = true;
-        });
+        if (!whole) {
+            const hits = new Set();
+            items.forEach((el, i) => {
+                // A heading (a label on its own, as Visible Tabs) goes with what's under it.
+                const next = el.tagName === 'LABEL' ? items[i + 1] : null;
+                const hit = has(el) || (next && has(next)) || (items[i - 1]?.tagName === 'LABEL' && has(items[i - 1]));
+                el.classList.toggle('cfg-search-miss', !hit);
+                if (hit) hits.add(el);
+                if (hit && !off(el)) any = true;
+            });
+            // A group of settings (Magic Prompt's Scene options): only its matches, not the whole group.
+            hits.forEach(el => { if (cfgSearchGroup(el)) cfgSearchNarrow([...el.children], has); });
+            // Indented settings bring the ones they're under, level by level (a match hidden while its parent is
+            // off still shows that parent, to turn on).
+            if (cfgSearchParents(items, hits)) any = true;
+        }
         card.classList.toggle('cfg-search-miss', !any);
         if (any) {
             content.classList.remove('hidden');
@@ -789,6 +976,7 @@ window.openCfgSearch = function () {
 window.closeCfgSearch = function () {
     window.clearCfgSearch();
     document.getElementById('cfgSearch')?.blur();
+    if (document.body.classList.contains('no-mode-bar') && document.body.classList.contains('adv-control')) return;
     document.getElementById('cfgSearchWrap')?.classList.add('hidden');
     document.getElementById('cfgTopBar')?.classList.remove('hidden');
 };
@@ -832,6 +1020,44 @@ window.backupAppSettings = async function() {
 // Test connection functions
 // Prompt, Describe, wildcards and Scene share the same selector. Only publish a list
 // if it still belongs to the current PC, even when discovery finishes out of order.
+// Match the local inventory only. A GGUF's size is shared by many unrelated models.
+// SHA-256 file IDs from bojrodev/BojroPromptMaster_uncensored_v3-8B on Hugging Face.
+window.PromptMasterSeen = (() => {
+    const files = new Set([
+        '917d40344a319ca6ada44b4bf1df9673ece744502da191e173017efb0cd108c9', // F16
+        '680fdb97200d690681388085a09519f2c1b9ee539777eb7a7e821b167da2d2b3', // Q2_K
+        '64e76e24e349a227307f88697e4cd68e630af7f5537b78280d21f791ae4005bb', // Q3_K_L
+        '22ebd8aeb1b83ceae7c42987a70688ee437e867954d79fc4c7732d20c423c9e3', // Q3_K_M
+        '24e8234678b665e3b5f7504e9482db97cd6e4aac7797c370d96b856da6fca21b', // Q3_K_S
+        'b6f51e07fc4340e5f096ab3162e4b90f88b4a7b56d15e725b28b322f3ac1e290', // Q4_0
+        'e7d384ce27178f8f32d9bf22cf4a7a29ae763a64c95b1d4ddd26dbf06b0db9f7', // Q4_K_M
+        '7adcbd15cf1becefa8cb19802683336c56cbd4a06f8918f206ac8b60f2654471', // Q4_K_S
+        '077576e3dd13bb0d582add8721300c0783903cc307bab3cbe292c87b89c8e25d', // Q5_0
+        'cf948e551e17ea2b8d4ed7d12873888a412158f9c454a85dfe0878d5dac27848', // Q5_K_M
+        'ee5a4874ab1316e733b645b9c25e983abf3580f47c657d14ad3f8d51a6a66bc4', // Q5_K_S
+        '05aacc9d289bbe5ce9111f49551b69b54e7d8a02c7049323ba6143c7694e8456', // Q6_K
+        '2bf5c97952c409117dd9d592775623bb25e234601e8b13daf531c7616985e9b4', // Q8_0
+    ]);
+    const name = /(?:^|[^a-z0-9])bojro[\s._-]*prompt[\s._-]*master(?:[\s._-]*uncensored)?[\s._-]*v3(?:$|[^a-z0-9])/i;
+    function matches(m) {
+        if (!m) return false;
+        if ([m.id, m.name, m.key, m.model, m.display_name, m.filename, m.path]
+            .some(s => typeof s === 'string' && name.test(s))) return true;
+        return [m.sha256, m.digest, m.file_sha256, m.file?.sha256, m.metadata?.sha256]
+            .some(s => typeof s === 'string' && files.has(s.trim().toLowerCase().replace(/^sha256:/, '')));
+    }
+    // Separate from MagicSource's route visibility so API and External stay hidden.
+    function paint(found) {
+        document.querySelector('.prompt-model-link')?.classList.toggle('pm-installed', found);
+    }
+    function scanned(url, models, additional = false) {
+        if (url !== buildLlmUrl()) return;
+        const found = models.some(matches);
+        if (found || !additional) paint(found);
+    }
+    return { scanned, clear: () => paint(false) };
+})();
+
 let llmDiscovery = null;
 const LLM_SETUP_HINT = 'Set a local PC address and LLM port in CFG > Connection first.';
 async function discoverLlmModels(request, key) {
@@ -854,6 +1080,7 @@ async function discoverLlmModels(request, key) {
     if (buildLlmUrl() !== baseUrl || llmDiscovery !== request) return false;
     const select = document.getElementById('llmModelSelect');
     const last = localStorage.getItem('bojroLastLlmModel') || llmSettings.model;
+    window.PromptMasterSeen?.scanned(baseUrl, models);
     select.replaceChildren(...ids.map(id => new Option(id, id)));
     if (ids.includes(last)) select.value = last;
     // An automatic scan may select the first available model without user input.
@@ -932,7 +1159,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
 window.loadModelVisibility = function() {
     const saved = localStorage.getItem('bojro_model_visibility');
-    const config = saved ? JSON.parse(saved) : { xl: true, flux: true, qwen: true, anima: true, krea: true, comfy: false };
+    let config = null;
+    try { config = saved ? JSON.parse(saved) : null; } catch (e) {}
+    if (!config || typeof config !== 'object') config = { xl: true, flux: true, qwen: true, anima: true, krea: true, comfy: false };
     if (config.anima === undefined) config.anima = true; // migrate old configs
     if (config.krea === undefined) config.krea = true;
 
@@ -1087,12 +1316,6 @@ window.toggleUiHints = function() {
     localStorage.setItem('bojroHideUiHints', hide ? 'true' : 'false');
     document.body.classList.toggle('no-ui-hints', hide);
 }
-window.toggleModulesShown = function() {
-    const hide = !document.getElementById('cfgShowModulesSwitch').checked;
-    localStorage.setItem('bojroHideModules', String(hide));
-    document.body.classList.toggle('no-modules', hide);
-};
-
 // Show model button names: QUANTUM / TURBO GENERATE on Flux / Z-Image (the setting was "Show model hints").
 window.toggleModelHintsVisibility = function() {
     const hide = !document.getElementById('cfgShowModelHintsSwitch').checked;
@@ -1138,16 +1361,40 @@ window.toggleFloatingBrushBar = function() {
     localStorage.setItem('bojroFloatingBrushSize', isOn ? 'true' : 'false');
     if (typeof updateFloatingBrushBar === 'function') updateFloatingBrushBar();
 }
+// Show mode selector (Advanced Control only): off keeps the search box at the top of Config in the Mode selector's
+// place (body.no-mode-bar with .adv-control, style.css). Switching it either way starts from a closed search.
+function applyModeBar() {
+    const off = localStorage.getItem('bojroHideModeBar') === 'true';
+    if (off === document.body.classList.contains('no-mode-bar')) return;
+    if (typeof window.closeCfgSearch === 'function') {
+        document.body.classList.remove('no-mode-bar');
+        window.closeCfgSearch();
+    }
+    document.body.classList.toggle('no-mode-bar', off);
+}
+// Show modules override: off hides Modules Override on the tabs other than SDXL (body.no-modules, style.css); what's
+// set there still applies.
+window.toggleModulesShown = function() {
+    const hide = !document.getElementById('cfgShowModulesSwitch').checked;
+    localStorage.setItem('bojroHideModules', hide ? 'true' : 'false');
+    document.body.classList.toggle('no-modules', hide);
+};
+window.toggleModeBar = function() {
+    localStorage.setItem('bojroHideModeBar', document.getElementById('cfgShowModeBarSwitch').checked ? 'false' : 'true');
+    applyModeBar();
+};
 window.toggleGenSpinnerVisibility = function() {
     const hide = !document.getElementById('cfgShowGenSpinnerSwitch').checked;
     localStorage.setItem('bojroHideGenSpinner', hide ? 'true' : 'false');
     applyGenSpinnerHidden(hide);
 }
 
-// Enable these Config rows when ADetailer is available for at least one model family.
+// ADetailer's indented rows (model settings, ControlNet [ADetailer], extra passes) show while ADetailer is shown for a
+// model (Show ADetailer > MANAGE, showfor.js); with none, extra passes are switched off.
 window.updateExtraAdetailerPassesToggleState = function() {
     const sw = document.getElementById('cfgShowExtraAdetailerPassesSwitch');
-    const anyAdetailerVisible = ShowFor.any('adetailer');
+    const anyAdetailerVisible = !!(window.ShowFor && ShowFor.any('adetailer'));
+    document.getElementById('adetailerExtraRow')?.classList.toggle('hidden', !anyAdetailerVisible);
     if (sw) {
         sw.disabled = !anyAdetailerVisible;
         if (!anyAdetailerVisible && sw.checked && !window.ForgeSys?.extOff('adetailer')) {
@@ -1157,9 +1404,10 @@ window.updateExtraAdetailerPassesToggleState = function() {
     }
     const labelsRow = document.getElementById('adetailerLabelsRow');
     if (labelsRow) labelsRow.classList.toggle('hidden', !anyAdetailerVisible);
-    // ControlNet [ADetailer] shows only when ADetailer is visible somewhere, like the Toast Text row above.
+    // ControlNet [ADetailer] shows only when ADetailer and ControlNet are both shown for some model.
     const cnRow = document.getElementById('adetailerControlNetRow');
-    if (cnRow) cnRow.classList.toggle('hidden', !anyAdetailerVisible);
+    if (cnRow) cnRow.classList.toggle('hidden', !(anyAdetailerVisible && window.ShowFor && ShowFor.any('controlnet')));
+    if (window.ForgeSys && ForgeSys.paintSettings) ForgeSys.paintSettings();
 }
 
 // Turning this off resets every pass's ControlNet model to "None" (the model field is the on/off switch) and persists it, so no hidden pass keeps sending a ControlNet override.
@@ -1168,16 +1416,23 @@ window.toggleAdetailerControlNet = function() {
     localStorage.setItem('bojroAdetailerControlNet', isChecked ? 'true' : 'false');
     document.querySelectorAll('.adetailer-cn-section').forEach(el => el.classList.toggle('feature-hidden', !isChecked));
     if (!isChecked) {
-        ['xl', 'img2img', 'inp', 'qwen', 'flux', 'anima', 'krea'].forEach(mode => {
-            for (let n = 1; n <= 8; n++) {
-                const modelEl = document.getElementById(`${mode}_adetailer_${n}_cn_model`);
-                if (modelEl && modelEl.value !== 'None') {
-                    modelEl.value = 'None';
-                    if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(`${mode}_adetailer_${n}_cn_model`);
-                    if (typeof saveAdetailer === 'function') saveAdetailer(mode);
+        const modes = ['xl', 'img2img', 'inp', 'qwen', 'flux', 'anima', 'krea'];
+        const clear = () => {
+            modes.forEach(mode => {
+                let touched = false;
+                for (let n = 1; n <= AD_PASSES; n++) {
+                    localStorage.setItem(`bojro_${mode}_adetailer_${n}_cn_model`, 'None');
+                    const modelEl = document.getElementById(`${mode}_adetailer_${n}_cn_model`);
+                    if (modelEl && modelEl.value !== 'None') {
+                        modelEl.value = 'None';
+                        if (typeof updateModelPickerTriggerText === 'function') updateModelPickerTriggerText(`${mode}_adetailer_${n}_cn_model`);
+                        touched = true;
+                    }
                 }
-            }
-        });
+                if (touched && typeof saveAdetailer === 'function') saveAdetailer(mode);
+            });
+        };
+        if (window.AdLazy && AdLazy.quiet) AdLazy.quiet(clear); else clear();
     }
 }
 
@@ -1196,6 +1451,135 @@ function getCustomAdetailerLabels() {
 function setCustomAdetailerLabels(arr) {
     localStorage.setItem('bojroCustomAdetailerLabels', JSON.stringify(arr));
 }
+
+// A list in a window cut to whole rows: the room the window leaves it (flex column), less any part row at the bottom.
+// Measured on a closed row (8px gaps), so an opened row scrolls inside it.
+function fitListWholeRows(list) {
+    if (!list || !list.getClientRects().length) return;
+    list.style.maxHeight = '';
+    const rows = [...list.querySelectorAll(':scope > .adm-row')];
+    const row = rows.find(r => !r.classList.contains('open')) || rows[0];
+    if (!row || list.scrollHeight <= list.clientHeight + 1) return;
+    const h = row.offsetHeight + 8;
+    list.style.maxHeight = `${Math.max(1, Math.floor((list.clientHeight + 8) / h)) * h - 8}px`;
+}
+window.addEventListener('resize', () => ['adetailerLabelsList', 'acwList'].forEach(id => fitListWholeRows(document.getElementById(id))));
+
+// ---- Class Words (ADetailer Ultimate's class names in toasts) ----
+const AD_CLASS_WORDS_KEY = 'bojroAdClassWords', AD_CLASS_SORT_KEY = 'bojroAdClassWordsSort';
+const AD_PAIRS = ['binoculars', 'earphones', 'eyeglasses', 'goggles', 'glasses', 'headphones', 'jeans', 'leggings', 'pants', 'pliers', 'scissors', 'shorts', 'sunglasses', 'tights', 'tongs', 'trousers', 'tweezers'];
+const AD_IRREGULAR = [['child', 'children'], ['deer', 'deer'], ['fish', 'fish'], ['foot', 'feet'], ['goose', 'geese'], ['knife', 'knives'], ['leaf', 'leaves'], ['man', 'men'], ['mouse', 'mice'], ['person', 'people'], ['sheep', 'sheep'], ['shelf', 'shelves'], ['tooth', 'teeth'], ['wolf', 'wolves'], ['woman', 'women']];
+function adClassWordsDefault() {
+    return AD_PAIRS.map(c => ({ c, s: `pair of ${c}`, p: `pairs of ${c}`, t: 0 })).concat(AD_IRREGULAR.map(([c, p]) => ({ c, s: c, p, t: 0 })));
+}
+// The list as kept (the built-in words until the first change; a deleted one stays deleted).
+function adClassWords() {
+    try { const a = JSON.parse(localStorage.getItem(AD_CLASS_WORDS_KEY)); if (Array.isArray(a)) return a.filter(e => e && e.c); } catch (e) { }
+    return adClassWordsDefault();
+}
+function setAdClassWords(a) { try { localStorage.setItem(AD_CLASS_WORDS_KEY, JSON.stringify(a)); } catch (e) { } }
+// A class's words, matched without regard to capitals: {s, p}, or null (the spelling rules).
+// Underscores count as spaces (deepfashion's short_sleeved_shirt is short sleeved shirt).
+const adClassKey = c => String(c || '').trim().toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ');
+window.adClassWordFor = function(name) {
+    const k = adClassKey(name);
+    const e = adClassWords().find(x => adClassKey(x.c) === k);
+    return e && (e.s || e.p) ? { s: e.s || k, p: e.p || e.s || k } : null;
+};
+const adWorldModel = m => /world|yoloe/i.test(String(m));
+window.AdClassWords = (() => {
+    const $ = id => document.getElementById(id);
+    const recent = () => localStorage.getItem(AD_CLASS_SORT_KEY) === 'recent';
+    const open = new Set();
+    const say = t => { if (typeof Toast !== 'undefined') Toast.show({ text: t, duration: 'short' }); };
+    const preview = e => `1 ${e.s || e.c} detected • 3 ${e.p || e.s || e.c} detected`;
+    function paint() {
+        const list = $('acwList'); if (!list) return;
+        const q = ($('acwSearch')?.value || '').trim().toLowerCase();
+        $('acwSearchClear')?.classList.toggle('hidden', !q);
+        const sb = $('acwSort');
+        if (sb) { sb.innerHTML = `<i data-lucide="${recent() ? 'clock' : 'arrow-down-a-z'}" width="18" height="18"></i>`; sb.title = sb.ariaLabel = recent() ? 'Sort: Recently added' : 'Sort: A-Z'; }
+        let words = adClassWords().filter(e => !q || e.c.toLowerCase().includes(q) || (e.s || '').toLowerCase().includes(q) || (e.p || '').toLowerCase().includes(q));
+        const az = (a, b) => a.c.localeCompare(b.c, undefined, { sensitivity: 'base' });
+        words.sort(recent() ? (a, b) => (b.t || 0) - (a.t || 0) || az(a, b) : az);
+        list.innerHTML = words.length ? '' : `<div class="empty-note">${q ? 'No class words match.' : 'No class words. Add one below.'}</div>`;
+        words.forEach(e => {
+            const o = open.has(e.c), row = document.createElement('div');
+            row.className = `ad-label-card adm-row acw-row${o ? ' open' : ''}`;
+            row.dataset.c = e.c;
+            row.innerHTML = `<div class="adm-head"><i data-lucide="${o ? 'chevron-down' : 'chevron-right'}" width="18" height="18" class="adm-chev"></i><div class="adm-name"><b></b><span></span></div>
+                <button type="button" class="card-btn card-btn-delete adm-bin" title="Delete" aria-label="Delete"><i data-lucide="trash-2" width="16" height="16"></i></button></div>
+                <div class="adm-body${o ? '' : ' hidden'}"><div class="row" style="gap:10px;">
+                    <div class="col"><label>Singular</label><input type="text" class="acw-s" autocomplete="off" autocapitalize="none" spellcheck="false" style="text-transform:lowercase;"></div>
+                    <div class="col"><label>Plural</label><input type="text" class="acw-p" autocomplete="off" autocapitalize="none" spellcheck="false" style="text-transform:lowercase;"></div>
+                </div><div class="ad-label-preview"></div></div>`;
+            const name = row.querySelector('.adm-name b'), sub = row.querySelector('.adm-name span'), pre = row.querySelector('.ad-label-preview');
+            const show = x => { name.textContent = x.c; sub.textContent = `${x.s || x.c} / ${x.p || x.s || x.c}`; pre.textContent = preview(x); };
+            show(e);
+            row.querySelector('.acw-s').value = e.s || ''; row.querySelector('.acw-s').placeholder = e.c;
+            row.querySelector('.acw-p').value = e.p || ''; row.querySelector('.acw-p').placeholder = adetailerPlural(e.c);
+            ['s', 'p'].forEach(f => { row.querySelector(`.acw-${f}`).oninput = ev => {
+                const all = adClassWords(), x = all.find(y => y.c === e.c); if (!x) return;
+                x[f] = ev.target.value.toLowerCase(); setAdClassWords(all); show(x); paintCount();
+            }; });
+            row.querySelector('.adm-bin').onclick = ev => { ev.stopPropagation(); setAdClassWords(adClassWords().filter(y => y.c !== e.c)); open.delete(e.c); paint(); paintCount(); };
+            row.querySelector('.adm-head').onclick = () => {
+                const opening = !open.has(e.c);
+                if (opening) open.add(e.c); else open.delete(e.c);
+                const top = list.scrollTop;
+                paint();
+                list.scrollTop = top;
+                if (opening) requestAnimationFrame(() => { const r = [...list.querySelectorAll('.acw-row')].find(x => x.dataset.c === e.c); if (r) r.scrollIntoView({ block: 'nearest', behavior: 'instant' }); });
+            };
+            list.appendChild(row);
+        });
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+        fitListWholeRows(list);
+    }
+    // A class's likely words: pair of ... for pairs (tweezers), the irregular ones (person, people), else an s.
+    function wordsOf(c) {
+        const last = c.split(' ').pop(), ir = AD_IRREGULAR.find(([a]) => a === c || a === last);
+        if (AD_PAIRS.includes(last)) return [`pair of ${c}`, `pairs of ${c}`];
+        if (ir) return [c, c.slice(0, c.length - last.length) + ir[1]];
+        return [c, adetailerPlural(c)];
+    }
+    // Leaving the class box fills Singular and Plural (ones typed in are kept), to change before ADD.
+    function guess() {
+        const c = ($('acwWord')?.value || '').trim().toLowerCase().replace(/\s+/g, ' '), s = $('acwNewS'), p = $('acwNewP');
+        if (!s || !p) return;
+        const [ws, wp] = c ? wordsOf(c) : ['', ''];
+        if (!s.dataset.edited) s.value = ws;
+        if (!p.dataset.edited) p.value = wp;
+    }
+    function add() {
+        const inp = $('acwWord'), c = (inp?.value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        if (!c) { inp?.focus(); return; }
+        guess();
+        const sb = $('acwNewS'), pb = $('acwNewP'), [ws, wp] = wordsOf(c);
+        const one = (sb?.value || '').trim().toLowerCase() || ws, many = (pb?.value || '').trim().toLowerCase() || wp;
+        const all = adClassWords();
+        if (!all.some(x => x.c.toLowerCase() === c)) { all.push({ c, s: one, p: many, t: Date.now() }); setAdClassWords(all); }
+        else say(`${c} is already in the list`);
+        inp.value = ''; open.add(all.find(x => x.c.toLowerCase() === c).c);
+        [sb, pb].forEach(b => { if (b) { b.value = ''; b.dataset.edited = ''; } });
+        const s = $('acwSearch'); if (s) s.value = '';
+        paint(); paintCount();
+        const row = [...document.querySelectorAll('#acwList .acw-row')].find(r => r.dataset.c.toLowerCase() === c);
+        if (row) { row.scrollIntoView({ block: 'nearest' }); row.querySelector('.acw-s')?.focus(); }
+    }
+    function toggleSort() {
+        const r = !recent();
+        try { localStorage.setItem(AD_CLASS_SORT_KEY, r ? 'recent' : 'az'); } catch (e) { }
+        say(r ? 'Recently added first' : 'A-Z');
+        paint();
+    }
+    function clearSearch() { const s = $('acwSearch'); if (s) s.value = ''; paint(); }
+    // The count on every MANAGE CLASS WORDS button.
+    function paintCount() { const n = adClassWords().length; document.querySelectorAll('.acw-manage-n').forEach(el => { el.textContent = n; }); }
+    function openWin() { open.clear(); $('acwModal').classList.remove('hidden'); clearSearch(); }
+    function close() { $('acwModal').classList.add('hidden'); }
+    return { open: openWin, close, add, guess, paint, paintCount, toggleSort, clearSearch };
+})();
 
 // ---- ADetailer models on the PC ----
 const AD_HIDDEN_KEY = 'bojroAdHidden';
@@ -1216,7 +1600,7 @@ function fillAdetailerModelMenus0() {
     const all = adModelsOnPc(), hidden = adHiddenModels(), shown = adMenuNames();
     let n = 0;
     ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(mode => {
-        [1, 2, 3, 4, 5, 6, 7, 8].forEach(slot => {
+        Array.from({ length: AD_PASSES }, (_, i) => i + 1).forEach(slot => {
             const el = document.getElementById(`${mode}_adetailer_${slot}_model`);
             if (!el) return;
             const on = document.getElementById(`${mode}_adetailer_${slot}_enable`);
@@ -1270,7 +1654,7 @@ window.adModelInput = function(model, field, input) {
     if (row) {
         row.querySelector('.adm-name b').textContent = adListName(model, e);
         row.querySelector('.adm-name span').textContent = adListSub(model, e);
-        row.querySelector('.ad-label-preview').textContent = adetailerLabelPreview(e);
+        row.querySelector('.ad-label-preview').textContent = typeof adClassBasedModel === 'function' && adClassBasedModel(model) ? 'Toast words come from Class Words.' : adetailerLabelPreview(e);
         row.querySelector('.adm-bin').classList.toggle('adm-dim', !adHasSettings(e));
     }
 };
@@ -1289,8 +1673,8 @@ window.clearAdModelSettings = async function(model) {
     paintAdChipNames();
 };
 window.openAdetailerLabelsModal = function() {
-    renderAdetailerLabelsList();
     document.getElementById('adetailerLabelsModal').classList.remove('hidden');
+    renderAdetailerLabelsList();
 }
 window.closeAdetailerLabelsModal = function() {
     document.getElementById('adetailerLabelsModal').classList.add('hidden');
@@ -1309,6 +1693,8 @@ function renderAdetailerLabelsList() {
     models.forEach(model => {
         const e = entries[adEntryIndex(entries, model)] || { match: model, name: '', singular: '', plural: '' };
         const open = adOpenRows.has(model), on = !hidden.has(model);
+        // Several or open classes (deepfashion, YOLO-World): toast words per class, from Class Words.
+        const byClass = typeof adClassBasedModel === 'function' && adClassBasedModel(model);
         const any = adHasSettings(e) || Object.values(sets).some(m => m && m[model]);
         const row = document.createElement('div');
         row.className = `ad-label-card adm-row${on ? '' : ' off'}${open ? ' open' : ''}`;
@@ -1331,15 +1717,15 @@ function renderAdetailerLabelsList() {
                         <div class="ad-pass-chip active ad-chip-preview"><span class="ad-pass-num">1</span><input type="checkbox" checked tabindex="-1" onclick="return false"><span class="ad-pass-name"></span></div>
                     </div>
                 </div>
-                <div class="row" style="gap:10px;">
+${byClass ? '' : `                <div class="row" style="gap:10px;">
                     <div class="col"><label>Singular</label><input type="text" placeholder="face" value="${escapeHtmlAttr(e.singular || '')}" style="text-transform:lowercase;" autocapitalize="none" oninput="adModelInput(${q}, 'singular', this)"></div>
                     <div class="col"><label>Plural</label><input type="text" placeholder="faces" value="${escapeHtmlAttr(e.plural || '')}" style="text-transform:lowercase;" autocapitalize="none" oninput="adModelInput(${q}, 'plural', this)"></div>
-                </div>
+                </div>`}
                 <div class="ad-label-preview"></div>
             </div>`;
         row.querySelector('.adm-name b').textContent = adListName(model, e);
         row.querySelector('.adm-name span').textContent = adListSub(model, e);
-        row.querySelector('.ad-label-preview').textContent = adetailerLabelPreview(e);
+        row.querySelector('.ad-label-preview').textContent = byClass ? 'Toast words come from Class Words.' : adetailerLabelPreview(e);
         row.querySelector('.ad-chip-preview .ad-pass-name').textContent = e.name || '';
         row.querySelector('.ad-chip-preview').style.width = `${w}px`;
         row.querySelector('.adm-head').onclick = () => {
@@ -1349,12 +1735,19 @@ function renderAdetailerLabelsList() {
             row.querySelector('.adm-body').classList.toggle('hidden', !o);
             row.querySelector('.adm-chev').outerHTML = `<i data-lucide="${o ? 'chevron-down' : 'chevron-right'}" width="18" height="18" class="adm-chev"></i>`;
             if (typeof lucide !== 'undefined') lucide.createIcons();
+            if (o) requestAnimationFrame(() => row.isConnected && row.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
         };
         list.appendChild(row);
     });
     const sw = document.getElementById('adChipNamesSwitch');
     if (sw) sw.checked = adChipNamesOn();
     if (typeof lucide !== 'undefined') lucide.createIcons();
+    // MANAGE CLASS WORDS while a world model is on the PC; the window grows by it, so the list keeps its rows.
+    const world = models.some(adWorldModel), cwb = document.getElementById('acwOpenBtn');
+    if (cwb) cwb.classList.toggle('hidden', !world);
+    document.getElementById('adetailerLabelsModal')?.classList.toggle('has-cw', world);
+    if (window.AdClassWords) AdClassWords.paintCount();
+    fitListWholeRows(list);
 }
 
 // ---- Chip names ----
@@ -1427,20 +1820,31 @@ document.addEventListener('change', e => { if (e.target && /_adetailer_\d+_model
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => paintAdChipNames()); else setTimeout(() => paintAdChipNames(), 0);
 window.addEventListener('load', () => setTimeout(() => paintAdChipNames(), 300));
 
+// A tab's passes built later (adlazy.js): its menus, the ADetailer Config settings and the per-model switches.
+if (window.AdLazy) AdLazy.onBuilt((mode, root) => {
+    const flag = key => localStorage.getItem(key) === 'true';
+    root.querySelectorAll('.ad-pass-row-extra').forEach(el => el.classList.toggle('hidden', !flag('bojroShowExtraAdetailerPasses')));
+    if (window.paintAdPassChips) paintAdPassChips(root);
+    root.querySelectorAll('.adetailer-cn-section').forEach(el => el.classList.toggle('feature-hidden', !flag('bojroAdetailerControlNet')));
+    const one = localStorage.getItem('bojroAutoGrowPrompt') === 'true' && flag('bojroOneRow');
+    root.querySelectorAll('textarea[id*="_adetailer_"][id$="_prompt"]').forEach(el => { el.rows = one ? 1 : flag('bojroTallPrompt') ? 6 : 3; });
+    root.querySelectorAll('textarea[id*="_adetailer_"][id$="_neg"]').forEach(el => { el.rows = one ? 1 : flag('bojroTallNeg') ? 6 : 3; });
+    if (Array.isArray(window.adInstalledModels) && window.adInstalledModels.length) fillAdetailerModelMenus();
+    // Models the bridge downloaded since (civitai.js addAdetailer()).
+    (window.adAddedModels || []).forEach(n => root.querySelectorAll('select[id$="_model"][id*="_adetailer_"]').forEach(sel => {
+        if (![...sel.options].some(o => o.value === n)) sel.appendChild(new Option(adMenuNames().get(n) || n, n));
+        const saved = localStorage.getItem(`bojro_${sel.id}`);
+        if (saved === n) sel.value = n;
+    }));
+    // The passes' ControlNet areas where the tab's model has ControlNet shown (as ShowFor.paintMode(), showfor.js).
+    if (window.ShowFor) root.querySelectorAll('.adetailer-cn-section').forEach(el => el.classList.toggle('cn-off', !ShowFor.on('controlnet', ShowFor.modelOf(mode))));
+    paintAdChipNames();
+});
+
 // The toast a row produces, for its preview line.
 function adetailerLabelPreview(entry) {
     const one = entry.singular || 'face', many = entry.plural || 'faces';
     return `1 ${one} detected • 3 ${many} detected`;
-}
-// Updates one field of one row in place (a full re-render would drop focus mid-keystroke), and its preview.
-window.updateAdetailerLabelField = function(index, field, value) {
-    const entries = getCustomAdetailerLabels();
-    if (!entries[index]) return;
-    entries[index][field] = value;
-    setCustomAdetailerLabels(entries);
-    if (field === 'match') paintAdChipNames();
-    const preview = document.querySelectorAll('#adetailerLabelsList .ad-label-preview')[index];
-    if (preview) preview.textContent = adetailerLabelPreview(entries[index]);
 }
 
 // Passes 5-8: a second row of chips, hidden by default and toggled with this switch for all modes. Only the chip row is touched here; selectAdetailerPass() handles each pass's fields. Turning it off resets every mode to pass 1 so an extra pass isn't left selected and hidden.
@@ -1448,14 +1852,26 @@ window.toggleExtraAdetailerPasses = function() {
     const isChecked = document.getElementById('cfgShowExtraAdetailerPassesSwitch').checked;
     localStorage.setItem('bojroShowExtraAdetailerPasses', isChecked ? 'true' : 'false');
     if (!isChecked && typeof selectAdetailerPass === 'function') {
-        ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(mode => selectAdetailerPass(mode, 1));
+        const all = () => ['xl', 'flux', 'qwen', 'anima', 'krea', 'inp', 'img2img'].forEach(mode => selectAdetailerPass(mode, 1));
+        if (window.AdLazy) AdLazy.quiet(all); else all();
     }
     document.querySelectorAll('.ad-pass-row-extra').forEach(el => el.classList.toggle('hidden', !isChecked));
     if (isChecked) warnAdetailerMaxTabs();
 }
 
-// Forge passes ADetailer-Neo at most Max Tabs + 1 passes; no popup if all 8 already run.
+// Forge passes ADetailer-Neo at most Max Tabs + 1 passes, ADetailer Ultimate Max Tabs; no popup if all 8 already run. With Resolver Bridge 1.6.6:
+// the tabs Forge runs with (a changed Max Tabs waits for a UI reload), and SET & RELOAD sets 8 and reloads.
 async function warnAdetailerMaxTabs() {
+    const run = window.ForgeSys && ForgeSys.runningAdTabs ? ForgeSys.runningAdTabs() : null;
+    const extra = window.adetailerKind && adetailerKind() === 'ultimate' ? 0 : 1;
+    const all = window.adPassLimit ? adPassLimit() : 8, tabsFor = extra ? 8 : all;
+    if (run !== null) {
+        if (run + extra >= all) return;
+        const yes = await window.appConfirm(`Forge runs ${run + extra} of the ${all} passes. Set ADetailer max tabs to ${tabsFor} and reload Forge's UI?`,
+            { title: 'Extra ADetailer Passes', okText: 'SET & RELOAD', cancelText: 'LATER' });
+        if (yes) ForgeSys.setAdTabsTo(tabsFor, true);
+        return;
+    }
     let tabs = null;
     try {
         const ctrl = new AbortController();
@@ -1464,9 +1880,9 @@ async function warnAdetailerMaxTabs() {
         clearTimeout(t);
         tabs = Number((await res.json())?.ad_max_models) || null;
     } catch (e) { }
-    if (tabs && tabs + 1 >= 8) return;
-    const runs = tabs ? `Forge is set to run ${tabs + 1}` : 'By default, Forge runs 5';
-    window.appAlert(`${runs} ADetailer passes. To use all 8, set Settings > ADetailer > Max Tabs to 8 in Forge, then reload the UI.`, { title: 'Extra ADetailer Passes' });
+    if (tabs && tabs + extra >= all) return;
+    const runs = tabs ? `Forge is set to run ${tabs + extra}` : `By default, Forge runs ${4 + extra}`;
+    window.appAlert(`${runs} ADetailer passes. To use all ${all}, set Settings > ADetailer > Max Tabs to ${tabsFor} in Forge, then reload the UI.`, { title: 'Extra ADetailer Passes' });
 }
 
 
@@ -1595,7 +2011,7 @@ window.saveLivePreviewMobileDataAllowed = function() {
     })();
 })();
 
-// ---- Gallery columns (item 82) ----
+// ---- Gallery columns ----
 window.setGalleryColumns = function(c) {
     localStorage.setItem('bojroGalleryCols', c);
     applyGalleryLayout();

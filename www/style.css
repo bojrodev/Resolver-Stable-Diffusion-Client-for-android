@@ -47,7 +47,7 @@
     --fs-window-title: 17px;
     --fs-section: 15px; /* sized to the section icons (20px) */
     --fs-label: 11px;
-    --fs-btn-small: 13px; /* small buttons and empty states, with 16px icons */
+    --fs-btn-small: 13px; /* small buttons, with 16px icons */
     --fs-hint: 11px;
     --fs-small: 10px;
     /* --- DARK MODE (DEFAULT - SDXL) --- */
@@ -238,6 +238,24 @@ body.hide-magic-prompt .wc-magic { display: none !important; }
 .scene-btn { width: 26px; height: 26px; margin: -2px 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06); color: #8e8e93; cursor: pointer; }
 /* The wildcard button in prompt boxes (wildcards.js): top left, the first line starting after it. */
 .wc-box { position: relative; width: 100%; }
+/* Formatting bar (formatbar.js): one row under a prompt box, above its sliders. */
+.fmt-bar { display: none; gap: 4px; margin: 6px 0 0; align-items: stretch; }
+body.fmt-bar-on .fmt-bar { display: flex; }
+.fmt-bar button { flex: 1 1 0; min-width: 0; height: 32px; margin: 0; padding: 0; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-main); font: inherit; font-size: 14px; font-weight: 700; line-height: 1; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.fmt-bar button:active { background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-input)); }
+.fmt-bar button.fmt-w { flex: 0 0 40px; font-size: 13px; color: var(--accent-primary); border-style: dashed; background: transparent; }
+/* Holding __: the wildcards to insert, under the bar. */
+.fmt-pick { margin: 6px 0 0; padding: 8px; border: 1px solid var(--accent-primary); border-radius: 12px; background: var(--bg-card, var(--bg-input)); }
+.fmt-pick-q { width: 100%; box-sizing: border-box; margin: 0 0 6px; }
+.fmt-pick-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; }
+.fmt-pick-item { text-align: left; padding: 9px 10px; margin: 0; border: none; border-radius: 8px; background: transparent; color: var(--pc-wc); font: inherit; font-size: 15px; cursor: pointer; }
+.fmt-pick-item:active { background: color-mix(in srgb, var(--pc-wc) 16%, transparent); }
+.fmt-pick-none { padding: 9px 10px; color: var(--text-muted); font-size: 14px; }
+.fmt-bar button.fmt-off { opacity: 0.35; }
+.fmt-bar .fmt-sep { flex: 0 0 1px; background: var(--border-color); margin: 4px 1px; }
+.fmt-bar button.on { color: var(--accent-primary); border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-input)); }
+/* Forge Couple's BACKGROUND tag overlaps the box's corner, so the bar after it keeps the same gap as without it. */
+.fc-bgtag:not(.hidden) + .fmt-bar { margin-top: 15px; }
 .wc-box > .wc-box-btn { display: none; }
 .wc-box.wc-box-on > .wc-box-btn { display: flex; position: absolute; top: 7px; left: 6px; width: 22px; height: 22px; padding: 0; border: none; border-radius: 6px; align-items: center; justify-content: center; color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-input)); z-index: 2; cursor: pointer; }
 .wc-box.wc-box-on > textarea { text-indent: 22px; }
@@ -298,9 +316,9 @@ body.wc-selecting #wcHintBasic, body.wc-selecting #wcHintAdv { display: none !im
 /* No wildcard in the prompt: greyed out (a tap says why). */
 .scene-btn.idle, .scene-btn.idle.on { color: #8e8e93; border-color: rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04); opacity: 0.45; }
 .scene-btn.hidden, body.hide-magic-prompt .scene-btn, body.mp-no-scene .scene-btn { display: none !important; }
-/* Wildcards off (Config): no scene optimization (item 72). */
+/* Wildcards off (Config): no scene optimization. */
 body.wc-off .scene-btn, body.wc-off .mp-scene-row, body.wc-off .wc-only-row { display: none !important; }
-/* Scene optimization off (Config): its options hidden (item 73). */
+/* Scene optimization off (Config): its options hidden. */
 body.mp-no-scene .mp-scene-row:not(.mp-scene-main) { display: none !important; }
 body.mp-no-button .magic-btn { display: none !important; }
 body.mp-no-wcgen .wc-magic { display: none !important; }
@@ -478,6 +496,8 @@ canvas {
     justify-content: center;
 }
 .btn-small.gen-vram-btn {
+    flex-direction: column;
+    gap: 2px;
     color: #f44336;
     border: 1px solid rgba(244, 67, 54, 0.3);
     background: rgba(244, 67, 54, 0.15);
@@ -587,6 +607,8 @@ canvas {
     grid-template-columns: 44px minmax(0, 1fr) 44px;
 }
 .header-row .glitch-wrapper { grid-column: 2; }
+/* Light / dark switch (ui.js toggleTheme): no transitions while every colour changes. */
+.theme-switching *, .theme-switching *::before, .theme-switching *::after { transition: none !important; }
 #themeToggle {
     display: grid;
     place-items: center;
@@ -665,16 +687,21 @@ canvas {
 .mp-api summary, #descPromptSource > summary {
     padding: 12px 0; font-size: 13px; color: var(--text-main); cursor: pointer; overflow-wrap: anywhere;
 }
-.mp-api label { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; color: var(--text-main); margin: 0; }
+/* The app's spacing: 8px from a name to its box, 14px between fields (as Config's own fields). */
+.mp-api label { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; color: var(--text-main); margin: 14px 0 0; }
+.mp-api summary + label { margin-top: 2px; }
+.mp-api > .mp-back { margin-top: 16px; }
 .mp-source select, .mp-api :is(select,input) {
     width: 100%; max-width: 100%; min-width: 0; min-height: 42px;
     padding: 8px 10px; margin: 0; border-radius: 8px;
     border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-main);
-    font: inherit; font-size: 14px; text-transform: none;
+    font: inherit; font-size: 14px; font-weight: 400; text-transform: none;
 }
 .mp-note { color: var(--text-main); opacity: .85; line-height: 1.4; font-size: 12px; }
 #llmModal .mp-paste { margin-top: 6px; width: 100%; min-height: 40px; }
-#llmGenerateBtn, #descGenerateBtn, #descShare { min-width: 0; min-height: 42px; height: auto; white-space: normal; }
+/* Two-row labels ("COPY IMAGE INSTRUCTIONS / & OPEN CHATGPT") fit the one-row height, so the window doesn't change height
+   with the service chosen (8.1-c28). */
+#llmGenerateBtn, #descGenerateBtn, #descShare { min-width: 0; min-height: 42px; height: auto; white-space: normal; padding-top: 4px; padding-bottom: 4px; line-height: 1.15; }
 @media (max-width: 370px), (max-height: 600px) {
     #llmModal .modal-content { padding: 12px; max-height: 94dvh !important; }
     #llmModal .inset-card { padding: 10px; }
@@ -693,6 +720,7 @@ canvas {
     color: var(--text-main);
     text-decoration: none;
 }
+.prompt-model-link.pm-installed { display: none !important; }
 .prompt-model-link strong { color: var(--accent-primary); display: inline-block; }
 .prompt-model-link svg { flex-shrink: 0; }
 #cfg-contributors > div { display: flex; flex-direction: column; gap: 3px; }
@@ -724,61 +752,6 @@ h2 {
     
     /* CRITICAL CHANGE: Allow wrapping */
     white-space: pre-line;                /* Respects \n characters */
-}
-
-/* Ensure glitch layers also wrap */
-h2::before,
-h2::after {
-    white-space: pre-line;
-}
-
-/* --- THE CLEAN MODULAR GLITCH EFFECT --- */
-h2::before,
-h2::after {
-    content: attr(data-text);
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: transparent;
-}
-
-/* Glitch layers */
-h2::before {
-    left: 2px;
-    text-shadow: -1.5px 0 var(--error);
-    clip: rect(44px, 450px, 56px, 0);
-    animation: glitch-anim 5s infinite linear alternate-reverse;
-}
-
-h2::after {
-    left: -2px;
-    text-shadow: -1.5px 0 var(--accent-primary);
-    clip: rect(44px, 450px, 56px, 0);
-    animation: glitch-anim2 1.5s infinite linear alternate-reverse;
-}
-
-h2.glitch-paused::before,
-h2.glitch-paused::after {
-    animation-play-state: paused;
-}
-
-@keyframes glitch-anim {
-    0% { clip: rect(10px, 9999px, 40px, 0); }
-    20% { clip: rect(30px, 9999px, 60px, 0); }
-    40% { clip: rect(10px, 9999px, 30px, 0); }
-    60% { clip: rect(40px, 9999px, 80px, 0); }
-    80% { clip: rect(20px, 9999px, 50px, 0); }
-    100% { clip: rect(40px, 9999px, 60px, 0); }
-}
-
-@keyframes glitch-anim2 {
-    0% { clip: rect(70px, 9999px, 90px, 0); }
-    25% { clip: rect(10px, 9999px, 40px, 0); }
-    50% { clip: rect(50px, 9999px, 70px, 0); }
-    75% { clip: rect(10px, 9999px, 30px, 0); }
-    100% { clip: rect(60px, 9999px, 80px, 0); }
 }
 
 label {
@@ -1137,6 +1110,16 @@ input[readonly]:not([data-touch-lock]), textarea[readonly]:not([data-touch-lock]
     filter: brightness(0.8);
     box-shadow: 0 4px 15px var(--accent-glow) !important;
 }
+/* Not connected to Forge (paintGenOffline(), engine.js): greyed and not tappable. */
+#genBtn.gen-offline, #inpGenBtn.gen-offline {
+    background: var(--bg-panel) !important;
+    border: var(--cta-border) solid var(--border-color) !important;
+    color: var(--text-main) !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    opacity: 0.45;
+    pointer-events: none;
+}
 /* BUSY: another kind of job is running (refreshBusyButtons(), engine.js). */
 #genBtn.gen-busy, #inpGenBtn.gen-busy, #upscaleBtn.gen-busy, #startQueueBtn.gen-busy {
     opacity: 0.45;
@@ -1280,12 +1263,13 @@ input[readonly]:not([data-touch-lock]), textarea[readonly]:not([data-touch-lock]
     transition: all 0.1s;
 }
 
+/* Round buttons press like .btn-small (a slight shrink, a lighter grey), no longer an accent fill: on a quick tap Android
+   shows :active only as the finger lifts, so the fill flashed after the tap (8.1-c26). */
 .btn-icon:active {
-    /* Presses react instantly; the base rule's 0.2s governs the fade back. Same for .btn-small, .btn-main and .dock-item below. */
+    /* Presses react instantly; the base rule's 0.1s governs the fade back. Same for .btn-small, .btn-main and .dock-item below. */
     transition: none;
-    background: var(--accent-primary);
-    color: var(--text-inverse);
-    border-color: var(--accent-primary);
+    transform: scale(0.96);
+    background: var(--btn-bg-hover);
 }
 
 .glass-icon {
@@ -1608,6 +1592,8 @@ input[readonly]:not([data-touch-lock]), textarea[readonly]:not([data-touch-lock]
     border-color: var(--accent-primary);
     color: var(--accent-primary);
 }
+/* The phone chip lying down, its dot on the right, while the chips show landscape (7.1); Crop & Edit's too (7.2). */
+.res-grid.res-land .res-switch[data-wp] svg, .editor-wp.land svg { transform: rotate(-90deg); }
 
 /* Toggle Option (Inpaint) */
 .toggle-opt {
@@ -1695,7 +1681,7 @@ input[readonly]:not([data-touch-lock]), textarea[readonly]:not([data-touch-lock]
     align-items: flex-end;
     gap: 12px;
 }
-/* As big as nearly the titles, its bottom on ACTIVE's line and level with ABORT's (item 79). */
+/* As big as nearly the titles, its bottom on ACTIVE's line and level with ABORT's. */
 .queue-progress-text {
     display: inline-block;
     font-size: calc(var(--fs-window-title) * 0.88);
@@ -2023,7 +2009,8 @@ body:not(.lp-border-off) #livePreviewImg, body:not(.lp-border-off) #inpLivePrevi
 #loraVariantEditor, #loraGroupEditor, #loraGroupPicker, #wildcardsModal, #wcEditorModal,
 /* And windows whose contents change while open. */
 #wcCheckModal, #wcExportModal, #wcImportModal, #wcHistModal, #wcTryModal, #wcRerollModal, #promptHistoryModal,
-#adetailerLabelsModal, #folderManagerModal, #queueJobModal, #promptGuideModal, #img2imgPresetEditor, #promptViewModal, #civSearchModal {
+#adetailerLabelsModal, #folderManagerModal, #queueJobModal, #promptGuideModal, #img2imgPresetEditor, #promptViewModal, #civSearchModal,
+#lcwModal, #acwModal, #tkwModal {
     justify-content: flex-start;
     padding-top: 40px;
 }
@@ -2689,22 +2676,31 @@ body.fs-viewer-open .dock-wrapper {
     justify-content: space-between;
 }
 #lpFsControls { gap: var(--row-gap, 10px); }
-/* CLOSE as in the image viewer, as wide as ABORT. */
+/* A little shorter than the viewer's bar (84px to 68px). */
+#lpFsControls { padding-top: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+/* CLOSE (an x) as wide as ABORT (an icon in full screen). */
 #lpFsControls .lp-fs-close {
-    flex: 0 0 64px;
-    width: 64px;
+    flex: 0 0 44px;
+    width: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     height: 44px;
     padding: 0;
     background: #333;
 }
 /* ABORT sits right of GENERATE, as wide as CLOSE on the left, so GENERATE is centred. */
 #lpFsControls .lp-fs-abort {
-    flex: 0 0 64px !important;
-    width: 64px !important;
+    flex: 0 0 44px !important;
+    width: 44px !important;
     height: 44px !important;
     margin: 0 !important;
-    padding: 0 6px !important;
+    padding: 0 !important;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
 }
+#lpFsControls .lp-fs-abort.hidden { display: none !important; }
 #lpFsControls .lp-fs-gen { flex: 1 1 0 !important; min-width: 0 !important; white-space: pre !important; overflow: hidden; }
 body.lp-fs-open .container { content-visibility: hidden; }
 body.lp-fs-open .dock-wrapper { visibility: hidden; }
@@ -2916,14 +2912,57 @@ label.opt-name {
     border: 1px solid var(--border-color);
     color: var(--text-main);
 }
-/* Magic Prompt: PERSISTENT CHAT (two thirds) and RESET (a third, dimmed while chat is off). */
-.gen-toggle-row.llm-chat-row {
-    margin: 0;
-    gap: 10px;
+/* Magic Prompt: Idea's label with the CHAT tag (Persistent Chat's switch) at its right, reset beside it while there are
+   turns. One width for every state (min-width set when first shown, ui.js). */
+.mp-idea-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
 }
-.llm-chat-row > .row {
-    flex: 2 1 0;
+.mp-idea-head > label { margin: 0; }
+.llm-chat-tag {
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
+.llm-chat-btn {
+    font: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    line-height: 1;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 11px;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+    color: var(--text-muted);
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.llm-chat-btn.on {
+    color: var(--success);
+    background: rgba(0, 230, 118, 0.1);
+    border-color: var(--success);
+}
+.llm-chat-tag .btn-small.llm-reset-btn {
+    flex: none;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 11px;
+}
+.llm-chat-tag .btn-small.llm-reset-btn:disabled { display: none; }
+#llmSettingsBox .prompt-model-link { margin-top: 4px; }
+/* Tag check (tagcheck.js): a word the tag file doesn't know, and a tag with a better-used one, over every other color. */
+.pc-view .pc-unk, .pc-text .pc-unk { color: var(--pc-unk) !important; }
+.pc-view .pc-alt, .pc-text .pc-alt { color: var(--pc-alt) !important; }
+/* Magic Prompt's scroll areas: the app's scroll bar, in the window's right margin (no room taken), only while one scrolls. */
+.mp-scroll-wrap { flex: 0 1 auto; min-height: 0; flex-direction: column; }
+.mp-scroll-wrap > .scroll-indicator.mp-scroll-bar { right: -12px; }
+/* The PromptMaster link: an advert for the dev's model, hidden only when the linked server has it (promptmasterseen.js). */
+
 .btn-small.llm-reset-btn {
     flex: 1 1 0;
     min-width: 0;
@@ -3781,9 +3820,9 @@ button[onclick*="setComfyLoraStrength"] {
     position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); 
     z-index: 100000; /* Ensure it sits above the SAAC modal */
     display: flex; flex-direction: column; align-items: center; justify-content: center; 
-    opacity: 0; pointer-events: none; transition: 0.3s; 
+    opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.3s, visibility 0s 0.3s;
 }
-#saac-img-modal.active { opacity: 1; pointer-events: auto; }
+#saac-img-modal.active { opacity: 1; pointer-events: auto; visibility: visible; transition: opacity 0.3s; }
 #saac-img-content { max-width: 90%; max-height: 80%; object-fit: contain; border-radius: 12px; }
 
 /* Analyzer tab (analyzer.js): settings and LoRA chips, and collapsible prompt text. A chip is a button; tapping copies its value. */
@@ -4020,13 +4059,14 @@ button[onclick*="setComfyLoraStrength"] {
     grid-column: 1 / -1;
     padding: 30px 10px;
 }
-/* Empty lists (Queue, History, recent images, Data Usage, presets, Checkpoint Manager): as the upload boxes' "Tap to ..." line. */
-.empty-note, .ana-history-empty {
+/* Empty lists (Queue, History, recent images, Data Usage, presets, wildcards, learned words ...): as the upload boxes'
+   "Tap to ..." line. */
+.empty-note, .ana-history-empty, .lcw-empty, .lg-pick-empty, #saacCardsGrid .saac-empty {
     text-align: center;
     color: var(--text-muted);
-    font-size: var(--fs-btn-small);
-    font-weight: 700;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: none;
 }
 
 /* Nothing under Copy Metadata unless the Additional Upscale Features fields follow. */
@@ -4275,12 +4315,6 @@ button[onclick*="setComfyLoraStrength"] {
 }
 /* Mode selector (advcontrol.js). Simple hides what only Advanced Control shows. */
 body:not(.adv-control) #view-cfg .cfg-adv { display: none !important; }
-body.no-modules .modules-box { display: none; }
-.extension-mode-action { flex: 0 0 auto; width: auto; gap: 8px; align-items: center; }
-.extension-mode-action span { color: var(--text-muted); font-size: var(--fs-btn-small); white-space: nowrap; }
-.extension-mode-rows { gap: 14px; margin-bottom: 12px; }
-.extension-mode-row { justify-content: space-between; align-items: center; }
-.extension-mode-row .cfg-opt { margin: 0; color: var(--text-main); }
 #cfgTopBar {
     display: flex;
     gap: 8px;
@@ -4648,6 +4682,10 @@ body.adv-control .cfg-mode-chip { box-shadow: 0 0 10px rgba(var(--accent-primary
     position: relative;
     margin-bottom: 10px;
 }
+/* Show mode selector off (Advanced Control): the search box always, in the Mode selector's place (cfg.js). */
+body.adv-control.no-mode-bar #cfgTopBar { display: none; }
+body.adv-control.no-mode-bar #cfgSearchWrap.hidden { display: block !important; }
+body.adv-control.no-mode-bar #cfgSearchWrap:not(.has-text) #cfgSearchClear { display: none; }
 #cfgSearchWrap > svg {
     position: absolute;
     left: 12px;
@@ -4738,6 +4776,7 @@ mark.cfg-search-hit {
 .clear-field:has(> input.hidden) { display: none; }
 /* Specific enough to beat the general input padding (a long value would run under the X). */
 .clear-field > input:not([type="checkbox"]):not([type="range"]):not([type="radio"]) { padding-right: 36px; }
+.clear-field:has(> .clear-field-btn.hidden) > input:not([type="checkbox"]):not([type="range"]):not([type="radio"]) { padding-right: 12px; }
 .clear-field-btn { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 6px; display: flex; align-items: center; justify-content: center; }
 /* LoRA settings: the LoRA's thumbnail with its switches beside it, level with the top one. */
 .lora-cfg-thumb-row { display: flex; gap: 14px; align-items: flex-start; }
@@ -4749,14 +4788,15 @@ mark.cfg-search-hit {
 .lora-slider-row > .col.cn-slider-col { display: flex; flex-direction: row; align-items: center; gap: 6px; width: 100%; }
 .lora-slider-row .cn-slider-head { display: contents; }
 /* 110px: a name too wide for it has its text made smaller to fit (lorasliders.js), never cut off. */
-.lora-slider-row .cn-slider-label { margin: 0; width: 110px; flex: none; white-space: nowrap; overflow: hidden; }
+#cfgLoraSliderName, #cfgLoraSliderName::placeholder { text-transform: uppercase; }
+.lora-slider-row .cn-slider-label { margin: 0; width: 110px; flex: none; white-space: nowrap; overflow: hidden; text-align: right; justify-content: flex-end; }
 .lora-slider-row .cn-slider-wrap { flex: 1 1 auto; min-width: 0; order: 1; height: 28px; }
 .lora-slider-row .cn-slider-val { order: 2; width: 40px; text-align: right; flex: none; }
 /* LoRA settings: the slider's Weight Range, two small boxes beside Slider Name. */
 #cfgLoraSliderNameRow > .col { gap: 0; }
-#cfgLoraSliderNameRow label { white-space: nowrap; }
+#cfgLoraSliderNameRow label, #lvSliderRow label { white-space: nowrap; }
 .lora-cfg-range { gap: 6px; align-items: center; flex-wrap: nowrap; }
-#cfgLoraSliderNameRow .lora-cfg-range input { width: 58px; flex: none; text-align: center; padding-left: 4px; padding-right: 4px; }
+#cfgLoraSliderNameRow .lora-cfg-range input, #lvSliderRow .lora-cfg-range input { width: 58px; flex: none; text-align: center; padding-left: 4px; padding-right: 4px; }
 .lora-cfg-range span { color: var(--text-muted); }
 /* LoRA groups (loragroups.js): a header, and its rows indented as variants. */
 .lg-meta { display: flex; align-items: center; gap: 4px; }
@@ -4769,6 +4809,9 @@ input.combos-locked { opacity: .55; }
 .lr-dice { flex: 0 0 auto; display: inline-flex; align-items: center; padding: 2px 6px; margin: 0; border: none; border-radius: 9px;
     color: var(--accent-primary); background: rgba(var(--accent-primary-rgb), .15); cursor: pointer; line-height: 0; }
 .lr-dice.on { background: var(--accent-primary); color: #000; }
+.lg-meta .lr-dice { padding: 2px 4px; }
+.lora-item-meta.lg-meta { gap: 3px; }
+.lora-item-info:has(> .lg-meta) { margin-right: -8px; }
 .lg-meta .lr-active { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .lg-meta .lr-active:empty { display: none; }
 .lora-item-row.lg-child { margin-left: 22px; position: relative; }
@@ -4778,14 +4821,15 @@ input.combos-locked { opacity: .55; }
 .lg-mem { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 8px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-input); }
 .lg-mem img { width: 30px; height: 45px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
 .lg-mem-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; }
-.lg-mem-x { background: none; border: none; color: var(--text-muted); padding: 8px; display: flex; cursor: pointer; }
+.lg-mem-x, .lg-mem-cfg { background: none; border: none; color: var(--text-muted); padding: 8px; display: flex; cursor: pointer; }
+.lg-mem-cfg { padding: 8px 4px; }
 .lg-add { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 44px; margin-top: 6px; border-radius: 10px; border: 1.5px dashed var(--border-color); background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 700; cursor: pointer; }
 .lg-pick-list { max-height: 55vh; overflow-y: auto; flex: 1; min-width: 0; }
 .lg-pick { cursor: pointer; padding-right: 10px; }
 .lg-pick.on { border-color: rgba(255, 152, 0, 0.6); }
 .lg-pick-off { opacity: 0.45; }
 .lg-pick-head { display: flex; align-items: center; gap: 4px; width: 100%; background: none; border: none; padding: 8px 2px 4px; cursor: pointer; font-family: inherit; font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin: 4px 0 0; text-align: left; }
-.lg-pick-empty { color: var(--text-muted); font-size: 13px; text-align: center; padding: 20px 0; }
+.lg-pick-empty { padding: 20px 0; }
 .lg-check { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border-color); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
 .lg-check.on { background: var(--accent-primary); border-color: var(--accent-primary); color: #000; }
 /* The end of a search the model type chip hides matches from (lora.js). */
@@ -4796,7 +4840,7 @@ input.combos-locked { opacity: .55; }
    only favourites. */
 .saac-fav { position: absolute; top: 5px; right: 5px; width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: rgba(255, 255, 255, 0.85); display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2; }
 .saac-fav.on { background: #ffc107; color: #000; }
-#saacCardsGrid .saac-empty { grid-column: 1 / -1; text-align: center; color: var(--text-muted); font-size: 13px; padding: 24px 8px; }
+#saacCardsGrid .saac-empty { grid-column: 1 / -1; padding: 24px 8px; }
 #saacFavBtn.saac-fav-filter-on { color: #ffc107; border-color: rgba(255, 193, 7, 0.5); background: rgba(255, 193, 7, 0.15); }
 /* The Back Up and Restore windows (backup.js): a row per part, ticked or not; greyed when the backup hasn't it. */
 /* Keep actions reachable even with a large font or a long restore filename. */
@@ -4863,7 +4907,7 @@ input.combos-locked { opacity: .55; }
 .no-prompt-history .prompt-hist-btn { display: none !important; }
 .prompt-hist-row { display: block; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-color); background: rgba(255, 255, 255, 0.04); color: var(--text-main); cursor: pointer; font: inherit; }
 .prompt-hist-age { font-size: 11px; font-weight: 700; color: var(--text-muted); margin-bottom: 3px; }
-.prompt-hist-text { font-size: 13px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.prompt-hist-text { font-size: 13px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
 /* History search. */
 .btn-small.gal-search-btn { width: 36px; padding: 0; display: flex; align-items: center; justify-content: center; }
 .btn-small.gal-search-btn.active { color: var(--accent-primary); border-color: var(--accent-primary); }
@@ -4908,6 +4952,9 @@ textarea.fc-bg.fc-bg-row { padding-bottom: 30px; }
 
 /* Wildcards (wildcards.js) */
 .wc-token, .tac-name.tac-wc { color: #4dd0e1; }
+.tac-name.tac-kw { color: var(--pc-kw); }
+/* Formatting bar with Wildcards off: { } and __ do nothing then; ~ only steers picks (prompt boxes) with them on. */
+body.wc-off .fmt-bar [data-k="brace"], body.wc-off .fmt-bar [data-k="wild"], body.wc-off .fmt-bar:not(.fmt-neg) [data-k="tilde"] { display: none !important; }
 .wc-hint { font-size: 12px; color: var(--text-muted); line-height: 1.4; margin: 10px 0 0; }
 .wc-count { margin-left: 6px; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 800; color: #4dd0e1; background: rgba(77, 208, 225, 0.12); vertical-align: 2px; }
 .wc-row { cursor: pointer; }
@@ -4928,8 +4975,8 @@ textarea.fc-bg.fc-bg-row { padding-bottom: 30px; }
 .wc-gen { display: flex; gap: 8px; margin-top: 5px; }
 .wc-gen-head { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
 .wc-gen-head label { margin: 0; }
-.wc-gen-head .wc-gen-mode { margin: 0; flex: 0 0 auto; }
-.wc-gen-head .wc-gen-mode .toggle-opt { padding: 3px 10px; font-size: 11px; min-height: 0; height: auto; }
+.wc-gen-head .wc-gen-mode { margin: 0; flex: 0 0 auto; display: flex; }
+.wc-gen-head .wc-gen-mode .toggle-opt { padding: 3px 10px; font-size: 11px; min-height: 0; height: auto; flex: 1 1 0; text-align: center; }
 .wc-gen input { flex: 1; min-width: 0; }
 .wc-gen .btn-small { width: auto; flex: 0 0 auto; padding: 0 14px; gap: 6px; color: var(--accent-primary); border: 1px solid rgba(var(--accent-primary-rgb), 0.35); background: rgba(var(--accent-primary-rgb), 0.12); }
 .wc-hint.wc-missing { color: #f44336; }
@@ -4959,7 +5006,7 @@ textarea.fc-bg.fc-bg-row { padding-bottom: 30px; }
 .wi-go { color: #4caf50; border-color: rgba(76, 175, 80, 0.5); background: rgba(76, 175, 80, 0.15); }
 .wi-link .btn-small:disabled { opacity: 0.4; }
 .wc-bad { color: #f44336; }
-.wc-try-result { font-weight: 700; font-size: 13px; line-height: 1.5; word-break: break-word; }
+.wc-try-result { font-size: 13px; line-height: 1.5; word-break: break-word; }
 .wc-tree { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 13px; line-height: 1.45; word-break: break-word; }
 .wc-check { padding: 10px; font-size: 13px; line-height: 1.45; word-break: break-word; }
 .wc-check u, .wc-tree u, #wcUsedBy u, #wcHintAdv u { cursor: pointer; }
@@ -4980,13 +5027,13 @@ textarea.fc-bg.fc-bg-row { padding-bottom: 30px; }
 .wx-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .wx-pill { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border-color); color: var(--text-muted); background: transparent; white-space: nowrap; }
 .wx-pill.w { color: #000; background: var(--accent-primary); border-color: var(--accent-primary); font-weight: 700; }
-.wx-pill.if { color: var(--accent-primary); border-color: var(--accent-primary); white-space: normal; }
+.wx-pill.if { color: var(--accent-primary); border-color: var(--accent-primary); white-space: normal; border-radius: 10px; }
 .wx-pill-x, .wx-pill-pick { font-size: 12px; padding: 4px 9px; color: var(--text-main); cursor: pointer; }
 .wx-chev { color: var(--text-muted); margin-top: 2px; flex-shrink: 0; }
 .wx-open { border-color: var(--accent-primary); flex-direction: column; align-items: stretch; cursor: default; }
 /* An open option's text: several lines (auto-expand fits it). */
 #wxText { margin: 0; width: 100%; resize: none; min-height: 0; }
-/* Its bin on the "Only if" row (item 30). */
+/* Its bin on the "Only if" row. */
 .wx-cond-row { justify-content: space-between; align-items: center; gap: 8px; flex-wrap: nowrap; }
 .wx-bin { flex: 0 0 auto; width: 44px; height: 38px; padding: 0; display: flex; align-items: center; justify-content: center; color: #f44336; border: 1px solid rgba(244, 67, 54, 0.45); background: rgba(244, 67, 54, 0.10); border-radius: 10px; }
 .wc-ed-foot { display: flex; gap: 10px; }
@@ -4998,7 +5045,7 @@ textarea.fc-bg.fc-bg-row { padding-bottom: 30px; }
 .wc-check > b .wc-chev { flex: 0 0 auto; margin-left: 8px; color: var(--text-muted); transition: transform .15s; }
 .wc-check.folded > b .wc-chev { transform: rotate(-90deg); }
 .wc-check.folded > div { display: none; }
-/* Back to the wildcard before (item 40). */
+/* Back to the wildcard before. */
 .wc-back-chip { display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; min-height: 36px; align-items: center; gap: 6px; padding: 0 14px; margin: 0 0 10px; font-size: 13px; font-weight: 800; color: var(--accent-primary); background: rgba(var(--accent-primary-rgb), 0.12); border: 1px solid rgba(var(--accent-primary-rgb), 0.35); border-radius: 10px; box-sizing: border-box; cursor: pointer; }
 .wc-back-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wc-back-chip.hidden { display: none; }
@@ -5114,6 +5161,11 @@ textarea.fc-bg.fc-bg-row { padding-bottom: 30px; }
 .tac-name.tac-net { color: var(--accent-primary); }
 .tac-chip.tac-gear { align-self: stretch; align-items: center; justify-content: center; padding: 0 10px; color: var(--text-muted); }
 .tac-count { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+/* The tag check's swap (tagcheck.js): "rear view → from behind". */
+.tac-chip .tac-from { color: var(--text-muted); }
+.tac-chip .tac-from-unk { color: var(--pc-unk); }
+.tac-chip .tac-from-alt { color: var(--pc-alt); }
+.tac-chip .tac-arrow { align-self: center; display: flex; }
 .btn-small.desc-clear-btn { margin-top: auto; }
 .desc-image-box { height: auto; min-height: 144px; align-self: stretch; }
 /* Viewer SEND menu (viewercompare.js), above the button. */
@@ -5131,17 +5183,26 @@ textarea.fc-bg.fc-bg-row { padding-bottom: 30px; }
 .prompt-tools > #img2imgPresetsBtn { flex-grow: 1.18; }
 .prompt-hist-tags { font-weight: 600; opacity: 0.85; }
 /* Show UI hints off (Config > Interface): the grey how-to text goes, and the space it took. */
-body.no-ui-hints :is(.ui-hint, .cfg-hint, .mp-scene-hint, .model-hint, .lv-thumb-hint, .fc-note > span) { display: none !important; }
+/* Refiner while Hi-Res Fix is on (moresettings.js): dimmed, a tap says why. */
+.more-off > * { opacity: 0.45; pointer-events: none; }
+.more-refiner-off { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+body.no-ui-hints :is(.ui-hint, .cfg-hint, .mp-scene-hint, .model-hint, .lv-thumb-hint, .fc-note > span, .mp-api-link > .mp-note, .mp-external > .mp-note) { display: none !important; }
+/* Magic Prompt's main buttons: a two-row label split evenly ("COPY IMAGE INSTRUCTIONS / & OPEN CHATGPT"). */
+#llmGenerateBtn, #descGenerateBtn { text-wrap: balance; }
 body.no-ui-hints .fc-note { justify-content: flex-end; }
 /* The status bar's shadow, as Samsung Gallery's: 25% at the top, a smooth fade to nothing just under the bar (its
    height plus 6px); taps go through. Not while the bar is hidden. */
 #statusBarScrim { position: fixed; top: 0; left: 0; right: 0; height: calc(var(--safe-top, env(safe-area-inset-top, 0px)) + 6px); z-index: 9000; pointer-events: none;
     background: linear-gradient(to bottom, rgba(0, 0, 0, 0.247) 0%, rgba(0, 0, 0, 0.196) 13%, rgba(0, 0, 0, 0.153) 25%, rgba(0, 0, 0, 0.125) 33%, rgba(0, 0, 0, 0.11) 38%, rgba(0, 0, 0, 0.09) 46%, rgba(0, 0, 0, 0.067) 54%, rgba(0, 0, 0, 0.051) 62%, rgba(0, 0, 0, 0.031) 69%, rgba(0, 0, 0, 0.02) 77%, rgba(0, 0, 0, 0.012) 85%, rgba(0, 0, 0, 0.004) 92%, rgba(0, 0, 0, 0) 100%); }
 body.sb-hidden #statusBarScrim { display: none; }
+/* Debug Log's LIVE switch (11.2). */
+.dbg-live { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; color: var(--text-muted); }
 /* Recent Prompts: the whole entry's button, Forge Couple's mark, and the entry in a window. */
-.prompt-hist-row { position: relative; }
-.prompt-hist-row .prompt-hist-age { padding-right: 40px; }
-.prompt-hist-full { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.06); color: var(--text-muted); }
+/* Save / expand / Copy down the right side; the text kept clear of them (9.3, 9.06). */
+/* A button centres its content: a column from the top instead, so taller chips keep their text at the top. */
+.prompt-hist-row { position: relative; padding-right: 48px; min-height: 112px; flex: 0 0 auto; display: flex; flex-direction: column; justify-content: flex-start; }
+.prompt-hist-btns { position: absolute; top: 6px; bottom: 6px; right: 6px; display: flex; flex-direction: column; justify-content: space-between; }
+.prompt-hist-full { width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.06); color: var(--text-muted); }
 .prompt-hist-couple { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: rgba(0, 188, 212, 0.15); color: #4dd0e1; font-size: 10px; letter-spacing: 0.04em; vertical-align: 1px; }
 .prompt-hist-reg .t { overflow: hidden; text-overflow: ellipsis; }
 .pv-meta { display: flex; align-items: center; gap: 0; font-size: 12px; font-weight: 700; color: var(--text-muted); margin-bottom: 8px; text-transform: uppercase; }
@@ -5149,6 +5210,8 @@ body.sb-hidden #statusBarScrim { display: none; }
 .pv-box { margin-top: 5px; padding: 10px 12px; font-size: 14px; line-height: 1.45; word-break: break-word; white-space: pre-wrap; color: var(--text-main); user-select: text; -webkit-user-select: text; }
 .pv-reg-label { display: flex; align-items: center; gap: 6px; }
 .pv-reg-label .fc-dot { width: 9px; height: 9px; flex: 0 0 9px; }
+.pv-reg-label .pv-copy { margin-left: auto; width: 28px; height: 28px; flex: 0 0 28px; }
+.prompt-hist-current { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 9px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: var(--accent-primary); border: 1px solid var(--accent-primary); background: rgba(var(--accent-primary-rgb), 0.12); vertical-align: 1px; }
 /* Preset editor: number boxes, and what else the preset holds (several ADetailer passes / ControlNet units expand). */
 .pe-num { margin-top: 5px; text-align: center; }
 .pe-summary { padding: 4px 14px 6px; }
@@ -5176,16 +5239,35 @@ body.kb-up .dock-wrapper { visibility: hidden; }
 
 /* Reroll (wcreroll.js): the picks, kept (lock) or redrawn (dice, orange); the strip under the prompt box while armed. */
 .wc-reroll-label { font-size: 12px; font-weight: 800; letter-spacing: 0.5px; color: var(--text-muted); margin: 0 2px 10px; }
-.wc-pick { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: var(--bg-panel); cursor: pointer; flex-shrink: 0; }
+.wc-pick { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: var(--bg-panel); cursor: pointer; flex-shrink: 0; }
 .wc-pick-text { flex: 1; min-width: 0; }
-.wc-pick-text b { display: block; font-size: 14px; color: var(--text-main); }
-.wc-pick-text span { display: block; font-size: 12px; font-style: italic; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-pick-text b { display: block; font-size: 14px; line-height: 18px; color: var(--text-main); }
+.wc-pick-text span { display: block; font-size: 12px; line-height: 16px; font-style: italic; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wc-pick-btn { width: 40px; height: 40px; flex: 0 0 40px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-muted); pointer-events: none; }
 .wc-pick.redraw, .wc-pick.under { border-color: color-mix(in srgb, var(--accent-primary) 60%, var(--border-color)); }
 .wc-pick.redraw .wc-pick-keep, .wc-pick.under:not(.out) .wc-pick-keep { color: var(--accent-primary); border-color: var(--accent-primary); background: rgba(var(--accent-primary-rgb), 0.12); }
 /* Left out (the ban button): red, struck through; what's inside it too, dimmed. */
-.wc-pick .wc-pick-out { pointer-events: auto; cursor: pointer; }
+.wc-pick .wc-pick-out, .wc-pick .wc-pick-keep { pointer-events: auto; cursor: pointer; }
+/* A pick opened to its full text (wcreroll.js). */
+.wc-pick.open .wc-pick-text span { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+/* Shut: every chip three lines tall, the name up to two, the pick the rest (M8). */
+.wc-pick:not(.open) .wc-pick-text { height: 52px; overflow: hidden; }
+.wc-pick:not(.open) .wc-pick-text b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 18px; overflow-wrap: anywhere; }
+.wc-pick:not(.open) .wc-pick-text span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 16px; overflow-wrap: anywhere; }
+.wc-pick.name2:not(.open) .wc-pick-text span { -webkit-line-clamp: 1; }
+.wc-used-more { cursor: pointer; }
+/* Open, the text also goes under the buttons: they sit in the top-right corner, a spacer keeps their room. */
+.wc-pick-room { display: none; }
+.wc-pick.open { display: block; position: relative; }
+.wc-pick.open .wc-pick-room { display: block; float: right; width: 90px; height: 40px; margin-left: 8px; }
+.wc-pick.open .wc-pick-out { position: absolute; top: 10px; right: 62px; }
+.wc-pick.open .wc-pick-keep { position: absolute; top: 10px; right: 12px; }
 .wc-pick.out { border-color: rgba(244, 67, 54, 0.55); }
+.wc-pick.dropped { opacity: 0.55; cursor: default; }
+.wc-pick-text b .wc-pick-wc { font-style: normal; color: var(--pc-wc); }
+.wc-pick-text b .wc-pick-kw { font-style: normal; color: var(--pc-kw); }
+.wc-pick.no-out .wc-pick-out { visibility: hidden; }
+.wc-pick.dropped .wc-pick-btn { visibility: hidden; }
 .wc-pick.out .wc-pick-text b, .wc-pick.out .wc-pick-text span { text-decoration: line-through; }
 .wc-pick.out .wc-pick-out { color: #f44336; border-color: #f44336; background: rgba(244, 67, 54, 0.12); }
 .wc-reroll-head { font-size: 11px; font-weight: 800; letter-spacing: 0.5px; color: var(--text-muted); text-transform: uppercase; margin: 6px 2px 0; flex-shrink: 0; }
@@ -5194,10 +5276,25 @@ body.kb-up .dock-wrapper { visibility: hidden; }
 .wc-reroll-note { font-size: 12px; color: var(--text-muted); margin: 10px 2px 12px; }
 .wc-reroll-go:disabled { opacity: 0.5; }
 /* Show UI hints off: the note's gap kept by the button. */
-body.no-ui-hints .wc-reroll-go { margin-top: 12px; }
+body.no-ui-hints .wc-reroll-foot { margin-top: 12px; }
+body.no-ui-hints .wc-reroll-foot .wc-reroll-go { margin-top: 0; }
+#wcRerollModal .modal-content { max-height: calc(100% - 30px); }
 .wc-reroll-strip { display: flex; align-items: center; gap: 8px; margin-top: 5px; padding: 6px 6px 6px 12px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--accent-primary) 55%, var(--border-color)); background: rgba(var(--accent-primary-rgb), 0.1); color: var(--accent-primary); font-size: 13px; font-weight: 700; }
 .wc-reroll-strip > svg { flex-shrink: 0; }
 .wc-reroll-strip > span { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+/* Locks (wcreroll.js): the lock button cyan, the strip under the prompt box cyan. */
+.wc-reroll-foot { gap: 8px; flex-wrap: nowrap; align-items: stretch; }
+.wc-reroll-foot .btn-small { flex: 1 1 0; min-width: 0; height: auto; margin: 0; align-self: stretch; }
+.wc-pick.locked { border-color: color-mix(in srgb, var(--pc-wc) 60%, var(--border-color)); }
+.wc-pick.locked.under-lock { border-color: color-mix(in srgb, var(--pc-wc) 35%, var(--border-color)); }
+.wc-pick.locked .wc-pick-keep { color: var(--pc-wc); border-color: var(--pc-wc); background: color-mix(in srgb, var(--pc-wc) 14%, var(--bg-input)); }
+.wc-pick.locked.under-lock .wc-pick-keep { opacity: 0.55; }
+.wc-seed-strip { display: flex; align-items: center; gap: 8px; margin-top: 5px; padding: 6px 6px 6px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: rgba(255, 255, 255, 0.03); color: var(--text-muted); font-size: 13px; font-weight: 600; }
+.wc-seed-strip > svg { flex-shrink: 0; }
+.wc-seed-strip > span { flex: 1; min-width: 0; line-height: 1.3; cursor: pointer; }
+.wc-seed-strip > span b { color: var(--text-main); }
+.wc-seed-strip > button { width: 30px; height: 30px; flex: 0 0 30px; padding: 0; border: none; background: none; color: var(--text-muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.wc-lock-strip { border-color: color-mix(in srgb, var(--pc-wc) 55%, var(--border-color)); background: color-mix(in srgb, var(--pc-wc) 10%, transparent); color: var(--pc-wc); }
 .wc-reroll-strip > button { width: 30px; height: 30px; flex: 0 0 30px; padding: 0; border: none; background: none; color: var(--text-muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 
 /* Versions and Recently deleted (wchistory.js); the UNDO bar after a delete. */
@@ -5217,7 +5314,7 @@ body.no-ui-hints .wc-reroll-go { margin-top: 12px; }
 .wc-snack > button { border: none; background: none; padding: 4px 2px; color: var(--accent-primary); font: inherit; font-size: 13px; font-weight: 800; letter-spacing: 0.5px; cursor: pointer; }
 
 /* Wildcards search: empty, only the search-in button needs room (the clear button shows once there's text). */
-#wcSearch:placeholder-shown { padding-right: 42px !important; }
+#wcSearch:placeholder-shown, #wxpSearch:placeholder-shown { padding-right: 42px !important; }
 /* DELETED (Advanced tools row): its icon fills its box, so a little more space than CHECK's and TRY's. */
 
 /* Wildcard editor: A-Z beside the options label (wildcards.js sortOptions()). */
@@ -5231,6 +5328,29 @@ input:disabled[id$="_width"], input:disabled[id$="_height"] { opacity: 0.4; }
 
 /* Only if: the ON / NOT button as tall as the label box beside it. */
 .wx-cond .wx-sel { align-self: stretch; display: flex; align-items: center; }
+/* OR in conditions (wclist.js): a row with alternatives, boxed. */
+.wx-cond-hint { margin: 0 0 6px; }
+.wx-or { flex: 0 0 auto; align-self: stretch; border: 1px solid var(--border-color); border-radius: 8px; padding: 6px 8px; background: transparent; color: var(--text-muted); font-size: 12px; }
+.wx-grp { border: 1px solid var(--border-color); border-radius: 10px; padding: 8px 8px 2px; margin: 0 0 6px; }
+.wx-or-sep { font-size: 11px; color: var(--text-muted); margin: -2px 0 4px 4px; letter-spacing: 0.5px; }
+.wx-grp .wx-add-or { margin: 0 0 6px; }
+/* TRY: tags that came from wildcards (wcadvanced.js). */
+.wc-try-wc { color: var(--pc-wc); }
+/* TRY's box: always 6 lines (it doesn't give way to the result), scrolling inside. */
+/* Exactly 6 lines: the bottom gap is a border in the box's color (text never shows in it, as it would in padding);
+   the outline is a shadow all round. */
+#wcTryText { flex: 0 0 auto; box-sizing: border-box; font-size: 14px; line-height: normal; padding: 12px 12px 0; border: 0; border-bottom: 12px solid var(--bg-input); box-shadow: 0 0 0 1px var(--border-color); height: calc(6lh + 24px); min-height: calc(6lh + 24px); overflow-y: auto; }
+#wcTryText:focus { border-bottom-color: var(--bg-input-focus); box-shadow: 0 0 0 1px var(--accent-primary); }
+/* The result: exactly 12 lines, scrolling inside. */
+.wc-try-result .wc-try-res { font-size: 14px; line-height: normal; height: 12lh; overflow-y: auto; overscroll-behavior: contain; }
+#wcTryOut .wc-tree { font-size: 14px; line-height: normal; }
+.wc-try-neg { justify-content: space-between; margin: 10px 0 0; }
+/* Room for all of it on a phone (other windows keep 85%). */
+#wcTryModal .modal-content { max-height: 95%; }
+.wc-try-result { padding-top: 10px; padding-bottom: 10px; }
+.wc-try-copy:disabled { opacity: 0.45; }
+/* DETAILS: wildcards cyan, variables and rules in their prompt colors. */
+.wc-tree .t-wc { color: var(--pc-wc); } .wc-tree .t-var { color: var(--pc-var); } .wc-tree .t-kw { color: var(--pc-kw); } .wc-tree .t-arrow { color: var(--text-muted); }
 
 /* Import preview (wcimport.js): imported ones highlighted, tapped-out ones dimmed. */
 .wi-row.on { cursor: pointer; border-color: color-mix(in srgb, var(--accent-primary) 55%, var(--border-color)); }
@@ -5259,13 +5379,13 @@ input:disabled[id$="_width"], input:disabled[id$="_height"] { opacity: 0.4; }
 .wr-btns button { flex: 1; padding: 10px 12px; }
 .wr-btns .wr-add { background: var(--accent-gradient); color: #fff; border: none; }
 
-/* Wildcards' Advanced row (p408): CHECK keeps to one line (a red border when its count doesn't fit); import/export icons. */
+/* Wildcards' Advanced row: CHECK keeps to one line (a red border when its count doesn't fit); import/export icons. */
 .wc-check-btn { white-space: nowrap; min-width: 0; }
 .wc-check-btn > svg, .wc-check-btn > .wc-count-bad { flex-shrink: 0; }
 .wc-check-btn.wc-check-flag { box-shadow: inset 0 0 0 2px #f44336; }
 .wc-io-btn { flex: 0 0 48px; padding: 0; justify-content: center; align-self: stretch; }
 
-/* Versions / Recently deleted when empty (p409): an icon, a short title and one muted line. */
+/* Versions / Recently deleted when empty: an icon, a short title and one muted line. */
 .wv-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 8px 6px; text-align: center; }
 .wv-empty svg { color: var(--text-muted); opacity: 0.7; }
 .wv-empty b { font-size: 15px; font-weight: 700; color: var(--text-main); }
@@ -5278,12 +5398,12 @@ input:disabled[id$="_width"], input:disabled[id$="_height"] { opacity: 0.4; }
 .thumb-menu-box { position: fixed; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6); }
 .thumb-menu-box .btn-small { justify-content: flex-start; gap: 8px; padding: 10px 14px; white-space: nowrap; }
 
-/* Held editor boxes (item 80): the pill inside the bottom edge, the text fading out behind it. */
+/* Held editor boxes: the pill inside the bottom edge, the text fading out behind it. */
 .cap-wrap { position: relative; }
 .cap-wrap > textarea.cap-held { padding-bottom: 28px; overflow-y: auto; }
 .cap-wrap.capped::after { content: ''; position: absolute; left: 1px; right: 1px; bottom: 1px; height: 40px; border-radius: 0 0 var(--radius-sm, 10px) var(--radius-sm, 10px); background: linear-gradient(transparent, var(--bg-input, #000) 75%); pointer-events: none; }
 .cap-btn { position: absolute; left: 50%; bottom: -1px; transform: translateX(-50%); z-index: 1; display: flex; align-items: center; gap: 4px; padding: 3px 12px 4px; border-radius: 10px 10px 0 0; border: 1px solid var(--border-color); border-bottom: none; background: var(--bg-panel); color: var(--text-muted); font: inherit; font-size: 11px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; cursor: pointer; }
-/* Analyze, a Forge Couple image (item 81). */
+/* Analyze, a Forge Couple image. */
 .fc-ana-sum { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 2px; }
 .fc-ana-sum span { font-size: 10.5px; font-weight: 700; letter-spacing: .03em; padding: 2px 6px; border-radius: 5px; background: rgba(77, 208, 225, .12); color: #4dd0e1; }
 .fc-ana-reg { border: 1px solid var(--border-color); border-radius: 10px; padding: 8px 10px; margin-top: 8px; background: rgba(0, 0, 0, .25); }
@@ -5300,10 +5420,10 @@ input:disabled[id$="_width"], input:disabled[id$="_height"] { opacity: 0.4; }
 .fc-ana-kv { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 11.5px; }
 .fc-ana-kv b { color: var(--text-muted); font-weight: 700; font-size: 10.5px; letter-spacing: .03em; }
 
-/* History selection bar (item 58): the viewer's round buttons, spread across. */
+/* History selection bar: the viewer's round buttons, spread across. */
 #galSelectBar { justify-content: space-around; padding: 0 12px; }
 #galSelectBar .fs-act:disabled { opacity: 0.4; }
-/* Viewer trash: greyed for a favourite (item 48); a red ring while a second tap would delete (item 57). */
+/* Viewer trash: greyed for a favourite; a red ring while a second tap would delete. */
 .btn-icon.fs-act.fs-delete:disabled { opacity: 0.3; filter: grayscale(1); }
 .btn-icon.fs-act.fs-delete.armed { box-shadow: 0 0 0 2px #f44336; }
 /* Analyze: the prompt and negative coloured (LoRA tags, wildcard syntax). */
@@ -5311,18 +5431,18 @@ input:disabled[id$="_width"], input:disabled[id$="_height"] { opacity: 0.4; }
 .ana-colour .lo, .fc-ana-reg .t .lo { color: var(--accent-primary); }
 .ana-colour .wc, .fc-ana-reg .t .wc { color: #4dd0e1; }
 
-/* Style favourites (item 76): the LoRA list's star. A missing wildcard in the style editor (item 65). */
+/* Style favourites: the LoRA list's star. A missing wildcard in the style editor. */
 .style-row .lora-btn-star { color: var(--text-muted); }
 .style-row .lora-btn-star.on { color: #ffc107; }
 .st-wc-missing { margin: 6px 0 0; color: #f44336; font-size: 12px; line-height: 1.4; display: flex; gap: 6px; align-items: flex-start; }
 .st-wc-missing svg { flex: 0 0 auto; margin-top: 2px; }
 .st-wc-missing .wc-token { overflow-wrap: anywhere; }
 
-/* Couple style editor (item 37): what picking it does, across the window. */
+/* Couple style editor: what picking it does, across the window. */
 .st-fc-banner { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 800; letter-spacing: .04em; text-align: center; color: var(--accent-primary); background: rgba(var(--accent-primary-rgb), 0.15); }
 .st-fc-banner svg { flex: 0 0 auto; }
 
-/* Export Wildcards (item 21): picked rows as the list's selected ones, no tick. */
+/* Export Wildcards: picked rows as the list's selected ones, no tick. */
 .wxp-content { max-height: 85vh; display: flex; flex-direction: column; }
 .wxp-ext { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--text-muted); font-size: 14px; pointer-events: none; }
 .wxp-list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; }
@@ -5332,7 +5452,7 @@ input:disabled[id$="_width"], input:disabled[id$="_height"] { opacity: 0.4; }
 .wxp-row .need { font-size: 10.5px; font-weight: 800; letter-spacing: .04em; color: var(--accent-primary); }
 .wxp-row .c { font-size: 11px; font-weight: 700; color: #4dd0e1; background: rgba(77, 208, 225, .12); padding: 1px 6px; border-radius: 6px; }
 
-/* Wildcards delete mode (item 83): the count and select-all circle in place of BASIC / ADVANCED, as History's. */
+/* Wildcards delete mode: the count and select-all circle in place of BASIC / ADVANCED, as History's. */
 #wcModeRow { position: relative; display: flex; gap: 8px; align-items: stretch; margin: 0 0 12px; }
 #wcModeSeg { flex: 1 1 auto; min-width: 0; }
 body.wc-selecting #wcModeRow > .wc-fav-filter { visibility: hidden; }
@@ -5344,7 +5464,7 @@ body.wc-selecting .wc-sel-head { display: flex; }
 #wcSelAll.all .gal-select-ring { display: none; }
 #wcSelAll .gal-tick { position: relative; top: auto; left: auto; }
 
-/* Export Wildcards selection (item 84): the count and select-all circle under the search, lined up with the circles on
+/* Export Wildcards selection: the count and select-all circle under the search, lined up with the circles on
    group headers; a circle is empty, ticked (all) or has a dash (some). */
 .wxp-head { display: flex; align-items: center; justify-content: flex-end; gap: 12px; height: 34px; margin: -6px 0 4px; }
 #wxpAll, .wxp-gring { width: 34px; height: 38px; padding: 0; border: none; background: transparent; display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
@@ -5366,7 +5486,7 @@ body.wc-selecting .wc-sel-head { display: flex; }
 .wxp-menu .btn-small:disabled { opacity: 0.4; }
 .wxp-menu hr { border: none; border-top: 1px solid var(--border-color); margin: 4px 6px; }
 
-/* ADetailer chip names (item 9): a second line under the pass number and checkbox, centered, in the labels' font,
+/* ADetailer chip names: a second line under the pass number and checkbox, centered, in the labels' font,
    1.5px down (a transform: positions snap to whole pixels) so its letters sit midway between the checkbox and the tile's bottom edge. */
 .ad-pass-name { display: none; }
 body.ad-chip-names .ad-pass-chip { flex-wrap: wrap; row-gap: 4px; align-content: center; min-height: 52px; }
@@ -5375,23 +5495,44 @@ body.ad-chip-names .ad-pass-name, .ad-chip-preview .ad-pass-name { display: bloc
 .ad-chip-preview { flex-wrap: wrap; row-gap: 4px; align-content: center; min-height: 52px; flex: 0 0 auto; cursor: default; }
 .ad-chip-name-input.full { border-color: var(--danger, #ff5252); }
 
-/* Color-coded prompts (item 77): a clear colored copy over the box (taps go through), the box's own text clear. */
-:root { --pc-brk: rgba(255, 255, 255, 0.16); --pc-d0: #ffd54f; --pc-d1: #da70d6; --pc-d2: #4fc3f7; --pc-bad: #e53935; --pc-badfg: #fff; --pc-wt: #9ccc65; --pc-lo: #ff9800; --pc-wc: #4dd0e1; --pc-kw: #b388ff; --pc-ch: #ff8a80; --pc-lab: #90a4ae; --pc-warn: #ffb300; --pc-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M0 3.8 Q2.25 0.8 4.5 3.8 T9 3.8' fill='none' stroke='%23ffb300' stroke-width='1.6'/%3E%3C/svg%3E"); }
-[data-theme="light"] { --pc-brk: rgba(0, 0, 0, 0.1); --pc-d0: #b8860b; --pc-d1: #a0309f; --pc-d2: #0277bd; --pc-bad: #d32f2f; --pc-wt: #558b2f; --pc-lo: #e65100; --pc-wc: #00838f; --pc-kw: #6a1b9a; --pc-ch: #d9534f; --pc-lab: #607d8b; --pc-warn: #e69500; --pc-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M0 3.8 Q2.25 0.8 4.5 3.8 T9 3.8' fill='none' stroke='%23e69500' stroke-width='1.6'/%3E%3C/svg%3E"); }
+/* Color-coded prompts: a clear colored copy over the box (taps go through), the box's own text clear. */
+:root { --pc-unk: #ff3b30; --pc-alt: #ffb300; --pc-var: #8c9eff; --pc-varn: rgba(140, 158, 255, 0.55); --pc-brk: rgba(255, 255, 255, 0.16); --pc-d0: #ffd54f; --pc-d1: #da70d6; --pc-d2: #4fc3f7; --pc-bad: #e53935; --pc-badfg: #fff; --pc-wt: #9ccc65; --pc-lo: #ff9800; --pc-wc: #4dd0e1; --pc-kw: #b388ff; --pc-ch: #ff8a80; --pc-lab: #90a4ae; --pc-warn: #ffb300; --pc-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M0 3.8 Q2.25 0.8 4.5 3.8 T9 3.8' fill='none' stroke='%23ffb300' stroke-width='1.6'/%3E%3C/svg%3E"); }
+[data-theme="light"] { --pc-unk: #d50000; --pc-alt: #e69500; --pc-var: #3949ab; --pc-varn: rgba(57, 73, 171, 0.6); --pc-brk: rgba(0, 0, 0, 0.1); --pc-d0: #b8860b; --pc-d1: #a0309f; --pc-d2: #0277bd; --pc-bad: #d32f2f; --pc-wt: #558b2f; --pc-lo: #e65100; --pc-wc: #00838f; --pc-kw: #6a1b9a; --pc-ch: #d9534f; --pc-lab: #607d8b; --pc-warn: #e69500; --pc-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M0 3.8 Q2.25 0.8 4.5 3.8 T9 3.8' fill='none' stroke='%23e69500' stroke-width='1.6'/%3E%3C/svg%3E"); }
 .pc-view { position: absolute; margin: 0; background: transparent; pointer-events: none; overflow: hidden; white-space: pre-wrap; border-style: solid; border-color: transparent; color: var(--text-main); box-sizing: border-box; }
 /* Both layers at exactly their CSS size: Android's WebView can enlarge page text but not a text box, so the colored text
    would draw wider than the box's own and the caret drift behind it (promptcolors.js also checks and corrects). */
+/* Modules Override (Anima, Qwen, Flux, Krea, Inpaint, img2img): hidden with Show modules override off (cfg.js); the
+   space under the last row is the box's own padding, as at the sides. */
+body.no-modules .modules-box { display: none !important; }
+.modules-box > [id^="grp-"] > .col { margin-bottom: 0 !important; }
+.modules-box > [id^="grp-"] > .col > .row:last-child { margin-bottom: 0 !important; }
+/* A LoRA or variant whose trigger words are in a Forge Couple region: a dot in its color (lora.js regionDot()). */
+.lr-region-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; flex: 0 0 auto; }
+/* An ADetailer pass's ControlNet area on a tab ControlNet isn't shown for (showfor.js). */
+.adetailer-cn-section.cn-off { display: none !important; }
+/* Show ADetailer / ControlNet / Forge Couple per model (showfor.js). */
+.show-for-manage { width: auto; flex: 0 0 auto; gap: 10px; align-items: center; }
+.show-for-count { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
+.show-for-note { color: var(--text-muted); font-size: 13px; margin: 0 0 12px; }
+.show-for-rows { gap: 14px; padding: 4px 2px 6px; }
+.show-for-row { justify-content: space-between; align-items: center; }
+.show-for-row .cfg-opt { margin: 0; color: var(--text-main); text-transform: none; font-size: var(--fs-body, 15px); font-weight: 500; }
+.show-for-foot { color: var(--text-muted); font-size: 13px; margin: 14px 0 0; }
 .pc-view, textarea.pc-on { -webkit-text-size-adjust: none; text-size-adjust: none; }
+/* [tag:0.5]'s wave in a prompt box's layer (promptcolors.js hlWaves()): one piece per line, under the text. */
 .pc-view .pc-wv { position: absolute; height: 6px; background: var(--pc-wave) repeat-x left top / 9px 6px; pointer-events: none; }
 textarea.pc-on { color: transparent !important; -webkit-text-fill-color: transparent; caret-color: var(--text-main); }
 textarea.pc-on::placeholder { color: var(--text-muted); -webkit-text-fill-color: var(--text-muted); }
 textarea.pc-on::selection { -webkit-text-fill-color: transparent; background: rgba(var(--accent-primary-rgb), 0.35); }
-/* No bold or padding in the copy: it must take exactly the room the box's own text does. */
+/* No bold or padding in the copy: it must take exactly the room the box's own text does. The prompt boxes' layer itself
+   is one run of text colored by ::highlight() (promptcolors.js, from these rules); the spans are for the other places
+   and WebViews without it. */
 :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-d0 { color: var(--pc-d0); } :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-d1 { color: var(--pc-d1); } :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-d2 { color: var(--pc-d2); }
 :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-bad { color: var(--pc-badfg); background: var(--pc-bad); border-radius: 3px; }
 :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-wt { color: var(--pc-wt); } :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-lo { color: var(--pc-lo); }
 :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) :is(.pc-wc, .pc-pipe) { color: var(--pc-wc); }
 :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) :is(.pc-wcb, .pc-wcin) { color: var(--pc-ch); }
+:is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-var { color: var(--pc-var); } :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-varn { color: var(--pc-varn); }
 :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-wc.pc-wcin { color: var(--pc-wc); }
 :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-kw { color: var(--pc-kw); } :is(.pc-view, .pc-legend, .wx-text, .ana-colour, .fc-ana-reg .t, .pc-text) .pc-cm { color: var(--text-muted); }
 .pc-view.pc-muted, .pc-view.pc-muted * { color: var(--text-muted) !important; background: none !important; }
@@ -5402,7 +5543,7 @@ textarea.pc-on::selection { -webkit-text-fill-color: transparent; background: rg
 .pc-legend b { font-family: monospace; font-size: 15px; }
 .pc-legend .pc-bad { padding: 0 3px; }
 
-/* Gallery columns (item 82): AUTO fits tiles of about 115px, never fewer than 3; or a set 3 / 4 / 5. */
+/* Gallery columns: AUTO fits tiles of about 115px, never fewer than 3; or a set 3 / 4 / 5. */
 .gal-cols-seg { display: flex; gap: 4px; flex-shrink: 0; }
 .gal-cols-seg .toggle-opt { padding: 6px 10px; min-width: 34px; font-size: 11px; }
 #savedGalleryGrid { grid-template-columns: repeat(auto-fill, minmax(min(115px, calc((100% - 8px) / 3)), 1fr)); }
@@ -5420,7 +5561,7 @@ body.gal-cols-5 #savedGalleryGrid { grid-template-columns: repeat(5, 1fr); }
 .fc-ana-reg .t.ana-collapsed { max-height: 68px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent); mask-image: linear-gradient(to bottom, #000 60%, transparent); }
 .fc-ana-reg > .ana-more-btn { margin-top: 4px; }
 
-/* ---- Queue tab (item 79) ---- */
+/* ---- Queue tab ---- */
 #queueProgressBox { display: flex; align-items: flex-end; line-height: 0.83; }
 .queue-label .q-count { font-size: 0.88em; font-weight: 700; color: var(--text-muted); margin-left: 8px; }
 .qc { position: relative; overflow: hidden; align-items: stretch; gap: 10px; min-height: 84px; box-sizing: border-box; padding: 10px 10px 10px 12px; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -5477,7 +5618,7 @@ body.qc-dragging { overscroll-behavior: none; }
 /* Narrow phones: PROMPT without its robot, the buttons beside it a little closer. */
 @media (max-width: 359px) { .btn-small.magic-btn svg { width: 0; margin-right: -4px; } .mp-btns { gap: 5px; } }
 
-/* Sorting (item 85): the button at the end of a search row, and its menu. */
+/* Sorting: the button at the end of a search row, and its menu. */
 .sort-btn { flex: 0 0 auto; }
 .sort-menu-h { font-size: 11px; font-weight: 800; letter-spacing: .06em; color: var(--text-muted); padding: 6px 10px 4px; }
 .sort-menu .btn-small .sort-ck { margin-left: auto; }
@@ -5797,6 +5938,17 @@ body.no-ui-hints .civ-hint { display: none; }
 
 /* ---- model window: the page link on the maker line ---- */
 #civModelMeta { align-items: center; }
+#upscaleCropRow.is-disabled { opacity: .45; pointer-events: none; }
+.civ-meta-by { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; padding: 0; color: var(--accent-primary); font: inherit; font-weight: 700; cursor: pointer; min-width: 0; }
+.civ-by { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.civ-by-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 10px; border-radius: 15px; border: 1px solid var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 14%, transparent); color: var(--accent-primary); font-size: 13px; font-weight: 700; min-width: 0; max-width: 100%; }
+.civ-by-chip b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.civ-by-chip button { display: inline-flex; background: none; border: none; padding: 4px; color: inherit; cursor: pointer; }
+#civByN { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.hr-size-hint { text-align: center; color: var(--text-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.5px; margin-top: 8px; }
+#view-cfg .cfg-use { font-size: 13px; color: var(--text-muted); line-height: 1.4; }
+#view-cfg .cfg-use-row { margin-top: -6px; }
+#cfgKeepBeforeClear:disabled { opacity: .45; pointer-events: none; }
 .civ-meta-page { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; background: none; border: none; padding: 4px 0 4px 8px; color: var(--accent-primary); font-size: 11px; font-weight: 800; font-family: inherit; cursor: pointer; white-space: nowrap; }
 
 /* ---- Filters window centred: OVER on one row ---- */
@@ -5814,6 +5966,7 @@ body.no-ui-hints .civ-hint { display: none; }
 .fx-list { overflow-y: auto; flex: 1 1 auto; min-height: 0; }
 .fx-all { width: 100%; height: 42px; margin-bottom: 4px; color: #ff9800; border-color: rgba(255, 152, 0, 0.35); background: rgba(255, 152, 0, 0.05); }
 .fx-group { font-size: 10px; font-weight: 800; letter-spacing: 0.6px; color: var(--text-muted); margin: 10px 2px 6px; }
+.fx-cmd { font-family: monospace; background: rgba(255, 255, 255, .06); padding: 6px 8px; border-radius: 8px; margin: 4px 0; overflow-wrap: anywhere; }
 .fx-install .fx-btns .btn-small { flex: 1; }
 .fx-row { padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 12px; margin-bottom: 8px; }
 .fx-name { font-weight: 700; color: var(--text-main); font-size: 14px; }
@@ -5904,25 +6057,48 @@ body.no-ui-hints #loraVariantEditor .lv-thumb-btns { margin-top: auto; }
 body.no-ui-hints #loraVariantEditor .lv-thumb-btns .btn-small { height: 28px; }
 
 /* ---- Learned Clothing Words ---- */
-#lcwModal .modal-content { display: flex; flex-direction: column; }
+#lcwModal, #tkwModal { padding-top: 24px; }
+#lcwModal .modal-content, #tkwModal .modal-content { display: flex; flex-direction: column; max-height: calc(100% - 34px); }
 .lcw-hint { margin: -4px 0 10px; }
 .lcw-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-.lcw-row, .lcw-add { display: flex; gap: 8px; align-items: center; }
-.lcw-row { background: var(--bg-input); border: 1px solid var(--border-color); border-radius: 10px; padding: 6px 6px 6px 12px; }
-.lcw-word { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.lcw-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lcw-add #lcwWord { flex: 1 1 100%; }
+.lcw-add .lcw-kind.model-picker-trigger { flex: 1 1 auto; width: auto; }
+/* One height for every row: the word on top, its kind / labels / delete under it. */
+.lcw-row { background: var(--bg-input); border: 1px solid var(--border-color); border-radius: 12px; padding: 8px 6px 6px 14px; height: 72px; box-sizing: border-box; flex: 0 0 auto; }
+.lcw-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lcw-word { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.3; padding-right: 8px; }
+.lcw-bot { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-width: 0; }
+.lcw-info { flex: 1; min-width: 0; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcw-info .lcw-flag { display: inline; margin: 0; font-size: 12px; }
+.lcw-kind.model-picker-trigger.lcw-pill { flex: 0 0 auto; width: auto; max-width: 60%; height: 30px; min-height: 0; margin: 0; padding: 0 12px; border-radius: 15px; background: transparent; font-size: 12px; font-weight: 700; }
+.lcw-pill .model-picker-trigger-primary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: inherit; font-size: 13px; font-weight: 700; line-height: 1.2; }
+.lcw-pill.lcw-g-clothing { border-color: var(--accent-primary); color: var(--accent-primary); }
+.lcw-pill.lcw-g-places { border-color: #4caf50; color: #4caf50; }
+.lcw-pill.lcw-g-held { border-color: #ffb300; color: #ffb300; }
+.lcw-pill.lcw-g-time { border-color: #7e8cff; color: #7e8cff; }
+.lcw-pill.lcw-g-other { border-color: var(--border-color); color: var(--text-muted); }
+.lcw-row.open { height: auto; }
+.lcw-row.open .lcw-word, .lcw-row.open .lcw-info { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; }
+.lcw-row.open .lcw-bot { align-items: flex-start; }
+.lcw-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 0 10px; flex: none; }
+.lcw-chips::-webkit-scrollbar { display: none; }
+.lcw-chips .civ-chip { flex: 0 0 auto; white-space: nowrap; }
 .lcw-kind.model-picker-trigger { flex: 0 0 124px; width: 124px; height: 38px; min-height: 0; margin: 0; padding: 0 12px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; font-size: 14px; }
 .lcw-kind .model-picker-trigger-primary { line-height: 1.2; }
-.lcw-del { flex: 0 0 36px; height: 36px; display: flex; align-items: center; justify-content: center; background: rgba(244, 67, 54, 0.15); color: #f44336; border: none; border-radius: 8px; cursor: pointer; }
+.lcw-del { flex: 0 0 34px; height: 32px; display: flex; align-items: center; justify-content: center; background: none; color: #f44336; border: none; border-radius: 8px; cursor: pointer; }
 .lcw-add { margin-top: 12px; }
 .lcw-add input { flex: 1; min-width: 0; height: 40px; }
+/* Class Words: Singular and Plural under the class and ADD. */
+.lcw-add .acw-sp { flex: 1 1 100%; display: flex; gap: 8px; }
 .lcw-addbtn { flex: 0 0 64px; height: 40px; }
 .btn-small.btn-cancel.lcw-clear { color: #f44336; }
-.lcw-empty { color: var(--text-muted); font-size: 14px; text-align: center; padding: 18px 0; }
+.lcw-empty { padding: 18px 0; }
 
 /* ---- Learned Words: fits the window, filter button ---- */
-#lcwModal .modal-content > * { flex: 0 0 auto; }
-#lcwModal .modal-content > .scroll-indicator-wrap { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
-#lcwModal .lcw-list { flex: 0 1 auto; min-height: 0; }
+#lcwModal .modal-content > *, #tkwModal .modal-content > * { flex: 0 0 auto; }
+#lcwModal .modal-content > .scroll-indicator-wrap, #tkwModal .modal-content > .scroll-indicator-wrap { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+#lcwModal .lcw-list, #tkwModal .lcw-list { flex: 0 1 auto; min-height: 0; }
 .wc-fav-filter.lcw-filter.active { color: var(--accent-primary); border-color: var(--accent-primary); background: color-mix(in srgb, var(--accent-primary) 14%, var(--bg-input)); }
 
 /* ---- Batch C ---- */
@@ -5951,8 +6127,8 @@ body.no-ui-hints #loraVariantEditor .lv-thumb-btns .btn-small { height: 28px; }
 [data-theme="light"] .lora-arch-tag { background: rgba(0, 0, 0, .08); color: #555; }
 
 /* ---- Learned Words round 2 ---- */
-#lcwModal .lcw-hint { margin-top: 0; }
-#lcwModal .lcw-search { margin: 0 0 10px; gap: 8px; }
+#lcwModal .lcw-hint, #acwModal .lcw-hint, #tkwModal .lcw-hint { margin-top: 0; }  /* content 10px under the title, as every window */
+#lcwModal .lcw-search, #tkwModal .lcw-search { margin: 0 0 10px; gap: 8px; }
 .lcw-label { display: block; margin: 0 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--text-muted); }
 .lcw-areas { display: flex; flex-wrap: wrap; gap: 6px; }
 .lcw-areas .civ-chip { flex: 1 1 auto; justify-content: center; text-align: center; }
@@ -5962,7 +6138,12 @@ body.no-ui-hints #loraVariantEditor .lv-thumb-btns .btn-small { height: 28px; }
 .lora-archived .lora-item-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lora-arch-going { background: rgba(255, 152, 0, .2); color: var(--accent-primary); }
 .lora-arch-see .arch-pct { margin-left: 4px; }
-#lcwModal .lcw-head-clear { flex: none; width: auto; padding: 8px 14px; font-size: 12px; color: #f44336; border-color: rgba(244, 67, 54, 0.35); background: rgba(244, 67, 54, 0.06); }
+#lcwModal .lcw-builtin-btn { flex: none; width: 42px; height: 42px; min-height: 0; padding: 0; margin: 0 8px 0 auto; display: flex; align-items: center; justify-content: center; border-radius: 10px; }
+#lcwModal .lcw-builtin-btn.on { color: var(--accent-primary); border-color: var(--accent-primary); background: rgba(255, 152, 0, 0.12); }
+#lcwModal.lcw-builtin .lcw-head-clear { visibility: hidden; }
+#lcwModal.lcw-builtin .lcw-add { display: none; }
+.lcw-pill.lcw-ro { pointer-events: none; }
+#lcwModal .lcw-head-clear, #tkwModal .lcw-head-clear { flex: none; width: auto; padding: 8px 14px; font-size: 12px; color: #f44336; border-color: rgba(244, 67, 54, 0.35); background: rgba(244, 67, 54, 0.06); }
 .lora-btn-archdel { color: #f44336 !important; }
 .lora-archived .lora-btn-archdel { opacity: 1; }
 .civ-arch-btns { gap: 6px; flex: 0 0 auto; }
@@ -5997,6 +6178,9 @@ button.lora-arch-see { border: none; font-family: inherit; cursor: pointer; disp
 .civ-dl-top { display: block; }
 .civ-dl-top::after { content: ''; display: block; clear: both; }
 .civ-dl-t { display: block; min-width: 0; }
+.civ-dl-err span { overflow-wrap: anywhere; word-break: break-word; }
+.civ-dl-more { all: unset; display: inline-flex; align-items: center; gap: 3px; margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--accent-primary); cursor: pointer; }
+.civ-dl-full span { font-size: 12px; }
 .civ-dl-top .civ-dl-t > b { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .civ-dl-r { float: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding-top: 1px; margin: 0 0 4px 10px; }
 .civ-st-run { color: var(--accent-primary); }
@@ -6073,6 +6257,17 @@ button.lora-arch-see { border: none; font-family: inherit; cursor: pointer; disp
 .wc-labels { border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-panel); padding: 10px 12px; }
 .wc-labels-head { all: unset; display: flex; width: 100%; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; color: var(--text-main); cursor: pointer; }
 .wc-labels-g { margin-top: 8px; }
+.wc-reset-btn { height: 32px; padding: 0 10px; font-size: 13px; gap: 4px; }
+.wc-labels .lr-sub { font-size: 11px; letter-spacing: .5px; color: var(--text-muted); text-transform: uppercase; font-weight: 700; margin: 12px 0 0; }
+.wc-labels .lr-sub:first-child { margin-top: 8px; }
+.wc-labels-g span[data-pop] { cursor: pointer; }
+.wc-labels-g span.lr-on { border-color: var(--accent-primary); color: var(--accent-primary); }
+.wc-labels-g span.lr-out { border-style: dashed; }
+.wc-labels .lr-pop { margin: 2px 0 6px; padding: 6px 10px; border: 1px solid var(--accent-primary); border-radius: 8px; background: var(--bg-input); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.wc-labels .lr-pop i { font-style: normal; color: var(--text-muted); }
+.wc-labels .lr-why { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.wc-labels-g .lr-pop, .wc-labels-g .lr-pop div, .wc-labels-g .lr-why { text-transform: none; letter-spacing: normal; margin-bottom: 0; }
+.wc-labels-g .lr-pop, .wc-labels-g .lr-pop div { font-size: 13px; color: var(--text-main); }
 .wc-labels-g div { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
 .wc-labels-g span { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border-color); margin: 0 4px 4px 0; color: var(--text-main); }
 
@@ -6115,3 +6310,183 @@ button.lora-arch-see { border: none; font-family: inherit; cursor: pointer; disp
 .wxp-main.scroll-indicator-wrap .wxp-list { flex: 1 1 auto; min-width: 0; }
 .wxp-row .wxp-open { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 36px; align-self: stretch; margin: 0 -12px 0 0; padding: 0; background: none; border: none; color: inherit; box-shadow: none; min-width: 0; }
 .wxp-content.detail .wxp-main, .wxp-content.detail .wc-search-row, .wxp-content.detail .wxp-head { display: none !important; }
+
+/* Inpaint full screen (InpFullscreen, editor.js). Above the dock, under windows. */
+.inp-fs { position: fixed; inset: 0; z-index: 150; background: #000; display: flex; flex-direction: column; }
+.inp-fs.hidden { display: none; }
+.inp-fs-stage { flex: 1; min-height: 0; position: relative; display: flex; }
+.inp-fs-stage #paintBox { width: 100% !important; height: 100%; margin: 0 !important; border: 0 !important; border-radius: 0 !important; padding: 0 !important; display: flex; align-items: center; justify-content: center; }
+.inp-fs-stage #paintCanvas { border-radius: 0 !important; flex: none; }
+.inp-fs-stage #maskToolButtons { top: calc(10px + env(safe-area-inset-top, 0px)) !important; bottom: auto !important; right: 12px !important; }
+body.inp-fs-open #paintFsWrap, body.inp-fs-open #paintFsBtn, body.inp-fs-open #paintUndoBtn, body.inp-fs-open #paintBox .paint-tl { display: none !important; }
+body.inp-fs-open .brush-size-preview { z-index: 160; }
+.inp-fs-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px calc(14px + env(safe-area-inset-bottom, 0px)); background: rgba(20, 20, 24, 0.94); border-top: 1px solid var(--border-color); }
+.inp-fs-size { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.inp-fs-size-top { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-muted); }
+.inp-fs-size-top span:last-child { color: var(--accent-primary); }
+
+/* Config: a Forge setting changed but not in use yet (forgesys.js paintSettings): shown with hints off too. */
+.cfg-pend { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 5px; font-size: 12px; color: #ff9800; }
+.cfg-pend.hidden { display: none; }
+.cfg-pend .btn-small { width: auto; margin: 0; padding: 4px 10px; flex: none; }
+#cfgAdTabsRow .cfg-pend { padding-left: 17px; }
+
+.gen-vram-btn .gen-vram-label { font-size: 8px; font-weight: 800; letter-spacing: 0.5px; line-height: 1; }
+/* The formatting bar's bin: red and tinted, as the app's other bin buttons. */
+.fmt-bar button[data-k="del"] { color: #f44336; border-color: rgba(244, 67, 54, 0.45); background: rgba(244, 67, 54, 0.10); }
+.fmt-bar button[data-k="del"]:active { background: rgba(244, 67, 54, 0.22); }
+
+/* Image box narrower only where it can be painted on (mask tools shown): img2img's is full width. */
+
+/* Inpaint image buttons: full screen only where the mask can be painted. While a stroke is painted (#paintBox.painting,
+   editor.js) they fade out and can't be tapped. */
+#paintBox:has(> #maskToolButtons.hidden) > #paintFsWrap { display: none !important; }
+#paintBox > .paint-tl, #paintBox > #paintFsWrap, #paintBox > #maskToolButtons { transition: opacity 0.15s ease; }
+#paintBox.painting > .paint-tl, #paintBox.painting > #paintFsWrap, #paintBox.painting > #maskToolButtons { opacity: 0; pointer-events: none; }
+
+/* Inpaint scroll strips over the image's left and right edges (frame + 16px of the picture). Not where nothing is
+   painted (img2img), nor in full screen. */
+#paintBox > .paint-edge { position: absolute; top: 0; bottom: 0; width: 28px; touch-action: pan-y; }
+#paintBox > .paint-edge-l { left: 0; }
+#paintBox > .paint-edge-r { right: 0; }
+#paintBox:has(> #maskToolButtons.hidden) > .paint-edge, body.inp-fs-open #paintBox > .paint-edge { display: none; }
+
+/* Floating Brush Size bar: brush / eraser, size, undo, clear mask (editor.js). */
+.floating-brush-bar:has(.fbb-btn) { gap: 8px; padding: 5px 6px; }
+.floating-brush-bar .slider-fake-thumb-wrap { flex: 1; min-width: 0; }
+.fbb-btn { width: 36px; height: 36px; min-width: 36px; flex: none; margin: 0; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-main); }
+.fbb-btn.fbb-tool { color: var(--accent-primary); border-color: rgba(var(--accent-primary-rgb), 0.5); background: rgba(var(--accent-primary-rgb), 0.14); }
+.fbb-btn.fbb-red { color: #f44336; border-color: rgba(244, 67, 54, 0.4); background: rgba(244, 67, 54, 0.12); }
+.fbb-tool .fbb-erase, .fbb-tool.erase .fbb-draw { display: none; }
+.fbb-tool.erase .fbb-erase { display: block; }
+/* While the bar shows, undo and clear mask are in it, not on the image. */
+#paintBox.fbb-on #paintUndoBtn, #paintBox.fbb-on #maskToolButtons > button[onclick="clearMask()"] { display: none; }
+
+/* Learned words from Wildcard picks and Try (a book beside the X). */
+.modal-header .wc-lw-btn { flex: none; width: 36px; height: 36px; min-height: 0; padding: 0; margin: 0 8px 0 auto; display: flex; align-items: center; justify-content: center; border-radius: 10px; }
+
+/* Browser pictures in full screen: a loading circle until the picture is in. */
+#fullScreenModal .fs-loading { position: absolute; top: 50%; left: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border: 4px solid rgba(128,128,128,0.3); border-top-color: var(--accent-primary); border-radius: 50%; animation: spin 0.8s linear infinite; pointer-events: none; z-index: 2; }
+#fullScreenModal .fs-loading.hidden { display: none; }
+
+/* Config > Extensions: Tag file / Extra file boxes line up after the wider label. */
+#tacFileRows:not(.hidden) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px !important; row-gap: 14px !important; padding: 0 5px 0 17px !important; align-items: center; }
+#tacFileRows > .row { display: contents; }
+
+/* Inpaint full screen: one brush / eraser button and the bin in the bar; the image's own clear mask hidden there. */
+.inp-fs-bar .inp-fs-tool { flex: none; color: var(--accent-primary); border: 1px solid rgba(var(--accent-primary-rgb), 0.5); background: rgba(var(--accent-primary-rgb), 0.14); }
+.inp-fs-tool .fbb-erase, .inp-fs-tool.erase .fbb-draw { display: none; }
+.inp-fs-tool.erase .fbb-erase { display: block; }
+.inp-fs-bar .inp-fs-clear { flex: none; color: #f44336; border: 1px solid rgba(244, 67, 54, 0.4); background: rgba(244, 67, 54, 0.12); }
+body.inp-fs-open #maskToolButtons > [onclick="clearMask()"] { display: none !important; }
+
+.fmt-bar [hidden] { display: none !important; }
+
+/* No longer on the PC: one row per model, ARCHIVE / KEEP / CLEAR. */
+.gone-list { margin: 4px 0 0; max-height: 50vh; overflow-y: auto; }
+.gone-wrap { display: flex; min-height: 0; }
+.gone-wrap + .gone-note { margin: 10px 0 14px; }
+.gone-row { display: flex; flex-direction: column; gap: 8px; background: var(--bg-input); border: 1px solid var(--border-color); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; font-size: 13px; }
+.gone-txt { display: flex; flex-direction: column; gap: 2px; color: var(--text-main); }
+.gone-txt b { font-weight: 600; word-break: break-word; }
+.gone-txt small { color: var(--text-muted); font-size: 11px; }
+.gone-seg { display: flex; gap: 4px; }
+.gone-seg button { flex: 1; height: 30px; border-radius: 8px; border: 1px solid var(--border-color); background: transparent; color: var(--text-muted); font-weight: 700; font-size: 11px; }
+.gone-seg button.on { color: var(--accent-primary); border-color: var(--accent-primary); background: rgba(var(--accent-primary-rgb), 0.14); }
+.gone-note { font-size: 11px; color: var(--text-muted); margin: 8px 0 0; }
+
+/* TRY: DETAILS with nothing in it takes no room. */
+.wc-try-details + .wc-tree:empty { margin-top: 0; }
+
+/* The line above the two ADetailers in Forge & Extensions. */
+.fx-pair-hint { margin: 0 2px 8px; font-size: 12px; }
+
+/* ADetailer Ultimate only (body.ad-ultimate is set when the app connects, network.js). */
+body:not(.ad-ultimate) .ad-ult-only { display: none !important; }
+/* The empty place after pass 15: a chip's width (padding and border included), not a chip. */
+.ad-pass-chip-gap { flex: 1; padding: 6px 8px; border: 1px solid transparent; min-height: 30px; visibility: hidden; }
+
+/* ADetailer pass options. EXCLUDE as tall as the Classes box beside it. */
+.ad-classes-row { gap: 8px; align-items: stretch; flex-wrap: nowrap; margin-top: 8px; }
+.ad-classes-row > input[type="text"] { flex: 1 1 auto; min-width: 0; }
+.ad-classes-row .ad-seg { flex: 0 0 auto; margin: 0; }
+.ad-classes-row .ad-seg .toggle-opt { height: 100%; padding: 0 14px; box-sizing: border-box; }
+.ad-more-nums { margin-top: 12px; }
+.ad-prompt-mode { margin: 0 0 8px; }
+.ad-ovr-card { margin-top: 10px; }
+.ad-ovr-row { margin-top: 8px; }
+.ad-ovr-sel:has(option[value=""]:checked) { color: var(--text-muted); }
+
+/* PASS OVERRIDES pickers; "Main" (nothing picked) in grey. */
+.ad-ovr-pick:has(select option[value=""]:checked) .model-picker-trigger-primary { color: var(--text-muted); }
+
+/* Pass chips past what Forge runs (paintAdPassChips, network.js). */
+.ad-pass-chip.ad-pass-off { visibility: hidden; pointer-events: none; }
+.ad-pass-row-extra.ad-pass-row-off { display: none !important; }
+
+/* Classes box x (as Learned words' search clear). */
+.ad-classes-box { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
+.ad-classes-box > input[type="text"] { flex: 1 1 auto; min-width: 0; padding-right: 36px; }
+.ad-classes-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 6px; display: flex; align-items: center; justify-content: center; }
+.ad-classes-clear.hidden { display: none; }
+
+/* Class Words (MANAGE button on a world model's row; the window uses Learned Words' and Model Settings' parts). */
+.acw-manage { width: 100%; height: 42px; }
+
+/* Titles 5px above their boxes, as in Generation Params. */
+.adm-body .col > label { margin-bottom: 0; }
+
+/* LoRA link while Prompt is on ADD. */
+.ad-more-switch.ad-opt-off { opacity: .45; }
+.ad-seg.ad-opt-off { opacity: .45; pointer-events: none; }
+
+/* Pass pickers (Detection size, Box × scale, Denoise by size): Auto / Off in grey, as the boxes' placeholders. */
+.ad-more-nums .col:has(> select.ad-num-sel option[value=""]:checked) .model-picker-trigger-primary { color: var(--text-muted); }
+.ad-scale-hint { font-size: 12px; color: var(--text-muted); margin: 6px 2px 0; line-height: 1.35; }
+
+/* MANAGE CLASS WORDS at the bottom of ADetailer Model Settings; the window grows by its height (12 + 42). */
+#adetailerLabelsModal .acw-manage { flex: 0 0 auto; margin-top: 12px; }
+#adetailerLabelsModal.has-cw .modal-content { max-height: min(calc(85% + 54px), calc(100% - 16px)); }
+
+/* The generate button's 2nd row (the ADetailer area), one line that shrinks to fit. */
+#genBtn:has(> .gen-rows), #inpGenBtn:has(> .gen-rows) { min-width: 0; }
+.gen-rows { display: block; flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; }
+.gen-rows > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The area row a little tighter than the button's spacing, so more of it fits before it shrinks. */
+.gen-rows > .gen-row2 { letter-spacing: 0.02em; }
+#lpFsControls .lp-fs-gen > .gen-rows { white-space: normal; }
+
+/* A single-class detection model's class rows. */
+.ad-cls-hide { display: none !important; }
+
+/* Compare settings: the app's window spacing (14px between fields, 8px from a name to its box). */
+#experimentModal .exp-body { gap: 14px; }
+#experimentModal .exp-field { gap: 8px; }
+#experimentModal .exp-field > label { margin: 0; }
+#experimentModal .exp-intro { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-main); opacity: .85; }
+#experimentModal #gridError { margin: 0; font-size: 13px; }
+#experimentModal #gridError:empty { display: none; }
+#experimentModal .grid-choices:empty { display: none; }
+#experimentModal select { width: 100%; }
+#experimentModal .exp-go { width: 100%; min-height: 44px; height: auto; background: var(--accent-gradient); color: #fff; }
+
+/* Browse: fresh results waiting while scrolled down (civitai.js newChip). */
+.civ-new-res { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 72px); left: 50%; transform: translateX(-50%); z-index: 50; height: 36px; padding: 0 16px; border-radius: 18px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
+
+/* Compare settings: sampler / checkpoint picks as the wildcard lists' rows, tick on the left (experiments.js). */
+#experimentModal .grid-choices:has(.exp-pick) { display: flex; flex-direction: column; gap: 8px; }
+#experimentModal .exp-pick { position: relative; margin: 0; padding: 8px 12px; cursor: pointer; font-size: 14px; font-weight: 400; text-transform: none; color: var(--text-main); }
+#experimentModal .exp-pick-in { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+
+/* Analyze: the LoRA chips' tap / hold hint, a line of its own under them. */
+.ana-lora-hint { flex: 1 1 100%; font-size: 12px; color: var(--text-muted); text-transform: none; margin-top: 2px; }
+
+/* Names in CHECK and the wildcard dialogs: wildcards cyan, LoRAs orange (the prompt box's colours), styles violet. */
+.wc-check u[data-w], .wc-check .wc-call, #appConfirmMessage .dlg-wc { color: var(--pc-wc); }
+.wc-check u[data-ref="L"], #appConfirmMessage .dlg-lo { color: var(--pc-lo); }
+.wc-check u[data-ref="S"], #appConfirmMessage .dlg-st { color: var(--pc-kw); }
+
+/* Known Words: one line per word, the bin on the right. */
+.tkw-row { height: auto; padding: 6px 6px 6px 14px; }
+.tkw-add { flex-wrap: nowrap; }
+.tkw-add input { flex: 1 1 0; width: auto; }

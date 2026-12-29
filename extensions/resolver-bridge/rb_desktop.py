@@ -22,6 +22,16 @@ def ui_tab():
     return [(tab, "Resolver Bridge", "resolver_bridge")]
 
 
+def _loopback(host):
+    # "::ffff:127.0.0.1" is the same PC when Forge listens on IPv6 and IPv4 together.
+    try:
+        ip = ipaddress.ip_address(str(host or "").split("%")[0])
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return (mapped or ip).is_loopback
+
+
 def local_only(request: Request):
     # These controls are independent of the mobile token. Check the actual
     # peer and receiving socket, then require a direct same-origin browser POST.
@@ -29,19 +39,29 @@ def local_only(request: Request):
     server = request.scope.get("server")
     h = request.headers
     denied = HTTPException(403, "Open the Resolver Bridge tab directly on the Forge PC.")
-    if not peer or peer.host not in ("127.0.0.1", "::1") or not server:
+
+    def refuse(why):
+        # Why, in the Forge console only (the page says just where to open it).
+        print(f"[resolver-bridge] Resolver Bridge tab refused: {why}")
         raise denied
-    if server[0] not in ("127.0.0.1", "::1") or any(k.startswith(("x-forwarded", "cf-")) or k in
-            ("forwarded", "x-real-ip", "via", "true-client-ip") for k in h):
-        raise denied
+    if not peer or not _loopback(peer.host) or not server:
+        refuse(f"the browser isn't on this PC (from {peer.host if peer else 'unknown'}); open http://127.0.0.1:<port>")
+    if not _loopback(server[0]):
+        refuse(f"opened through {server[0]}, not 127.0.0.1")
+    proxied = [k for k in h if k.startswith(("x-forwarded", "cf-")) or k in ("forwarded", "x-real-ip", "via", "true-client-ip")]
+    if proxied:
+        refuse("came through a proxy (" + ", ".join(proxied) + ")")
     scheme, port = request.scope["scheme"], server[1]
     suffix = "" if (scheme, port) in (("http", 80), ("https", 443)) else f":{port}"
     hosts = {host + suffix for host in ("127.0.0.1", "localhost", "[::1]")}
     host = h.get("host")
-    if (host not in hosts or h.getlist("origin") != [f"{scheme}://{host}"]
-            or h.get("sec-fetch-site") != "same-origin" or h.get("x-resolver-desktop") != "1"
-            or h.get("content-type", "").split(";")[0] != "application/json"):
-        raise denied
+    if host not in hosts:
+        refuse(f"the address is {host}; open http://127.0.0.1{suffix}")
+    if h.getlist("origin") != [f"{scheme}://{host}"] or h.get("sec-fetch-site") != "same-origin":
+        refuse(f"not sent by Forge's own page (origin {h.getlist('origin') or 'none'}, fetch site "
+               f"{h.get('sec-fetch-site') or 'none'}, expected {scheme}://{host} and same-origin)")
+    if h.get("x-resolver-desktop") != "1" or h.get("content-type", "").split(";")[0] != "application/json":
+        refuse("not sent by the Resolver Bridge tab")
 
 
 @lru_cache(maxsize=1)
@@ -84,7 +104,12 @@ def register(app, version, downloads, cancel, scans):
             with sec.LOCK:
                 sec.write("pair", {})
         elif action == "revoke":
-            sec.revoke()
+            # One phone by its id, or all of them and any active code.
+            device_id = data.get("id")
+            if device_id is not None and (not isinstance(device_id, str) or not sec.revoke(device_id)):
+                raise HTTPException(409, "That phone is no longer paired")
+            if device_id is None:
+                sec.revoke()
         elif action == "permissions":
             flags = data.get("permissions")
             if not isinstance(flags, dict) or set(flags) != set(FLAGS) or not all(type(v) is bool for v in flags.values()):
@@ -104,7 +129,8 @@ def register(app, version, downloads, cancel, scans):
         jobs = [{k: job.get(k) for k in ("id", "name", "kind", "state", "bytes", "total", "speed")}
                 for job in downloads() if job["state"] in ("queued", "running", "paused", "locked", "failed")]
         from modules import shared
-        result.update(version=version, addresses=addresses, device=sec.device_status(),
+        result.update(version=version, addresses=addresses, device=sec.device_status(), devices=sec.device_list(),
+                      maxDevices=sec.MAX_DEVICES,
                       generation=pairing.get("generation"),
                       remaining=max(1, int(pairing["expires"] - time.time())) if sec.active(pairing) else 0,
                       permissions={key: flags.get(key) is True for key in FLAGS},

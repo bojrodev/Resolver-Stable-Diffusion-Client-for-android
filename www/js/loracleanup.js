@@ -295,7 +295,7 @@
         const btn = document.getElementById('loraCleanupDeleteBtn');
         if (!modal || !modal._stale) return;
         busy = true;
-        if (btn) { btn.disabled = true; btn.textContent = 'CHECKING...'; }
+        if (btn) { btn.disabled = true; btn.textContent = 'DELETING...'; }
         try {
             // Re-checked against a fresh list at delete time; nothing is deleted if the server can't be reached.
             let fresh;

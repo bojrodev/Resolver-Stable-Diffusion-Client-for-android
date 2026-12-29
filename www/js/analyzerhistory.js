@@ -288,7 +288,7 @@
         dbName: 'bojro_analyzer_history',
         enabledKey: 'bojroAnalyzerHistory',
         ids: { modal: 'anaHistoryModal', grid: 'anaHistoryGrid', title: 'anaHistoryTitle', clearBtn: 'anaHistoryClearBtn', buttons: ['anaHistoryBtn', 'anaHistoryBtnEmpty'] },
-        emptyText: 'Empty',
+        emptyText: 'Empty.',
         clearText: 'recent analyses',
         open: (blob, shown) => processImageForAnalysis(blob, shown).catch(() => {}).finally(shown),
         // The image in the Analyzer was in the history too, so it goes with it.
@@ -305,7 +305,7 @@
         dbName: 'bojro_edit_history',
         enabledKey: 'bojroEditHistory',
         ids: { modal: 'editHistoryModal', grid: 'editHistoryGrid', title: 'editHistoryTitle', clearBtn: 'editHistoryClearBtn', buttons: ['editHistoryBtnEmpty'] },
-        emptyText: 'Empty',
+        emptyText: 'Empty.',
         clearText: 'recent uploads',
         // As a fresh upload: saved again (to the front), then opened.
         open: (blob, shown) => { EditHistory.save(blob); openEditorFromBlob(blob, shown); }

@@ -24,6 +24,8 @@
     const SKIP = ['bojroComfyPending', 'bojroServerProfiles', 'bojroLlmPendingUnload', 'bojroLastLlmServer', 'bojroDescribeServer', 'bojroCivitaiKey', 'bojroHfToken', 'bojroGalFavs', 'bojroQueueState', 'bojroJobRunning', 'bojroLoraNameCache', 'bojroEmbeddingNames', 'bojroDataUsageHistory',
         'bojroDescribeRecent', 'bojroWcRecent', 'bojroSceneReplay', 'bojroComfyLogin',
         'bojroApiUser', 'bojroApiPass', 'bojroApiHost', 'bojroBridgeToken', 'bojroBridgeHost', 'bojroBridgeVer', 'bojroExtOff',
+        'bojroAdHost', 'bojroAdKind', 'bojroAdFields', 'bojroAdModelClasses', 'bojroBridgeAdGroup', 'bojroBridgeAdWorldExclude',
+        'bojroCnUnitsRun', 'bojroCnUnitsSaved', 'bojroForgeResStep', 'bojroForgeResStepRun', 'bojroForgeAdTabs', 'bojroForgeAdTabsRun', 'bojroPcSeen',
         'bojroForgeSysSeen', 'bojroFxChecked', 'bojroFxUpd', 'bojroFxUpdSeen', 'bojroCivUpdAt', 'bojroCivUpdSig', 'bojroCivUpdSeen', 'bojroCivPending', 'bojroCivReplaced'];
     const LV = () => window.LoraVariants;
     // Which part a saved key belongs to: settings unless it's one of the others'.
@@ -95,9 +97,12 @@
     }
     const hasCouple = () => couplePayload().coupleStyles.length > 0;
 
-    function wildcardsPayload() {
-        return { app: 'Resolver', type: 'wildcards', appVersion: version(), exportedAt: new Date().toISOString(), wildcards: window.Wildcards ? Wildcards.backupList() : [], extras: extrasOf(WC_EXTRA) };
+    async function wildcardsPayload() {
+        const history = window.WcHistory && WcHistory.dump ? await WcHistory.dump() : [];
+        return { app: 'Resolver', type: 'wildcards', appVersion: version(), exportedAt: new Date().toISOString(), wildcards: window.Wildcards ? Wildcards.backupList() : [], extras: extrasOf(WC_EXTRA), history };
     }
+    // Versions and Recently deleted (null for a backup from before they were in it).
+    const readWcHistory = j => isObj(j) && window.WcHistory && WcHistory.valid && WcHistory.valid(j.history) ? j.history : null;
     // Comfy templates (IndexedDB "comfy_templates": { name, data, date }).
     const store = (name, mode) => (typeof db !== 'undefined' && db ? db.transaction([name], mode).objectStore(name) : null);
     const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -192,7 +197,7 @@
     }
     async function backupWildcards() {
         try {
-            await saveFile(`resolver-wildcards-${stamp()}.json`, enc(wildcardsPayload()), 'application/json');
+            await saveFile(`resolver-wildcards-${stamp()}.json`, enc(await wildcardsPayload()), 'application/json');
         } catch (e) {
             await window.appAlert('Backup failed: ' + e.message, { title: 'Backup Failed', danger: true });
         }
@@ -268,10 +273,10 @@
         modal.id = 'backupWindow';
         modal.className = 'modal';
         modal.innerHTML = `
-            <div class="modal-content" style="max-width: 360px;">
+            <div class="modal-content" style="max-width: 360px; max-height: calc(100dvh - 40px); display: flex; flex-direction: column;">
                 <div class="modal-header"><h3>${esc(title)}</h3></div>
                 ${sub ? `<div class="br-pick-from">${sub}</div>` : ''}
-                <div class="col" style="gap: 8px;">
+                <div class="col br-pick-list" style="gap: 8px; overflow-y: auto; min-height: 0; flex: 0 1 auto;">
                     ${parts.map(p => `<div class="br-pick${rows[p.id] === null ? ' off' : ''}" data-part="${p.id}">
                         <div class="br-pick-icon"><i data-lucide="${p.icon}" width="17" height="17"></i></div>
                         <div class="br-pick-text"><div class="br-pick-name">${p.name}</div><div class="br-pick-sub">${esc(subs[p.id] || (rows[p.id] === null ? 'Not in this backup' : p.sub))}</div></div>
@@ -402,7 +407,7 @@
             if (files['settings.json']) { const s = readSettings(json(files['settings.json'])); if (!s) return null; parts.settings = s; }
             if (files['styles.json']) { const j = json(files['styles.json']); const s = readStyles(j); if (!s) return null; parts.styles = s; parts.styleThumbs = readStyleThumbs(j); parts.styleExtras = readExtras(j, STYLE_EXTRA); }
             if (files['couple-styles.json']) { const c = readCouple(json(files['couple-styles.json'])); if (!c) return null; parts.coupleStyles = c; }
-            if (files['wildcards.json']) { const j = json(files['wildcards.json']); const w = readWildcards(j); if (!w) return null; parts.wildcards = w; parts.wildcardExtras = readExtras(j, WC_EXTRA); }
+            if (files['wildcards.json']) { const j = json(files['wildcards.json']); const w = readWildcards(j); if (!w) return null; parts.wildcards = w; parts.wildcardExtras = readExtras(j, WC_EXTRA); parts.wildcardHistory = readWcHistory(j); }
             if (files['comfy-templates.json']) { const c = readComfy(json(files['comfy-templates.json'])); if (!c) return null; parts.comfy = c; }
             if (files['favorites.json']) {
                 const j = json(files['favorites.json']);
@@ -422,7 +427,7 @@
         const presets = img2imgPresetsFromFile(new TextDecoder().decode(bytes));
         if (presets) return { when, parts: { presets, presetExtras: readExtras(payload, PRESET_EXTRA) } };
         const wildcards = readWildcards(payload);
-        if (wildcards) return { when, parts: { wildcards, wildcardExtras: readExtras(payload, WC_EXTRA) } };
+        if (wildcards) return { when, parts: { wildcards, wildcardExtras: readExtras(payload, WC_EXTRA), wildcardHistory: readWcHistory(payload) } };
         const styles = readStyles(payload);
         if (styles) return { when, parts: { styles, styleThumbs: readStyleThumbs(payload), styleExtras: readExtras(payload, STYLE_EXTRA) } };
         const comfy = readComfy(payload);
@@ -520,8 +525,9 @@
                 if (p.styleThumbs && window.StyleManager) await window.StyleManager.restoreThumbs(p.styleThumbs);
                 if (p.styleExtras && Object.keys(p.styleExtras).length) { STYLE_EXTRA.forEach(k => localStorage.removeItem(k)); Object.entries(p.styleExtras).forEach(([k, v]) => localStorage.setItem(k, v)); }
             });
-            await part('wildcards', () => {
-                if (window.Wildcards && !Wildcards.restoreList(p.wildcards)) throw new Error('Wildcard library save failed');
+            await part('wildcards', async () => {
+                if (window.Wildcards && Wildcards.restoreList(p.wildcards) === false) throw new Error('wildcards not saved');
+                if (p.wildcardHistory && window.WcHistory && WcHistory.load) await WcHistory.load(p.wildcardHistory);
                 if (p.wildcardExtras && Object.keys(p.wildcardExtras).length) { WC_EXTRA.forEach(k => localStorage.removeItem(k)); Object.entries(p.wildcardExtras).forEach(([k, v]) => localStorage.setItem(k, v)); }
             });
             await part('comfy', () => {

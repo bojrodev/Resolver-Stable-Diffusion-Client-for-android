@@ -49,7 +49,7 @@
 #   name.api_info.json   Civitai's model-version blob
 #   name.preview.<ext>   the preview image
 #
-# Logging: print(), as bridge.py (Forge's logging swallowed this extension's logger output).
+# Logging: print() through _log, as bridge.py (Forge's logging swallowed this extension's logger output).
 
 import hashlib
 import json
@@ -67,8 +67,32 @@ import uuid
 import urllib.parse
 from urllib.parse import urlparse, urlencode, parse_qsl, urlunparse
 
+
+def _log(*a, **k):
+    """print(), clear of Forge's progress bars: tqdm.write takes the bar off its line, prints, then puts it back, so the
+    message doesn't land over the bar (Ollie 2026-12-20)."""
+    msg = k.get("sep", " ").join(str(x) for x in a)
+    # A finished bar can leave the cursor at the start of its line (tqdm only moves bars still running): that line is
+    # cleared first, on a console only.
+    try:
+        import shutil
+        import sys
+        fp = k.get("file") or sys.stdout
+        if fp.isatty():
+            msg = "\r" + " " * max(0, shutil.get_terminal_size((80, 20)).columns - 1) + "\r" + msg
+    except Exception:
+        pass
+    try:
+        from tqdm import tqdm
+        tqdm.write(msg, file=k.get("file"), end=k.get("end", "\n"))
+    except Exception:
+        print(msg, file=k.get("file"), end=k.get("end", "\n"))
+
+
 VERSION = "1"
 API_VERSION = "1.8.1"  # Feature compatibility is independent of the fork's release number.
+# The app features this bridge has (the app reads it as featureLevel): those of Resolver Bridge 1.8.4.
+FEATURE_LEVEL = "1.8.4"
 TAG = "[resolver-bridge]"
 KINDS = ("lora", "checkpoint", "adetailer", "embedding", "vae", "text_encoder", "controlnet", "upscaler")
 MODEL_EXT = {
@@ -215,7 +239,7 @@ def _save_cache():
             json.dump(_hash_cache, f)
         os.replace(tmp, HASH_CACHE)
     except Exception:
-        print(f"{TAG} couldn't save the hash cache:\n{traceback.format_exc()}")
+        _log(f"{TAG} couldn't save the hash cache:\n{traceback.format_exc()}")
 
 
 def _key(full, st):
@@ -256,7 +280,7 @@ def _hash_worker(todo):
                     _load_cache()[k] = h
                     _save_cache()
             except Exception:
-                print(f"{TAG} couldn't hash {full}:\n{traceback.format_exc()}")
+                _log(f"{TAG} couldn't hash {full}:\n{traceback.format_exc()}")
     finally:
         with _hash_lock:
             _hash_thread = None
@@ -572,13 +596,14 @@ def _recycle(f):
             if not os.path.exists(f):
                 return
         except Exception as e:
-            print(f"{TAG} Send2Trash couldn't recycle {os.path.basename(f)}: {e}")
+            first = e
+            _log(f"{TAG} Send2Trash couldn't recycle {os.path.basename(f)}: {e}")
     if IS_WINDOWS:
         try:
             _ps_recycle(f)
             return
         except Exception as e:
-            print(f"{TAG} PowerShell couldn't recycle {os.path.basename(f)}: {e}")
+            _log(f"{TAG} PowerShell couldn't recycle {os.path.basename(f)}: {e}")
             raise BadRequest("Windows wouldn't put it in the Recycle Bin (is the file in use? Forge keeps a LoRA open "
                              "after using it: try again after a restart)")
     if send2trash is None:
@@ -609,7 +634,7 @@ def delete(kind, path, permanent=False):
         except Exception:
             left.append(os.path.basename(f))
     if left:
-        print(f"{TAG} deleted {done[0]}, but these stayed: {', '.join(left)}")
+        _log(f"{TAG} deleted {done[0]}, but these stayed: {', '.join(left)}")
     return done
 
 # ---------------------------------------------------------------------------
@@ -711,9 +736,9 @@ def _refresh_after(kind):
         try:
             with _queue_lock():
                 fn()
-            print(f"{TAG} {kind} list refreshed after a download")
+            _log(f"{TAG} {kind} list refreshed after a download")
         except Exception as e:
-            print(f"{TAG} couldn't refresh the {kind} list after a download: {_say(e)}")
+            _log(f"{TAG} couldn't refresh the {kind} list after a download: {_say(e)}")
     threading.Thread(target=go, daemon=True).start()
 
 
@@ -725,7 +750,7 @@ def refresh(kind):
         return {"kind": kind, "refreshed": False, "note": "Forge's API refreshes this kind"}
     with _queue_lock():
         names = fn()
-    print(f"{TAG} {kind} list refreshed")
+    _log(f"{TAG} {kind} list refreshed")
     out = {"kind": kind, "refreshed": True}
     if names is not None:
         out["names"] = names
@@ -791,7 +816,7 @@ def unlink(kind, path):
         if os.path.isfile(q):
             os.remove(checked(q))
             removed.append(os.path.basename(q))
-    print(f"{TAG} {kind} {path}: link removed ({', '.join(removed) or 'nothing to remove'})")
+    _log(f"{TAG} {kind} {path}: link removed ({', '.join(removed) or 'nothing to remove'})")
     return removed
 
 
@@ -809,7 +834,7 @@ def _save_preview(url, d, s, label):
             for chunk in r.iter_content(CHUNK):
                 data += chunk
                 if len(data) > PREVIEW_MAX:
-                    print(f"{TAG} preview not saved for {label}: over {PREVIEW_MAX >> 20} MB")
+                    _log(f"{TAG} preview not saved for {label}: over {PREVIEW_MAX >> 20} MB")
                     return None
             if not data:
                 return None
@@ -818,7 +843,7 @@ def _save_preview(url, d, s, label):
                 f.write(data)
             return name
     except Exception:
-        print(f"{TAG} preview not saved for {label}: {_say(Exception(traceback.format_exc().splitlines()[-1]))}")
+        _log(f"{TAG} preview not saved for {label}: {_say(Exception(traceback.format_exc().splitlines()[-1]))}")
     finally:
         try:
             if r is not None:
@@ -903,7 +928,7 @@ def _persist():
             elif os.path.exists(DL_STATE):
                 os.remove(DL_STATE)
         except Exception as e:
-            print(f"{TAG} couldn't save the download list: {e}")
+            _log(f"{TAG} couldn't save the download list: {e}")
 
 
 def _restore():
@@ -944,7 +969,7 @@ def _restore():
             _jobs[j["id"]] = j
             _order.append(j["id"])
     if n:
-        print(f"{TAG} {n} download(s) from before the restart" + (f", {paused} paused (unfinished)" if paused else ""))
+        _log(f"{TAG} {n} download(s) from before the restart" + (f", {paused} paused (unfinished)" if paused else ""))
 
 
 def resume(jid, key):
@@ -1082,7 +1107,7 @@ def _work():
                     job["state"] = "failed"
                     job["error"] = "Download failed. Check the Forge console." if isinstance(e, (OSError, ValueError)) else _say(e)
                     job["finished"] = int(time.time())
-            print(f"{TAG} download failed: {job['name']}: {_say(e)}")
+            _log(f"{TAG} download failed: {job['name']}: {_say(e)}")
         _persist()
 
 
@@ -1134,9 +1159,11 @@ RELOAD_UI, NO_UI = _reload_ui, _no_ui
 # with --nowebui (no UI to reload). If the reload can't be asked for, downloads carry on.
 def reload_ui():
     global _halted
+    if not security.capabilities()["restart"]:
+        raise BadRequest("Enable system actions in the Resolver Bridge tab on the PC.")
     if NO_UI():
         raise BadRequest("Forge runs without its UI (--nowebui), so there's no UI to reload. Restart Forge instead.")
-    print(f"{TAG} reloading Forge's UI for Resolver")
+    _log(f"{TAG} reloading Forge's UI for Resolver")
     halt_downloads()
 
     def go():
@@ -1144,7 +1171,7 @@ def reload_ui():
         try:
             RELOAD_UI()
         except Exception:
-            print(f"{TAG} couldn't reload Forge's UI:\n{traceback.format_exc()}")
+            _log(f"{TAG} couldn't reload Forge's UI:\n{traceback.format_exc()}")
             _halted = False
             _start_worker()
             _queue_event.set()
@@ -1196,7 +1223,11 @@ def download_name(req, key=""):
     url = str(req.get("url") or "")
     if not allowed_url(url) or _is_hf(url):
         raise BadRequest("names are only looked up on Civitai (https)")
-    r = security.safe_get(_with_token(url, key), {"User-Agent": "Resolver-Bridge/" + VERSION}, timeout=15)
+    try:
+        r = security.safe_get(_with_token(url, key), {"User-Agent": "Resolver-Bridge/" + VERSION}, timeout=15)
+    except ValueError:
+        # A redirect to plain http, another port or too many hops: no name, not an error (the download itself refuses it).
+        return {"name": None, "path": None}
     try:
         if r.status_code in (401, 403):
             raise BadRequest("Civitai refused this download. Check your API key.")
@@ -1352,7 +1383,7 @@ def _download(job):
                     _save_cache()
             except Exception:
                 pass
-    print(f"{TAG} downloaded {job['path']}")
+    _log(f"{TAG} downloaded {job['path']}")
 
 
 def _write_sidecars(job, final=None, sha=None):
@@ -1480,7 +1511,7 @@ def _finish_zip(job, path, password):
             job["error"] = "the zip is locked with a password" + (" (the model page's didn't open it)" if job["_passwords"] else "")
             job["speed"] = None
             job["_zip_path"] = path
-        print(f"{TAG} {job['name']}: zip needs a password")
+        _log(f"{TAG} {job['name']}: zip needs a password")
         return
     for fin, sha in files:
         _write_sidecars(job, fin, sha)
@@ -1503,7 +1534,7 @@ def _finish_zip(job, path, password):
         job["speed"] = None
         job["finished"] = int(time.time())
         job.pop("_zip_path", None)
-    print(f"{TAG} unzipped {', '.join(job['files'])}")
+    _log(f"{TAG} unzipped {', '.join(job['files'])}")
     _refresh_after(job["kind"])
 
 
@@ -1574,6 +1605,8 @@ AD_BEFORE_MAX = 24
 AD_BEFORE_BYTES = 160 * 1024 * 1024
 _ad_before = {}  # seed -> PNG bytes, oldest first
 _ad_lock = threading.Lock()
+# ADetailer-Neo's script file, or ADetailer Ultimate's (Ollie 2026-12-20); both keep save_image / get_seed.
+AD_FILES = ("/scripts/adetailer.py", "/scripts/!adetailer.py")
 _ad_patched = False
 
 
@@ -1585,14 +1618,14 @@ def _ad_script_class():
         for d in list(getattr(forge_scripts, "scripts_data", None) or []):
             f = (getattr(d, "path", "") or "").replace("\\", "/")
             c = getattr(d, "script_class", None)
-            if f.endswith("/scripts/adetailer.py") and ok(c):
+            if f.endswith(AD_FILES) and ok(c):
                 return c
     except Exception:
         pass
     import sys
     for mod in list(sys.modules.values()):
         f = (getattr(mod, "__file__", "") or "").replace("\\", "/")
-        if not f.endswith("/scripts/adetailer.py"):
+        if not f.endswith(AD_FILES):
             continue
         for v in list(vars(mod).values()):
             if ok(v):
@@ -1612,8 +1645,23 @@ def _ad_keep(seed, image):
             _ad_before.pop(next(iter(_ad_before)))
 
 
+def _ad_kind():
+    """"ultimate" or "neo": the ADetailer Forge loaded (by its script file), or None."""
+    try:
+        from modules import scripts as forge_scripts
+        for d in list(getattr(forge_scripts, "scripts_data", None) or []):
+            f = (getattr(d, "path", "") or "").replace("\\", "/")
+            if f.endswith("/scripts/!adetailer.py"):
+                return "ultimate"
+            if f.endswith("/scripts/adetailer.py"):
+                return "neo"
+    except Exception:
+        pass
+    return None
+
+
 def ad_before_patch():
-    """Wraps ADetailer-Neo's Script.save_image once. False while ADetailer isn't there (tried again on /info)."""
+    """Wraps ADetailer's Script.save_image once (ADetailer-Neo or ADetailer Ultimate). False while ADetailer isn't there (tried again on /info)."""
     global _ad_patched
     if _ad_patched:
         return True
@@ -1629,14 +1677,209 @@ def ad_before_patch():
                     seed, _ = self.get_seed(p)
                     _ad_keep(int(seed), image.copy())
                 except Exception:
-                    print(f"{TAG} couldn't keep the image before ADetailer:\n{traceback.format_exc()}")
+                    _log(f"{TAG} couldn't keep the image before ADetailer:\n{traceback.format_exc()}")
             return orig(self, p, image, *a, **kw)
 
         cls.save_image = save_image
         cls._resolver_ad_before = True
-        print(f"{TAG} keeping the last {AD_BEFORE_MAX} images before ADetailer")
+        _log(f"{TAG} keeping the last {AD_BEFORE_MAX} images before ADetailer")
     _ad_patched = True
     return True
+
+
+# ---------------------------------------------------------------------------
+# Group by class (ADetailer Ultimate): a pass sent with "_resolver_group": true redraws its boxes class by class, the
+# class of the first box first, Mask filter's order kept within each class (the same boxes; only the order changes).
+# Ultimate refuses a pass setting it doesn't know (it would skip the pass), so the marker is taken off in
+# Script.process, before Ultimate reads the passes (EXCLUDE on World / YOLOE is rewritten there too, see below).
+# Resolver sends it only when /info says "adGroup".
+# ---------------------------------------------------------------------------
+AD_GROUP_KEY = "_resolver_group"
+
+
+def group_by_class(pred):
+    """Reorders pred's boxes (and their masks, scores and class names) in place: class by class, first-seen first."""
+    names = list(getattr(pred, "class_names", None) or [])
+    n = len(getattr(pred, "bboxes", None) or [])
+    if n < 2 or len(names) != n or len(set(names)) < 2:
+        return pred
+    first = {}
+    for i, c in enumerate(names):
+        first.setdefault(c, i)
+    order = sorted(range(n), key=lambda i: (first[names[i]], i))
+    if order == list(range(n)):
+        return pred
+    for f in ("bboxes", "masks", "confidences", "class_names"):
+        xs = getattr(pred, f, None)
+        if isinstance(xs, list) and len(xs) == n:
+            setattr(pred, f, [xs[i] for i in order])
+    return pred
+
+
+# EXCLUDE with YOLO-World / YOLOE (ADetailer Ultimate): Ultimate reads the excluded classes only for models with fixed
+# classes; an open-vocabulary model given no words detects the classes saved in it, excluded ones too. Such a pass is
+# turned into an ordinary class filter here: the model's saved classes minus the excluded ones (a few plurals and other
+# words count: "people" excludes "person"). Resolver sends EXCLUDE to these models only when /info says "adWorldExclude".
+AD_EXCLUDE_WORDS = {"people": "person", "persons": "person", "humans": "person", "human": "person", "men": "man",
+                    "women": "woman", "children": "child", "kids": "child", "teeth": "tooth", "feet": "foot",
+                    "mice": "mouse", "knives": "knife", "leaves": "leaf", "faces": "face", "eyes": "eye"}
+
+
+def _excluded_names(words, names):
+    """The model's class names that the excluded words mean (case ignored; plurals and AD_EXCLUDE_WORDS)."""
+    folded = {n.casefold(): n for n in names}
+    out = set()
+    for w in words:
+        w = w.casefold()
+        tries = [w, AD_EXCLUDE_WORDS.get(w, "")]
+        if w.endswith("ies"):
+            tries.append(w[:-3] + "y")
+        if w.endswith("es"):
+            tries.append(w[:-2])
+        if w.endswith("s"):
+            tries.append(w[:-1])
+        for t in tries:
+            if t and t in folded:
+                out.add(folded[t])
+                break
+    return out
+
+
+def ad_world_exclude(a):
+    """A pass (dict) with EXCLUDE on an open-vocabulary model: rewritten in place as a filter of the other saved classes.
+    Returns a line for the console, or None when nothing was changed."""
+    if not isinstance(a, dict) or not a.get("ad_model_classes_exclude"):
+        return None
+    import sys
+    cm = sys.modules.get("adetailer.classes")
+    cls = _ad_script_class()
+    g = getattr(getattr(cls, "get_ad_model", None), "__globals__", None) if cls is not None else None
+    if cm is None or not isinstance(g, dict):
+        return None
+    model = str(a.get("ad_model") or "")
+    path = (g.get("model_mapping") or {}).get(model)
+    is_open, names_of, parse = (getattr(cm, f, None) for f in ("is_open_vocab_model", "get_model_class_names", "parse_csv"))
+    if not path or not callable(is_open) or not is_open(str(path)) or not callable(names_of) or not callable(parse):
+        return None
+    words = parse(a.get("ad_model_classes_excluded") or "")
+    if not words:
+        return None
+    names = [str(c) for c in (names_of(str(path)) or [])]
+    # Ultimate's get_model_class_names gives nothing for an open-vocabulary model, so (1.8.2) its classes are read
+    # from the file the way Ultimate reads a refused detector: its pickle read with inert stand-ins, nothing loaded or
+    # run (adetailer.classes._names_from_checkpoint).
+    from_file = getattr(cm, "_names_from_checkpoint", None)
+    if not names and callable(from_file):
+        try:
+            from pathlib import Path
+            names = [str(c) for c in (from_file(Path(str(path))) or [])]
+        except Exception:
+            names = []
+    if not names:
+        return f"{TAG} EXCLUDE on {model}: its saved classes couldn't be read, so nothing was excluded"
+    gone = _excluded_names(words, names)
+    keep = [n for n in names if n not in gone]
+    if not gone or not keep:
+        return f"{TAG} EXCLUDE on {model}: " + ("none of " + ", ".join(words) + " is one of its classes, nothing excluded" if not gone else "every class excluded, nothing excluded")
+    a["ad_model_classes"] = ", ".join(keep)
+    a["ad_model_classes_exclude"] = False
+    a["ad_model_classes_excluded"] = ""
+    return f"{TAG} EXCLUDE on {model}: {', '.join(sorted(gone))} left out, {len(keep)} of its {len(names)} classes detected"
+
+
+def ad_group_patch():
+    """Wraps ADetailer Ultimate's Script for Group by class: the class Forge has loaded now (a UI reload loads a new one,
+    patched at the next /info). False without Ultimate."""
+    if _ad_kind() != "ultimate":
+        return False
+    cls = _ad_script_class()
+    if cls is None or not all(callable(getattr(cls, m, None)) for m in ("process", "sort_bboxes", "_postprocess_image_inner")):
+        return False
+    if not getattr(cls, "_resolver_ad_group", False):
+        orig_process, orig_inner, orig_sort = cls.process, cls._postprocess_image_inner, cls.sort_bboxes
+
+        def process(self, p, *args_):
+            flags = []
+            try:
+                for a in args_:
+                    if isinstance(a, dict):
+                        flags.append(bool(a.pop(AD_GROUP_KEY, False)))
+            except Exception:
+                flags = []
+            for i, a in enumerate(x for x in args_ if isinstance(x, dict)):
+                try:
+                    line = ad_world_exclude(a)
+                    if line:
+                        _log(f"{line} (pass {i + 1})")
+                except Exception:
+                    _log(f"{TAG} couldn't apply EXCLUDE to pass {i + 1}:\n{traceback.format_exc()}")
+            self._resolver_group_flags = flags
+            if any(flags):
+                _log(f"{TAG} Group by class on for pass {', '.join(str(i + 1) for i, f in enumerate(flags) if f)}")
+            return orig_process(self, p, *args_)
+
+        def _postprocess_image_inner(self, *a, **kw):
+            prev = getattr(self, "_resolver_group_n", None)
+            self._resolver_group_n = kw.get("n", 0)
+            try:
+                return orig_inner(self, *a, **kw)
+            finally:
+                self._resolver_group_n = prev
+
+        def sort_bboxes(self, pred, *a, **kw):
+            out = orig_sort(self, pred, *a, **kw)
+            try:
+                flags = getattr(self, "_resolver_group_flags", None) or []
+                n = getattr(self, "_resolver_group_n", None)
+                if isinstance(n, int) and 0 <= n < len(flags) and flags[n]:
+                    names = list(getattr(out, "class_names", None) or [])
+                    boxes = len(getattr(out, "bboxes", None) or [])
+                    out = group_by_class(out)
+                    if len(names) != boxes:
+                        _log(f"{TAG} Group by class: pass {n + 1} not grouped, {len(names)} class names for {boxes} boxes")
+                    elif boxes > 1:
+                        got = list(getattr(out, "class_names", None) or [])
+                        _log(f"{TAG} Group by class: pass {n + 1}, {boxes} boxes: " + ", ".join(f"{c} x{got.count(c)}" for c in dict.fromkeys(got)))
+            except Exception:
+                _log(f"{TAG} couldn't group the boxes by class:\n{traceback.format_exc()}")
+            return out
+
+        cls.process, cls._postprocess_image_inner, cls.sort_bboxes = process, _postprocess_image_inner, sort_bboxes
+        cls._resolver_ad_group = True
+        _log(f"{TAG} Group by class ready for ADetailer Ultimate")
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Detection models' classes (ADetailer Ultimate): Resolver shows the Classes rows only for a model with more than one
+# class, and suggests its class names. "open": a world / YOLOE model (any class typed). [] when not known.
+# ---------------------------------------------------------------------------
+def ad_model_classes():
+    if _ad_kind() != "ultimate":
+        return None
+    import sys
+    cls = _ad_script_class()
+    g = getattr(getattr(cls, "get_ad_model", None), "__globals__", None) if cls is not None else None
+    cm = sys.modules.get("adetailer.classes")
+    if not isinstance(g, dict) or cm is None:
+        return None
+    names_of = getattr(cm, "get_model_class_names", None)
+    is_open = getattr(cm, "is_open_vocab_model", None)
+    feats = str(getattr(cm, "MEDIAPIPE_FACE_FEATURES_MODEL", "mediapipe_face_features"))
+    feat_classes = [str(c) for c in (getattr(cm, "FACE_FEATURE_CLASSES", None) or [])]
+    out = {}
+    for name, path in list((g.get("model_mapping") or {}).items()):
+        try:
+            name = str(name)
+            if name.startswith("mediapipe"):
+                out[name] = {"classes": feat_classes if name == feats or feats in name else ["face"]}
+            elif callable(is_open) and is_open(str(path)):
+                out[name] = {"open": True}
+            elif callable(names_of) and path and os.path.isfile(str(path)):
+                out[name] = {"classes": [str(c) for c in (names_of(str(path)) or [])]}
+        except Exception:
+            _log(f"{TAG} couldn't read the classes of {name}:\n{traceback.format_exc()}")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1658,12 +1901,48 @@ def running_res_step():
         return None
 
 
+def saved_ad_tabs():
+    """ADetailer's Max Tabs from Forge's settings (Forge's /sdapi/v1/options leaves extension settings out): what was
+    saved, or ADetailer's default when it never was (Forge fills that in once ADetailer has added the setting). None
+    while ADetailer isn't loaded."""
+    try:
+        from modules import shared
+        v = shared.opts.data.get("ad_max_models")
+        return int(v) if v is not None else None
+    except Exception:
+        return None
+
+
 def running_ad_tabs():
     try:
         from modules import scripts
         for s in scripts.scripts_txt2img.alwayson_scripts:
             if s.title() == "ADetailer" and s.args_to is not None and s.args_from is not None:
                 return max(0, s.args_to - s.args_from - 2)
+    except Exception:
+        pass
+    return None
+
+
+def saved_cn_units():
+    """ControlNet's unit count from Forge's settings (control_net_unit_count, 3 when never saved). None while Forge's
+    ControlNet isn't loaded."""
+    try:
+        from modules import scripts, shared
+        if not any(s.title() == "ControlNet" for s in scripts.scripts_txt2img.alwayson_scripts):
+            return None
+        return int(shared.opts.data.get("control_net_unit_count", 3))
+    except Exception:
+        return None
+
+
+def running_cn_units():
+    """The ControlNet units Forge's UI was built with (one argument per unit; a UI reload builds them again)."""
+    try:
+        from modules import scripts
+        for s in scripts.scripts_txt2img.alwayson_scripts:
+            if s.title() == "ControlNet" and s.args_to is not None and s.args_from is not None:
+                return max(0, s.args_to - s.args_from)
     except Exception:
         pass
     return None
@@ -1686,14 +1965,14 @@ def gc_patch():
                 stale = sum(1 for m in lst if getattr(m, "real_model", 1) is None)
                 if stale:
                     lst[:] = [m for m in lst if getattr(m, "real_model", 1) is not None]
-                    print(f"{TAG} took {stale} unloaded model entr{'y' if stale == 1 else 'ies'} out of Forge's loaded list")
+                    _log(f"{TAG} took {stale} unloaded model entr{'y' if stale == 1 else 'ies'} out of Forge's loaded list")
             except Exception:
-                print(f"{TAG} couldn't check Forge's loaded models:\n{traceback.format_exc()}")
+                _log(f"{TAG} couldn't check Forge's loaded models:\n{traceback.format_exc()}")
             return orig(*a, **kw)
 
         mm.cleanup_models_gc = cleanup_models_gc
         mm._resolver_gc = True
-        print(f"{TAG} guarding Forge's loaded-model list")
+        _log(f"{TAG} guarding Forge's loaded-model list")
     _gc_patched = True
     return True
 
@@ -1708,6 +1987,10 @@ def ad_before_get(seed):
 # ---------------------------------------------------------------------------
 
 def register(app):
+    try:
+        ad_group_patch()
+    except Exception:
+        pass
     from fastapi import HTTPException, Request
     from fastapi.responses import FileResponse, JSONResponse, Response
     from starlette.concurrency import run_in_threadpool
@@ -1733,16 +2016,20 @@ def register(app):
         except BadRequest as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except Exception as e:
-            print(f"{TAG} error:\n{traceback.format_exc()}")
+            _log(f"{TAG} error:\n{traceback.format_exc()}")
             return JSONResponse({"error": "Bridge operation failed. See the Forge console."}, status_code=500)
 
     P = "/resolver-bridge"
+
+    @app.get(P + "/ad-classes", dependencies=dep)
+    def _ad_classes():
+        return ok(lambda: {"models": ad_model_classes()})
 
     @app.post(P + "/pair", dependencies=public)
     async def _pair(request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
         data = await body(request)
-        token = security.exchange(data.get("code"), data.get("device"))
+        token = security.exchange(data.get("code"), data.get("device"), data.get("installId"))
         if not token:
             raise HTTPException(401, "Invalid or expired pairing code")
         return {"token": token}
@@ -1754,7 +2041,7 @@ def register(app):
                 "pairingActive": security.active(security.read("pair"))}
         if not info["authOk"]:
             return info
-        return ok(lambda: {**info, "apiVersion": API_VERSION, "capabilities": security.capabilities(), "trash": trash_available(), "kinds": list(KINDS), "aes": aes_available(), "free": free_space(), "adBefore": ad_before_patch(), "gcGuard": gc_patch(), "resStep": running_res_step(), "adTabs": running_ad_tabs()})
+        return ok(lambda: {**info, "apiVersion": API_VERSION, "featureLevel": FEATURE_LEVEL, "capabilities": security.capabilities(), "trash": trash_available(), "kinds": list(KINDS), "aes": aes_available(), "free": free_space(), "adBefore": ad_before_patch(), "gcGuard": gc_patch(), "resStep": running_res_step(), "adTabs": running_ad_tabs(), "adTabsSaved": saved_ad_tabs(), "adKind": _ad_kind(), "adGroup": ad_group_patch(), "adWorldExclude": ad_group_patch(), "cnUnits": running_cn_units(), "cnUnitsSaved": saved_cn_units()})
 
     # The image before ADetailer for an image's seed: PNG, or 404 when it isn't kept.
     @app.get(P + "/ad-before", dependencies=dep)
@@ -1775,8 +2062,16 @@ def register(app):
     def _models(kind: str):
         return ok(lambda: model_listing(kind))
 
-    @app.get(P + "/preview", dependencies=dep)
-    def _preview(kind: str, path: str, w: int = 0):
+    # A preview key for <img src> links (preview route only; see rb_security.preview_key).
+    @app.get(P + "/preview-key", dependencies=dep)
+    def _preview_key(request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return security.preview_key(request) or JSONResponse({"error": "token_required"}, status_code=401)
+
+    @app.get(P + "/preview", dependencies=security.preview_dependencies())
+    def _preview(kind: str, path: str, w: int = 0, k: str = ""):
+        # With a key the link changes when the key does, so the phone may keep the picture until then.
+        cache = "private, max-age=600" if k else "private, no-store"
         def f():
             full = _model_at(kind, path)
             for s in PREVIEW_SUFFIXES:
@@ -1785,8 +2080,8 @@ def register(app):
                     if w and 16 <= w <= 512:
                         data = _thumb(p, w)
                         if data:
-                            return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
-                    return FileResponse(p, headers={"Cache-Control": "private, no-store"})
+                            return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": cache})
+                    return FileResponse(p, headers={"Cache-Control": cache})
             return JSONResponse({"error": "no preview"}, status_code=404)
         return ok(f)
 
@@ -1862,7 +2157,7 @@ def register(app):
         return await run_in_threadpool(ok, lambda: {"trashed": delete(b.get("kind"), b.get("path"), perm), "permanent": perm})
 
     rb_desktop.register(app, VERSION, downloads, cancel, scan_status)
-    print(f"{TAG} model routes registered under {P}/ (v{VERSION})")
+    _log(f"{TAG} model routes registered under {P}/ (v{VERSION})")
 
 
 def _on_app_started(_demo, app):
@@ -1873,7 +2168,7 @@ def _on_app_started(_demo, app):
         ad_before_patch()
         gc_patch()
     except Exception:
-        print(f"{TAG} couldn't register the model routes:\n{traceback.format_exc()}")
+        _log(f"{TAG} couldn't register the model routes:\n{traceback.format_exc()}")
 
 
 try:

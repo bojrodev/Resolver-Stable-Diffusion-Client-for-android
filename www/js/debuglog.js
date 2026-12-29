@@ -11,10 +11,27 @@
         const d = new Date();
         return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
     }
+    // LIVE: new lines added to the open window as they come; it follows them only when already at the bottom.
+    const LIVE_KEY = 'bojroDebugLogLive';
+    const live = () => localStorage.getItem(LIVE_KEY) === 'true';
+    function showLine(line) {
+        const m = document.getElementById('debugLogModal'), box = document.getElementById('debugLogText');
+        if (!m || !box || m.classList.contains('hidden') || !live()) return;
+        const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+        if (box.textContent === '(empty)') box.textContent = line;
+        else box.appendChild(document.createTextNode('\n' + line));
+        if (atEnd) box.scrollTop = box.scrollHeight;
+    }
     window.dbg = function (msg) {
         if (!enabled()) return;
-        lines.push(`${stamp()} ${document.hidden ? 'H' : 'V'} ${msg}`);
+        const line = `${stamp()} ${document.hidden ? 'H' : 'V'} ${msg}`;
+        lines.push(line);
         if (lines.length > MAX) lines.splice(0, lines.length - MAX);
+        showLine(line);
+    };
+    window.toggleDebugLogLive = function (on) {
+        try { localStorage.setItem(LIVE_KEY, on ? 'true' : 'false'); } catch (e) {}
+        if (on) openDebugLog();
     };
 
     function header() {
@@ -36,6 +53,8 @@
     window.openDebugLog = function () {
         const box = document.getElementById('debugLogText');
         box.textContent = lines.join('\n') || '(empty)';
+        const sw = document.getElementById('debugLogLive');
+        if (sw) sw.checked = live();
         document.getElementById('debugLogModal').classList.remove('hidden');
         box.scrollTop = box.scrollHeight;
     };

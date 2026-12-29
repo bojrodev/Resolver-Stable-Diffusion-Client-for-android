@@ -7,7 +7,8 @@ app = tk.Tk()
 app.title("Resolver Bridge")
 panel = ttk.Frame(app, padding=20)
 panel.pack()
-status = tk.StringVar(value="Paired" if security.read("device") else "Ready to pair")
+n = len(security.devices())
+status = tk.StringVar(value=(f"{n} phone{'' if n == 1 else 's'} paired" if n else "Ready to pair"))
 
 
 def pair():
@@ -16,12 +17,12 @@ def pair():
 
 def revoke():
     security.revoke()
-    status.set("Phone disconnected")
+    status.set("All phones disconnected")
 
 
 ttk.Label(panel, textvariable=status, width=54).pack(pady=8)
-ttk.Button(panel, text="Pair a phone (replaces previous pairing)", command=pair).pack(fill="x")
-ttk.Button(panel, text="Disconnect phone", command=revoke).pack(fill="x", pady=6)
+ttk.Button(panel, text="Pair a phone", command=pair).pack(fill="x")
+ttk.Button(panel, text="Disconnect all phones", command=revoke).pack(fill="x", pady=6)
 options = {}
 for key, label in (("system", "Allow updates, extension management and restart"),
                    ("public", "Also allow system actions on share / ngrok links"),

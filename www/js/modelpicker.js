@@ -143,6 +143,16 @@ window.openModelPicker = function(trigger, anchor) {
     }
 
     const flatOptions = [];
+    // A pinned row outside the groups (e.g. Main checkpoint in a pass's grouped list) goes above the groups; in an
+    // ADetailer pass's VAE / text encoder list, Main goes above Use preferred too.
+    const isPinned = o => pinFirst !== null && o.value.toLowerCase() === pinFirst.toLowerCase();
+    const aboveRow = /_adetailer_\d+_/.test(selectId) ? list.firstChild : null;
+    Array.from(select.children).filter(c => c.tagName === 'OPTION' && !c.hidden && isPinned(c)).forEach(opt => {
+        const n = list.children.length;
+        appendModelPickerRow(list, opt, highlightValue, kind);
+        if (aboveRow && list.children.length > n) list.insertBefore(list.lastChild, aboveRow);
+        anyOptions = true;
+    });
 
     Array.from(select.children).forEach(child => {
         if (child.tagName === 'OPTGROUP') {
@@ -156,7 +166,7 @@ window.openModelPicker = function(trigger, anchor) {
             const groupOptions = Array.from(child.children).filter(c => c.tagName === 'OPTION');
             sortOptions(groupOptions).forEach(opt => appendModelPickerRow(list, opt, highlightValue, kind));
             anyOptions = true;
-        } else if (child.tagName === 'OPTION') {
+        } else if (child.tagName === 'OPTION' && !child.hidden && !isPinned(child)) {
             flatOptions.push(child);
         }
     });
@@ -255,6 +265,8 @@ function stripModuleExtension(name) {
 }
 
 function appendModelPickerRow(list, opt, currentValue, kind) {
+    // data-zero-hide: a count of 0 isn't listed (unless it's the one chosen).
+    if (opt.dataset.zeroHide && opt.dataset.count === '0' && opt.value !== currentValue) return;
     let primary, subtitle;
     if (kind === 'checkpoint' && opt.value) {
         ({ primary, subtitle } = splitCheckpointDisplayName(opt.value));
@@ -269,9 +281,9 @@ function appendModelPickerRow(list, opt, currentValue, kind) {
         primary = stripModuleExtension(opt.textContent || opt.value);
         subtitle = '';
     } else {
-        // Prefer textContent as the label (value and text differ for some selects, e.g. VRAM Profile).
+        // Prefer textContent as the label (value and text differ for some selects, e.g. VRAM Profile); data-sub a line under it.
         primary = opt.textContent || opt.value;
-        subtitle = '';
+        subtitle = opt.dataset.sub || '';
     }
 
     const row = document.createElement('div');
@@ -281,6 +293,15 @@ function appendModelPickerRow(list, opt, currentValue, kind) {
     nameEl.className = 'model-item-name';
     nameEl.textContent = primary;
     row.appendChild(nameEl);
+    // data-count: a number on the right of the row (Search by Type); 0 dimmed.
+    if (opt.dataset.count != null) {
+        row.classList.add('mp-count');
+        if (opt.dataset.count === '0') row.classList.add('mp-zero');
+        const c = document.createElement('span');
+        c.className = 'model-item-count';
+        c.textContent = opt.dataset.count;
+        row.appendChild(c);
+    }
 
     if (subtitle) {
         const subEl = document.createElement('div');
@@ -289,7 +310,16 @@ function appendModelPickerRow(list, opt, currentValue, kind) {
         row.appendChild(subEl);
     }
 
-    row.onclick = () => selectModelFromPicker(opt.value);
+    row.onclick = () => { if (row._held) { row._held = false; return; } selectModelFromPicker(opt.value); };
+    // data-hold-fn: a long press calls that window function with the value (the tap is then ignored).
+    if (opt.dataset.holdFn && typeof window[opt.dataset.holdFn] === 'function') {
+        let t = null;
+        row.addEventListener('pointerdown', () => { row._held = false; t = setTimeout(() => { row._held = true; closeModelPicker(); window[opt.dataset.holdFn](opt.value); }, 500); });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => row.addEventListener(ev, () => clearTimeout(t)));
+        row.addEventListener('contextmenu', e => e.preventDefault());
+    }
+    // data-sep-before: a line above it (Archived in Search by Type).
+    if (opt.dataset.sepBefore) list.insertAdjacentHTML('beforeend', '<div class="pf-sep"></div>');
     list.appendChild(row);
 }
 

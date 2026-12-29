@@ -63,6 +63,7 @@ window.LlmMemory = (() => {
             if (Array.isArray(data?.models) && data.models.length &&
                 data.models.every(m => typeof m?.key === 'string' && Array.isArray(m.loaded_instances) &&
                     m.loaded_instances.every(i => typeof i?.id === 'string' && i.id))) {
+                window.PromptMasterSeen?.scanned(url, data.models, true);
                 return { provider: 'LM Studio', models: data.models };
             }
             if (provider) throw new Error('Could not verify LM Studio models.');
@@ -76,6 +77,7 @@ window.LlmMemory = (() => {
         if (!Array.isArray(data?.models) || !data.models.every(m => typeof (m?.name || m?.model) === 'string' && (m.name || m.model))) {
             throw new Error('Expected an LM Studio or Ollama server.');
         }
+        window.PromptMasterSeen?.scanned(url, data.models, true);
         return { provider: 'Ollama', models: data.models };
     }
 

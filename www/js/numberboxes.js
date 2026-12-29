@@ -20,6 +20,8 @@
             min: OWN_MIN.test(id) ? null : attrNum(el, 'min'),
             max: attrNum(el, 'max'),
             negative: NEGATIVE_ID.test(id),
+            // Batch size / count: left empty means 1 (not the number before).
+            one: /_batch_(size|count)$/.test(id),
             // Empty means "use the default" (a placeholder and nothing set to start with).
             optional: !!el.placeholder && value === null
         };
@@ -116,6 +118,7 @@
         let out;
         if (n !== null) out = tidy(k, n);
         else if (k.optional && raw.trim() === '') out = '';
+        else if (k.one && raw.trim() === '') out = '1';
         else out = el._numPrev !== undefined ? el._numPrev : '';
         el._numPrev = out;
         if (out === raw) return;

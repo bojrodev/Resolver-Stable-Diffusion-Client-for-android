@@ -1,5 +1,5 @@
 // Checkpoint half of Config > "Clean Up Model Data" (loracleanup.js): finds checkpoints the app holds settings
-// for (Checkpoint Manager, Low Bits, cached thumbnail) that are no longer on the server.
+// for (Checkpoint Manager, Low Bits, cached thumbnail) that are no longer on the server (archived ones are kept).
 // Compares only against a list fetched live from the server and throws on a failed or empty answer.
 (function () {
     const LOW_BITS_PREFIX = 'bojro_low_bits_model_';
@@ -30,6 +30,8 @@
             const keys = new Set();
             data.forEach(m => { if (m && m.title) keys.add(checkpointConfigKey(m.title).toLowerCase().trim()); });
             if (keys.size === 0) throw new Error('The server sent a checkpoint list with no names in it.');
+            // Archived checkpoints (civitai.js): their settings are kept for when they're downloaded again.
+            try { Object.values(JSON.parse(localStorage.getItem('bojroModelArchive')) || {}).forEach(r => { if (r && r.kind === 'checkpoint' && r.filename) keys.add(`${r.folder ? String(r.folder).replace(/\//g, '\\') + '\\' : ''}${r.filename}`.toLowerCase()); }); } catch (e) {}
             return keys;
         } catch (e) {
             if (e && e.name === 'AbortError') throw new Error('The server took too long to answer.');

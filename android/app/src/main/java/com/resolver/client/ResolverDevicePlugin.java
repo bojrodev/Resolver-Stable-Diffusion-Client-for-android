@@ -66,6 +66,14 @@ public class ResolverDevicePlugin extends Plugin {
     public void pairingDevice(PluginCall call) {
         JSObject data = new JSObject();
         data.put("name", Build.MODEL);
+        // The model is a display label. Two phones can have the same one.
+        android.content.SharedPreferences prefs = getContext().getSharedPreferences("resolverPairing", Context.MODE_PRIVATE);
+        String installId = prefs.getString("installId", null);
+        if (installId == null) {
+            installId = java.util.UUID.randomUUID().toString();
+            prefs.edit().putString("installId", installId).apply();
+        }
+        data.put("installId", installId);
         call.resolve(data);
     }
 
@@ -74,6 +82,8 @@ public class ResolverDevicePlugin extends Plugin {
         ScanOptions options = new ScanOptions()
                 .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                 .setBeepEnabled(false)
+                // Portrait or landscape, as the phone is held (CaptureActivity is fullSensor in AndroidManifest.xml).
+                .setOrientationLocked(false)
                 .setBarcodeImageEnabled(false)
                 .setPrompt("Scan the QR code in Forge’s Resolver Bridge tab");
         startActivityForResult(call, options.createScanIntent(getContext()), "bridgeScanResult");

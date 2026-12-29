@@ -4,8 +4,9 @@
 #   POST styles {styles: [{name, prompt, negative_prompt}]}   Forge's styles file (the first one it reads) replaced with
 #                                these; the old file goes to the Recycle Bin first (if it can't, nothing changes); Forge
 #                                reads its styles again. -> {count, file}
-#   POST outputs/delete {items: [{params, seed}]}   the images Forge saved in its txt2img / img2img output folders with
-#                                this generation info ("parameters"), recycled, with a .txt of the same name
+#   POST outputs/delete {items: [{params, seed}], permanent?}   the images Forge saved in its txt2img / img2img output
+#                                folders with this generation info ("parameters"), recycled (deleted for good with
+#                                permanent: true, when the PC allows permanent deletion), with a .txt of the same name
 #                                beside one. Where Forge saves each image is noted as it saves it (outputs.jsonl beside
 #                                this folder); images saved before are found by the seed in their file name, and only
 #                                deleted when their generation info is the same. -> {deleted, files}
@@ -22,6 +23,27 @@ import threading
 import traceback
 
 import rb_security as security
+
+def _log(*a, **k):
+    """print(), clear of Forge's progress bars: tqdm.write takes the bar off its line, prints, then puts it back, so the
+    message doesn't land over the bar (Ollie 2026-12-20)."""
+    msg = k.get("sep", " ").join(str(x) for x in a)
+    # A finished bar can leave the cursor at the start of its line (tqdm only moves bars still running): that line is
+    # cleared first, on a console only.
+    try:
+        import shutil
+        import sys
+        fp = k.get("file") or sys.stdout
+        if fp.isatty():
+            msg = "\r" + " " * max(0, shutil.get_terminal_size((80, 20)).columns - 1) + "\r" + msg
+    except Exception:
+        pass
+    try:
+        from tqdm import tqdm
+        tqdm.write(msg, file=k.get("file"), end=k.get("end", "\n"))
+    except Exception:
+        print(msg, file=k.get("file"), end=k.get("end", "\n"))
+
 
 TAG = "[resolver-bridge]"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,7 +114,7 @@ def _recycle(f):
         if not os.path.exists(f):
             return
     except Exception as e:
-        print(f"{TAG} Send2Trash couldn't recycle {os.path.basename(f)}: {e}")
+        _log(f"{TAG} Send2Trash couldn't recycle {os.path.basename(f)}: {e}")
     if os.name == "nt":
         import subprocess
         env = dict(os.environ, RB_RECYCLE=f)
@@ -143,7 +165,7 @@ def write_styles(styles):
     try:
         RELOAD_STYLES()
     except Exception as e:
-        print(f"{TAG} styles written, but Forge couldn't read them again: {e}")
+        _log(f"{TAG} styles written, but Forge couldn't read them again: {e}")
     return {"count": len(rows), "file": os.path.basename(path)}
 
 # ---------------------------------------------------------------------------
@@ -177,7 +199,7 @@ def note_saved(filename, params):
             with open(NOTES, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"k": _key(params), "f": p}) + "\n")
     except Exception as e:
-        print(f"{TAG} couldn't note a saved image: {e}")
+        _log(f"{TAG} couldn't note a saved image: {e}")
 
 
 def trim_notes():
@@ -199,7 +221,7 @@ def trim_notes():
                     f.write("".join(l + "\n" for l in keep))
                 os.replace(NOTES + ".tmp", NOTES)
     except Exception as e:
-        print(f"{TAG} couldn't tidy outputs.jsonl: {e}")
+        _log(f"{TAG} couldn't tidy outputs.jsonl: {e}")
 
 
 def _noted(keys):
@@ -242,7 +264,7 @@ def find_outputs(items):
     return found
 
 
-def delete_outputs(items):
+def delete_outputs(items, permanent=False):
     if not isinstance(items, list):
         raise BadRequest("items must be a list")
     gone = []
@@ -250,13 +272,14 @@ def delete_outputs(items):
         try:
             if not _inside(p, OUT_DIRS()) or not p.lower().endswith(IMAGE_EXT):
                 continue
-            RECYCLE(p)
+            # Permanent only when the app asks (its Delete permanently switch) and the PC allows it (checked in the route).
+            (os.remove if permanent else RECYCLE)(p)
             gone.append(os.path.basename(p))
             txt = os.path.splitext(p)[0] + ".txt"
             if os.path.isfile(txt) and _inside(txt, OUT_DIRS()):
-                RECYCLE(txt)
+                (os.remove if permanent else RECYCLE)(txt)
         except Exception as e:
-            print(f"{TAG} couldn't delete {os.path.basename(p)}: {e}")
+            _log(f"{TAG} couldn't delete {os.path.basename(p)}: {e}")
     return {"deleted": len(gone), "files": gone}
 
 # ---------------------------------------------------------------------------
@@ -277,7 +300,7 @@ def register(app):
         except BadRequest as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         except Exception as e:
-            print(f"{TAG} error:\n{traceback.format_exc()}")
+            _log(f"{TAG} error:\n{traceback.format_exc()}")
             return JSONResponse({"error": "Bridge operation failed. See the Forge console."}, status_code=500)
 
     P = "/resolver-bridge"
@@ -290,9 +313,12 @@ def register(app):
     @app.post(P + "/outputs/delete", dependencies=dep)
     async def _outputs_delete(request: Request):
         b = await body(request)
-        return await run_in_threadpool(ok, lambda: delete_outputs(b.get("items")))
+        permanent = b.get("permanent") is True
+        if permanent:
+            security.require_permanent()
+        return await run_in_threadpool(ok, lambda: delete_outputs(b.get("items"), permanent))
 
-    print(f"{TAG} file routes registered under {P}/")
+    _log(f"{TAG} file routes registered under {P}/")
 
 
 def _on_app_started(_demo, app):
@@ -300,7 +326,7 @@ def _on_app_started(_demo, app):
         register(app)
         threading.Thread(target=trim_notes, daemon=True).start()
     except Exception:
-        print(f"{TAG} couldn't register the file routes:\n{traceback.format_exc()}")
+        _log(f"{TAG} couldn't register the file routes:\n{traceback.format_exc()}")
 
 
 def _on_image_saved(params):

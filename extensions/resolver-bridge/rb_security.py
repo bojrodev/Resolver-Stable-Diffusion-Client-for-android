@@ -1,5 +1,6 @@
 """Shared policy for the Resolver Bridge routes. Keep secrets out of Forge's options API."""
 import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -17,7 +18,6 @@ from urllib.parse import urljoin, urlsplit
 ROOT = Path(__file__).resolve().parent
 STATE = Path.home() / ".resolver-bridge" / hashlib.sha256(os.fsencode(os.path.normcase(str(ROOT)))).hexdigest()[:16]
 LOCK = threading.RLock()
-_seen = (None, 0)
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
@@ -30,11 +30,15 @@ def read(name):
 
 
 def write(name, data):
+    global _devices
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = STATE / secrets.token_hex(12)
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
         json.dump(data, f)
     os.replace(tmp, STATE / name)
+    if name in ("device", "devices"):
+        with LOCK:
+            _devices = (None, [])
 
 
 def digest(value):
@@ -49,22 +53,81 @@ def issue():
 
 
 def start():
-    state = "Phone paired" if read("device").get("hash") else "Ready to pair"
+    state = "Phone paired" if devices() else "Ready to pair"
     print(f"[resolver-bridge] {state}. Open the Resolver Bridge tab on this PC to pair or manage permissions.")
     print("[resolver-bridge] Recovery helper:", ROOT / "Bridge Settings.py")
 
 
-def revoke():
+# Paired phones: {"list": [{id, hash, name, pairedAt}]}, newest last (bridge 1.8 kept one, in "device"). Read again only
+# when the file changes, since every request checks it.
+MAX_DEVICES = 5
+_devices = (None, [])
+
+
+def devices():
+    global _devices
     with LOCK:
-        write("pair", {})
-        write("device", {})
+        def stat_key(name):
+            try:
+                st = (STATE / name).stat()
+                return (st.st_mtime_ns, st.st_size)
+            except OSError:
+                return None
+        listed_st, single_st = stat_key("devices"), stat_key("device")
+        listed = listed_st[0] if listed_st else None
+        single = single_st[0] if single_st else None
+        # "device" written after "devices": a bridge that keeps one phone (1.8 before this, or the dev's) paired or
+        # disconnected since, so its phone alone counts.
+        if listed is None or (single is not None and single > listed):
+            old = read("device")
+            return [dict(old, id=old.get("id") or old["hash"][:12])] if old.get("hash") else []
+        if _devices[0] != listed_st:
+            items = read("devices").get("list")
+            _devices = (listed_st, [d for d in items if isinstance(d, dict) and d.get("hash") and d.get("id")]
+                        if isinstance(items, list) else [])
+        return [dict(d) for d in _devices[1]]
+
+
+def _save_devices(items):
+    global _devices
+    with LOCK:
+        # The newest phone also in "device", so a bridge that keeps one phone (after switching to the dev's) still knows
+        # it; written first, so "devices" stays the newer file.
+        newest = items[-1] if items else {}
+        write("device", {k: newest[k] for k in ("hash", "name", "pairedAt") if k in newest})
+        write("devices", {"list": items})
+        try:
+            dev_ns = (STATE / "device").stat().st_mtime_ns
+            list_path = STATE / "devices"
+            list_st = list_path.stat()
+            if list_st.st_mtime_ns < dev_ns:
+                os.utime(list_path, ns=(dev_ns, dev_ns))
+                list_st = list_path.stat()
+            _devices = ((list_st.st_mtime_ns, list_st.st_size), [dict(d) for d in items])
+        except OSError:
+            _devices = (None, [])
+
+
+def revoke(device_id=None):
+    """One phone (by its id), or every phone and any active code."""
+    with LOCK:
+        if device_id is None:
+            write("pair", {})
+            _save_devices([])
+            return True
+        items = devices()
+        keep = [d for d in items if d["id"] != device_id]
+        if len(keep) == len(items):
+            return False
+        _save_devices(keep)
+        return True
 
 
 def active(pair):
     return pair.get("expires", 0) > time.time() and pair.get("attempts", 0) > 0
 
 
-def exchange(code, name=None):
+def exchange(code, name=None, install_id=None):
     with LOCK:
         pair = read("pair")
         if not active(pair):
@@ -77,29 +140,83 @@ def exchange(code, name=None):
         write("pair", {})
         token = secrets.token_urlsafe(32)
         label = "".join(c for c in name if c.isprintable()).strip()[:64] if isinstance(name, str) else ""
-        write("device", {"hash": digest(token), "name": label or "Android phone", "pairedAt": int(time.time())})
+        label = label or "Android phone"
+        # Older clients send only a display label, which is not unique.
+        # A fresh valid pairing code is required even for a known installation.
+        items = devices()
+        item = {"id": secrets.token_hex(6), "hash": digest(token), "name": label, "pairedAt": int(time.time())}
+        if isinstance(install_id, str) and len(install_id) == 36 and install_id.isascii():
+            fingerprint = digest(install_id)
+            items = [d for d in items if d.get("install") != fingerprint]
+            item["install"] = fingerprint
+        items.append(item)
+        _save_devices(items[-MAX_DEVICES:])
         return token
 
 
-def paired(request):
-    token = request.headers.get("x-resolver-token", "")
-    global _seen
+_seen = {}
+
+
+def device_of(token):
     if not token:
-        return False
+        return None
     signature = digest(token)
-    if not secrets.compare_digest(read("device").get("hash", ""), signature):
+    for d in devices():
+        if secrets.compare_digest(d["hash"], signature):
+            return d
+    return None
+
+
+def paired(request):
+    d = device_of(request.headers.get("x-resolver-token", ""))
+    if not d:
         return False
-    _seen = (signature, int(time.time()))
+    _seen[d["id"]] = int(time.time())
     return True
 
 
+def device_list():
+    return [{"id": d["id"], "name": d.get("name", "Android phone"), "pairedAt": d.get("pairedAt"),
+             "lastSeen": _seen.get(d["id"])} for d in devices()]
+
+
 def device_status():
-    device = read("device")
-    if not device.get("hash"):
+    """The newest phone (for callers that show only one)."""
+    items = device_list()
+    return items[-1] if items else None
+
+
+# Preview links: an <img src> can't send the pairing token, so a paired phone asks for a key that opens previews
+# only, for PREVIEW_TTL seconds, and puts it in the link. Made with a secret that lives only in this Forge process and
+# tied to the phone, so a restart or disconnecting the phone ends it.
+PREVIEW_TTL = 600
+_preview_secret = secrets.token_bytes(32)
+
+
+def _sign(exp, device_id):
+    return hmac.new(_preview_secret, f"preview.{exp}.{device_id}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def preview_key(request):
+    d = device_of(request.headers.get("x-resolver-token", ""))
+    if not d:
         return None
-    signature, seen = _seen
-    return {"name": device.get("name", "Android phone"), "pairedAt": device.get("pairedAt"),
-            "lastSeen": seen if signature == device["hash"] else None}
+    exp = int(time.time()) + PREVIEW_TTL
+    return {"key": f"{exp}.{d['id']}.{_sign(exp, d['id'])}", "expires": exp, "ttl": PREVIEW_TTL}
+
+
+def preview_key_ok(key):
+    try:
+        exp, device_id, sig = str(key).split(".")
+        exp = int(exp)
+    except (ValueError, TypeError):
+        return False
+    now = time.time()
+    if not (now < exp <= now + PREVIEW_TTL + 5):
+        return False
+    if not any(d["id"] == device_id for d in devices()):
+        return False
+    return hmac.compare_digest(sig, _sign(exp, device_id))
 
 
 def capabilities():
@@ -117,27 +234,52 @@ def require_permanent():
 
 
 # Import FastAPI only in Forge. The local settings helper uses just the standard library.
+def _check_basic(credentials):
+    from fastapi import HTTPException
+    from modules import shared
+    spec = getattr(shared.cmd_opts, "api_auth", None)
+    if not spec:
+        return
+    users = {k.strip(): v for k, v in (part.split(":", 1) for part in spec.split(",") if ":" in part)}
+    if credentials and credentials.username in users and secrets.compare_digest(
+            credentials.password.encode(), users[credentials.username].encode()):
+        return
+    raise HTTPException(401, "Forge login required", headers={"WWW-Authenticate": "Basic"})
+
+
+def _check_paired(request):
+    from fastapi import HTTPException
+    if not paired(request):
+        raise HTTPException(401, "token_required")
+
+
 def dependencies():
-    from fastapi import Depends, HTTPException, Request
+    from fastapi import Depends, Request
     from fastapi.security import HTTPBasic, HTTPBasicCredentials
     basic = HTTPBasic(auto_error=False)
 
     def dep_basic(credentials: HTTPBasicCredentials = Depends(basic)):
-        from modules import shared
-        spec = getattr(shared.cmd_opts, "api_auth", None)
-        if not spec:
-            return
-        users = {k.strip(): v for k, v in (part.split(":", 1) for part in spec.split(",") if ":" in part)}
-        if credentials and credentials.username in users and secrets.compare_digest(
-                credentials.password.encode(), users[credentials.username].encode()):
-            return
-        raise HTTPException(401, "Forge login required", headers={"WWW-Authenticate": "Basic"})
+        _check_basic(credentials)
 
     def dep_bridge(request: Request, _=Depends(dep_basic)):
-        if not paired(request):
-            raise HTTPException(401, "token_required")
+        _check_paired(request)
 
     return [Depends(dep_basic)], [Depends(dep_bridge)]
+
+
+def preview_dependencies():
+    """The preview route: a preview key in the link (an <img src>), or the usual login and pairing."""
+    from fastapi import Depends, Request
+    from fastapi.security import HTTPBasic, HTTPBasicCredentials
+    basic = HTTPBasic(auto_error=False)
+
+    def dep_preview(request: Request, credentials: HTTPBasicCredentials = Depends(basic)):
+        if preview_key_ok(request.query_params.get("k", "")):
+            return
+        _check_basic(credentials)
+        _check_paired(request)
+
+    return [Depends(dep_preview)]
 
 
 async def body(request):
@@ -191,12 +333,12 @@ def regular(path):
 HOSTS = {"civitai.com", "civitai.red", "civitai.green", "huggingface.co"}
 
 
-def validate(url, initial=True, preview=False):
+def validate(url, initial=True, preview=False, hosts=None):
     u = urlsplit(url)
     if (u.scheme != "https" or not u.hostname or u.port not in (443, None)
             or u.username is not None or "\\" in url or "%" in u.hostname):
         raise ValueError("Invalid HTTPS URL")
-    if initial and u.hostname not in HOSTS and not (preview and u.hostname == "image.civitai.com"):
+    if initial and u.hostname not in (hosts or HOSTS) and not (preview and u.hostname == "image.civitai.com"):
         raise ValueError("Unsupported download host")
     return u
 
@@ -244,10 +386,11 @@ def connect(u, headers, timeout):
         raise
 
 
-def safe_get(url, headers, timeout=30, preview=False):
+def safe_get(url, headers, timeout=30, preview=False, hosts=None):
+    # hosts: where the first address may point instead of the model hosts (the bridge's own ZIP: github.com only).
     headers = dict(headers)
     for hop in range(6):
-        u = validate(url, hop == 0, preview)
+        u = validate(url, hop == 0, preview, hosts)
         r = connect(u, headers, timeout)
         if r.status_code not in (301, 302, 303, 307, 308):
             return r

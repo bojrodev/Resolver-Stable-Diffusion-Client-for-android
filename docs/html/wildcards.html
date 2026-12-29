@@ -29,7 +29,7 @@
     <li><b>Generate</b><span class="muted">Each image picks its own options. With <b>Batch Count</b> 4 you get four different combinations.</span></li>
     <li><b>See what was picked</b><span class="muted">The picks are saved with each image: open it in the viewer and use <span class="ui plain">Send → Wildcards</span> to keep some and <a href="#reroll">reroll</a> the rest.</span></li>
 </ol>
-<div class="callout tip"><i data-lucide="gift"></i><div><b>A starter set is included</b><p>Resolver comes with about 150 wildcards from the Bungles SFW library: hair, outfits, expressions, poses, places, lighting, weather… <span data-pc="__starter scene__"></span> uses them all: put it after your subject for a whole picture. Reset App Configuration puts them back if you change them.</p></div></div>
+<div class="callout tip"><i data-lucide="gift"></i><div><b>A starter set is included</b><p>Resolver includes 179 wildcard lists from Bungles. Try <span data-pc="__starter scene__"></span> after your subject. The unchanged 3.7 starter set upgrades automatically. If you edited your library, open Import → Starter set to choose which lists to merge.</p></div></div>
 
 <h2 id="try">Try it</h2>
 <p>These four small wildcards are editable. Pick an example or write your own prompt, then <b>Generate</b>: it runs the <b>app’s own wildcard engine</b>, so the picks follow the same rules as on your phone.</p>
@@ -125,13 +125,9 @@
 <p>Liked an image but want another outfit? Open it in the viewer and tap <span class="ui plain">Send → Wildcards</span>. In <b>Wildcard Picks</b>, tap the options to redraw, then send the prompt back to Generate. The remaining options stay fixed while the reroll strip is active. Tap × to dismiss it.</p>
 
 <h3 id="locks">Locking picks for a prompt</h3>
-<div class="split">
-    <div>
-        <p>Tap the pin beside a top-level wildcard in <b>Wildcard Picks</b> to lock its value. Choose <span class="ui">USE LOCKED PICKS IN GENERATE</span> to send the prompt back. Locks are saved for that prompt and model tab. Unpin a pick in the list, or tap × on the lock strip to clear the saved locks.</p>
-        <p>When the prompt matches, Generate uses the locks and skips <a href="magic-prompt.html#scene">Scene optimization</a> for that batch. <a href="queue.html#combinations">All Combinations</a> runs without the locks.</p>
-    </div>
-    <figure class="shot"><div class="phone sm"><div class="screen"><img class="zoomable" src="assets/img/shots/wc-locks.webp" alt="Wildcard Picks with silver hair pinned and Use Locked Picks in Generate available" loading="lazy" width="412" height="892"></div></div><figcaption>Pin a pick to keep it for this prompt.</figcaption></figure>
-</div>
+<p>In <b>Wildcard Picks</b>, hold a pick to lock it, including a nested pick. Changing other tags keeps the lock on that model tab. Tap a locked pick to release it, or tap × on the lock strip to clear the tab’s locks.</p>
+<p>Resolver keeps saved locks across restarts. To keep the next reroll and main seed as well, enable <b>Keep seeds &amp; rerolls on restart</b> in Config → Generation.</p>
+<p>To favor a color without locking a specific pick, add <code>~red~</code> to the prompt. Resolver uses it to steer wildcard choices and removes the instruction before sending the prompt to Forge.</p>
 
 <h2 id="import">Import and export</h2>
 <div class="split flip">
@@ -154,7 +150,7 @@
 <h2 id="settings">Wildcard settings</h2>
 <div class="opts">
     <dl class="opt"><dt>Wildcards<small>Config → Prompts · on</small></dt><dd>Off: <code>__name__</code> is sent as typed.</dd></dl>
-    <dl class="opt"><dt>Same seed, same picks<small>off</small></dt><dd>A fixed seed repeats the same picks; a random seed (-1) still picks anew.</dd></dl>
+    <dl class="opt"><dt>Same seed, same picks<small>off</small></dt><dd>A fixed seed repeats picks within the same model tab. Each tab keeps its own picks. A random seed (-1) picks again.</dd></dl>
     <dl class="opt"><dt>No repeats in an image<small>on</small></dt><dd>A wildcard used twice in one prompt gives two different options while it has them.</dd></dl>
     <dl class="opt"><dt>Combinations per run · Queued jobs at most<small>100 · 50</small></dt><dd>Limits for <b>All combinations</b>, which makes every combination of the prompt’s choices. See <a href="queue.html#combinations">Queue</a>.</dd></dl>
 </div>
